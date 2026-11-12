@@ -88,6 +88,9 @@
        code deliberately does not do. -->
   <symbol id="i-archive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1" /> <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" /> <path d="M10 12h4" /></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /> <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /> <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2" /> <path d="M12 18h.01" /></symbol>
+  <symbol id="i-split" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5" /> <path d="M8 3H3v5" /> <path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" /> <path d="m15 9 6-6" /></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
 </svg>
 
 <main class="app">
@@ -700,6 +703,123 @@
               role="switch" aria-checked="true"><span></span></button>
     </section>
 
+    <!-- 2b - and how. Two answers of the same weight, so the two-position
+         switch. Directly under the switch it qualifies, and dimmed with it:
+         with Windows left alone there is nothing for either answer to do. -->
+    <section class="pane pane--line pane--stacked" id="prefRouteWith" style="--i:1">
+      <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg></span>
+      <span class="pane__copy">
+        <h3 class="pane__title" id="routeWithTitle">How Windows is routed</h3>
+        <p class="pane__why"><b>Proxy setting</b> reaches browsers and most
+          programs. <b>Tunnel</b> brings up a network adapter that catches
+          every program, including the ones that ignore the proxy setting.
+          If the adapter will not come up, it goes back to the proxy setting.</p>
+        <div class="seg" id="routeWith" data-with="proxy" role="group"
+             aria-labelledby="routeWithTitle">
+          <i class="seg__slide" aria-hidden="true"></i>
+          <button class="seg__opt" type="button" data-with="proxy"
+                  aria-pressed="true">Proxy setting</button>
+          <button class="seg__opt" type="button" data-with="tun"
+                  aria-pressed="false">Tunnel (TUN)</button>
+        </div>
+        <p class="note" id="routeWithSaid"></p>
+      </span>
+    </section>
+
+    <!-- 2c - and what does not go through it at all. One list, read two ways
+         by the switch at the top, and nothing in it takes effect until Apply:
+         with a tunnel up, applying restarts the adapter, and that should
+         happen once, when somebody says so. Hidden by the page on a backend
+         that does not describe one. -->
+    <section class="pane" id="prefSplit" data-off="1" style="--i:1" hidden>
+      <div class="pane__head">
+        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-split"/></svg></span>
+        <h3 class="pane__title" id="splitTitle">Split tunnel</h3>
+        <span class="pill" id="splitPill" title="What is in force now">off</span>
+      </div>
+      <p class="pane__why">Some traffic is better off not going through Relay:
+        <b>Iranian sites</b> that refuse a foreign address, a bank, a program
+        that only needs the line you already have. <b>Except these</b> sends
+        everything through Relay but the list. <b>Only these</b> turns it
+        round &mdash; only the list goes through Relay.</p>
+      <div class="seg seg--three" id="splitMode" data-split="off" role="group"
+           aria-labelledby="splitTitle">
+        <i class="seg__slide" aria-hidden="true"></i>
+        <button class="seg__opt" type="button" data-split="off"
+                aria-pressed="true">Off</button>
+        <button class="seg__opt" type="button" data-split="bypass"
+                aria-pressed="false">Except these</button>
+        <button class="seg__opt" type="button" data-split="only"
+                aria-pressed="false">Only these</button>
+      </div>
+      <p class="note" id="splitSaid"></p>
+      <div class="split" id="splitList">
+        <div class="split__iran">
+          <span class="split__copy">
+            <span class="split__name" id="splitIranName">Iranian sites</span>
+            <span class="split__help" id="splitIranSaid"></span>
+          </span>
+          <button class="toggle toggle--sm" id="splitIran" type="button"
+                  role="switch" aria-checked="false"
+                  aria-labelledby="splitIranName"
+                  aria-describedby="splitIranSaid"><span></span></button>
+        </div>
+        <div class="split__part">
+          <p class="split__cap" id="splitAppsCap">Programs</p>
+          <ul class="chips split__chips" id="splitApps"
+              aria-labelledby="splitAppsCap"></ul>
+          <div class="split__acts">
+            <button class="btn btn--quiet btn--auto" id="splitPick" type="button">
+              <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
+              <span>Add program&hellip;</span>
+            </button>
+            <button class="btn btn--quiet btn--auto" id="splitRunning" type="button"
+                    aria-haspopup="dialog" aria-expanded="false"
+                    aria-controls="splitRun">
+              <svg class="ico" aria-hidden="true"><use href="#i-activity"/></svg>
+              <span>Running now</span>
+            </button>
+          </div>
+          <div class="runpop" id="splitRun" role="dialog"
+               aria-label="Programs running now" hidden>
+            <label class="runpop__find">
+              <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+              <input id="splitRunFind" type="text" placeholder="Filter"
+                     autocomplete="off" autocapitalize="off" spellcheck="false"
+                     aria-label="Filter the running programs">
+            </label>
+            <ul class="runpop__list" id="splitRunList"
+                aria-label="Running programs"></ul>
+            <p class="runpop__none" id="splitRunNone" hidden></p>
+          </div>
+          <p class="note note--dim" id="splitAppsNote"></p>
+        </div>
+        <div class="split__part">
+          <p class="split__cap" id="splitSitesCap">Sites</p>
+          <ul class="chips split__chips" id="splitSites"
+              aria-labelledby="splitSitesCap"></ul>
+          <div class="field__pair split__add">
+            <input class="field__in mono" id="splitSite" type="text"
+                   placeholder="digikala.com or 5.160.0.0/16"
+                   autocomplete="off" autocapitalize="off" spellcheck="false"
+                   aria-label="A site, address or range to add">
+            <button class="btn btn--quiet btn--auto" id="splitSiteAdd" type="button">Add</button>
+          </div>
+          <p class="note" id="splitSiteSaid" aria-live="polite"></p>
+          <p class="note note--dim"><span class="mono">digikala.com</span>
+            means the site and every subdomain of it. Addresses and ranges
+            such as <span class="mono">5.160.0.0/16</span> work too.</p>
+        </div>
+      </div>
+      <p class="note is-bad" id="splitEmpty" hidden>Nothing is listed, so
+        everything still goes through Relay.</p>
+      <div class="pane__row split__go">
+        <button class="btn btn--quiet btn--auto" id="splitApply" type="button"
+                disabled>Apply</button>
+        <p class="note" id="splitApplied" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
     <!-- 3 - the number the rest of it hangs off, sitting under the switch
          that decides who uses it. Editable in place rather than buried in an
          advanced pane: on a machine that already runs a proxy, 8877 is taken,
@@ -737,6 +857,46 @@
       </span>
     </section>
 
+    <!-- 3b - the same port, offered to the other devices on this Wi-Fi. What
+         they should type is read from lanShareState(), which shells out to
+         PowerShell, so the page asks on opening and every ten seconds while
+         this screen is the one showing - never when nobody is looking. -->
+    <section class="pane" id="prefLan" style="--i:2" hidden>
+      <div class="pane__head">
+        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg></span>
+        <h3 class="pane__title">Share on Wi-Fi</h3>
+        <button class="toggle pane__switch" id="lanSwitch" type="button" role="switch"
+                aria-checked="false" aria-label="Share this connection on Wi-Fi"><span></span></button>
+      </div>
+      <p class="pane__why">Another device on the same network points its
+        proxy setting at this computer and leaves by the same exit.</p>
+      <p class="note note--dim" id="lanUac">Turning this on shows a Windows
+        permission prompt, once, to open the firewall for it. Turning it off
+        may ask again.</p>
+      <p class="note" id="lanSaid" role="status" aria-live="polite"></p>
+      <div class="lan" id="lanBody" hidden>
+        <p class="split__cap">On the other device</p>
+        <dl class="kv">
+          <div class="kv__row"><dt>Proxy</dt><dd>Manual</dd></div>
+          <div class="kv__row"><dt>Server</dt><dd class="mono" id="lanAddr">&mdash;</dd>
+            <button class="kv__copy" id="lanCopyAddr" type="button">Copy</button></div>
+          <div class="kv__row"><dt>Port</dt><dd class="mono" id="lanPort">&mdash;</dd>
+            <button class="kv__copy" id="lanCopyPort" type="button">Copy</button></div>
+        </dl>
+        <p class="note note--dim" id="lanOthers" hidden></p>
+        <p class="note" id="lanClients"></p>
+        <p class="note" id="lanFw"></p>
+        <div class="pane__row">
+          <button class="btn btn--quiet btn--auto" id="lanFix" type="button" hidden>Allow in Windows Firewall</button>
+        </div>
+        <p class="note" id="lanLater" hidden>Applies when you reconnect.</p>
+        <p class="note note--dim">On an iPhone: Settings &rarr; Wi-Fi &rarr;
+          the (i) next to this network &rarr; Configure Proxy &rarr; Manual.
+          Android has the same under the network's advanced options. Anyone
+          on this network can use it, so share it on a network you trust.</p>
+      </div>
+    </section>
+
     <!-- 4 - the server of your own. Its own pane rather than a line, because
          unlike everything above it this one cannot be answered by choosing:
          there is a machine to set up first, and a pane that says so is
@@ -761,6 +921,46 @@
       <p class="pane__skip">Nothing to do here unless you rent a server.</p>
 
       <div class="pane__body">
+        <!-- The short way, first: a server that is already set up printed a
+             key, and the key is the whole of what this pane asks for. The
+             long way stays below for a server that has not been set up yet. -->
+        <div class="step">
+          <p class="step__cap">
+            <svg class="ico" aria-hidden="true"><use href="#i-key"/></svg>
+            <span>Have a key?</span>
+          </p>
+          <p class="pane__why">A server that is set up prints one line starting
+            with <b>relay://</b>. Paste it here and the server, both passwords
+            and its Shadowsocks settings all fill in at once.</p>
+          <label class="field">
+            <span class="field__cap">Key</span>
+            <span class="field__pair">
+              <input class="field__in mono" id="tunnelKey" type="password"
+                     placeholder="relay://…" autocomplete="off" spellcheck="false">
+              <button class="field__peek" id="tunnelKeyPeek" type="button"
+                      aria-pressed="false" aria-label="Show the key">
+                <svg class="ico" aria-hidden="true"><use href="#i-eye"/></svg>
+              </button>
+            </span>
+          </label>
+          <div class="pane__row pane__row--acts">
+            <button class="btn btn--quiet btn--auto" id="tunnelKeyUse" type="button">Use key</button>
+          </div>
+          <!-- Only once the server has said it speaks Shadowsocks. -->
+          <div class="via" id="tunnelViaBox" hidden>
+            <span class="field__cap" id="tunnelViaCap">Way in</span>
+            <div class="seg" id="tunnelVia" data-via="ws" role="group"
+                 aria-labelledby="tunnelViaCap">
+              <i class="seg__slide" aria-hidden="true"></i>
+              <button class="seg__opt" type="button" data-via="ss"
+                      aria-pressed="false">Shadowsocks</button>
+              <button class="seg__opt" type="button" data-via="ws"
+                      aria-pressed="true">WebSocket</button>
+            </div>
+          </div>
+          <p class="note" id="tunnelKeySaid"></p>
+        </div>
+
         <div class="step">
           <p class="step__cap">
             <svg class="ico" aria-hidden="true"><use href="#i-socket"/></svg>
@@ -853,6 +1053,22 @@
       </div>
     </section>
 
+    <!-- The server above, handed to a phone. A screen of its own rather than
+         one more pane here: this is visited each time a device is set up,
+         with a QR code per location at the end of it. Under the tunnel
+         because only once that is set up is there anything to share. Taken
+         off by the page on a backend that does not describe it. -->
+    <button class="pane pane--line pane--go" type="button" id="shareRow"
+            data-goto="share" style="--i:3" hidden>
+      <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg></span>
+      <span class="pane__copy">
+        <span class="pane__title">Configs for other devices</span>
+        <span class="pane__why">Your own server as VLESS and VMess links and
+          QR codes, for a phone without Relay on it.</span>
+      </span>
+      <svg class="ico pane__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+    </button>
+
     <section class="pane pane--strip" style="--i:4">
       <div class="pane__head">
         <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg></span>
@@ -864,6 +1080,98 @@
         <button class="btn btn--quiet btn--auto" id="chooseFolder" type="button">Choose folder&hellip;</button>
         <button class="btn btn--quiet btn--auto" id="resetFolder" type="button">Use default</button>
       </div>
+    </section>
+
+    </section>
+
+    <section class="screen" data-screen="share" data-title="Other devices" hidden>
+
+    <!-- Your server, for something that is not this window. Two panes,
+         because it is two moments: the asking - which places, then the wait
+         while each one's exits are timed from the server - and what came
+         back, which stays to be scanned until it is made again. -->
+    <section class="pane" id="prefShare" style="--i:0">
+      <div class="pane__head">
+        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg></span>
+        <h3 class="pane__title" id="shareTitle">Share with other devices</h3>
+        <span class="pill" id="sharePill" data-state="off">not ready</span>
+      </div>
+      <p class="pane__why">An iPhone, or anything with a V2Ray app &mdash;
+        <b>Shadowrocket</b>, <b>Streisand</b>, <b>V2Box</b>, <b>Hiddify</b>,
+        <b>sing-box</b> &mdash; can use your server without Relay on it. The
+        first config comes out at the server itself. Each place you add takes
+        one of the server's numbered slots: the server times that place's
+        exits, keeps the one that uploads best from where it stands, and the
+        slot goes out through it from then on.</p>
+      <p class="note" id="shareWhy" hidden></p>
+      <div id="shareBody" hidden>
+        <div class="split">
+          <div class="split__part">
+            <p class="split__cap" id="shareCap">Where they come out
+              <span class="share__count" id="shareCount"></span></p>
+            <ul class="chips split__chips" id="shareChips"
+                aria-labelledby="shareCap"></ul>
+            <div class="split__acts">
+              <button class="btn btn--quiet btn--auto" id="shareAdd" type="button"
+                      aria-haspopup="dialog" aria-expanded="false"
+                      aria-controls="sharePop">
+                <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
+                <span>Add a place&hellip;</span>
+              </button>
+            </div>
+            <div class="runpop" id="sharePop" role="dialog"
+                 aria-label="Places to add" hidden>
+              <label class="runpop__find">
+                <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+                <input id="shareFind" type="text" placeholder="Country or city"
+                       autocomplete="off" autocapitalize="off" spellcheck="false"
+                       aria-label="Filter the places">
+              </label>
+              <p class="runpop__none" id="shareFull" role="status" hidden></p>
+              <ul class="runpop__list" id="shareList" aria-label="Places"></ul>
+              <p class="runpop__none" id="shareNone" hidden></p>
+            </div>
+            <p class="note" id="shareLimit" aria-live="polite"></p>
+          </div>
+        </div>
+        <div class="pane__row split__go">
+          <button class="btn btn--quiet btn--auto" id="shareMake" type="button">Make configs</button>
+          <button class="btn btn--quiet btn--auto" id="shareStop" type="button" hidden>Cancel</button>
+          <p class="note" id="shareSaid" role="status" aria-live="polite"></p>
+        </div>
+        <ol class="runs" id="shareRuns" aria-label="Progress" hidden></ol>
+      </div>
+    </section>
+
+    <section class="pane pane--major" id="shareOut" style="--i:1" hidden>
+      <div class="pane__head">
+        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-key"/></svg></span>
+        <h3 class="pane__title">The configs</h3>
+        <span class="pill pill--quiet" id="shareAt"></span>
+      </div>
+      <p class="note is-bad">These links carry access to your server &mdash;
+        share them like a password.</p>
+      <div class="share__top">
+        <div class="seg" id="shareKind" data-proto="vless" role="group"
+             aria-label="Which kind of link, for every config">
+          <i class="seg__slide" aria-hidden="true"></i>
+          <button class="seg__opt" type="button" data-proto="vless"
+                  aria-pressed="true">VLESS</button>
+          <button class="seg__opt" type="button" data-proto="vmess"
+                  aria-pressed="false">VMess</button>
+        </div>
+        <span class="share__copies">
+          <button class="btn btn--quiet btn--auto" id="shareCopyAll" type="button">
+            <svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg>
+            <span>Copy all</span>
+          </button>
+          <button class="btn btn--quiet btn--auto" id="shareCopySub" type="button">
+            <svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg>
+            <span>Copy subscription</span>
+          </button>
+        </span>
+      </div>
+      <ul class="qrs" id="shareCards" aria-label="One config per slot"></ul>
     </section>
 
     </section>
@@ -1603,6 +1911,7 @@
 </dialog>
 
 <script src="fuse.js"></script>
+<script src="qrcode.min.js"></script>
 <script src="sphere.js"></script>
 <script src="app.js"></script>
 </body>

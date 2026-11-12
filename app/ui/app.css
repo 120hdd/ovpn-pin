@@ -2662,7 +2662,9 @@ canvas.blob__body {
   color: var(--text);
 }
 .step__cap .ico { width: 13px; height: 13px; flex: none; color: var(--text-off); }
-.step__cap .info { margin-left: 1px; }
+/* At the caption's far end, so the (i) of every step in a pane stands in one
+   column whatever its caption says. */
+.step__cap .info { margin-left: auto; }
 
 /* Inside a step the rhythm is the step's, not each piece's own. */
 .step .pane__row--code { margin: 8px 0 0; }
@@ -6015,3 +6017,230 @@ canvas.blob__body {
 #list .group .row__name,
 #list .row--auto .row__name { color: var(--text); }
 #list .row--auto .row__sub { color: var(--text-off); }
+
+/* ----------------------------------------- controls brought back for the
+   features behind them: how Windows is routed, the split tunnel, sharing on
+   Wi-Fi, the server key and configs for other devices. Built from the
+   pieces this sheet already has - the two-answer strip, chips, the recessed
+   box of .path - so they read as part of it rather than as a visitor. */
+
+/* The strip's slide, for each answer that sits second or third. */
+#routeWith[data-with='tun'] .seg__slide,
+#tunnelVia[data-via='ws'] .seg__slide,
+#shareKind[data-proto='vmess'] .seg__slide,
+.qr__kind[data-proto='vmess'] .seg__slide { transform: translateX(calc(100% + 2px)); }
+#splitMode[data-split='bypass'] .seg__slide,
+.qr__kind.seg--three[data-proto='vmess'] .seg__slide { transform: translateX(calc(100% + 2.7px)); }
+#splitMode[data-split='only'] .seg__slide,
+.qr__kind.seg--three[data-proto='ss'] .seg__slide { transform: translateX(calc(200% + 5.4px)); }
+
+#prefRouteWith .seg,
+#prefSplit > .seg,
+.via .seg { margin-top: 10px; }
+#routeWithSaid:empty { display: none; }
+
+/* Dimmed with the switch above it: Windows left alone, nothing to choose. */
+#prefRouteWith[data-off='1'] .seg { opacity: 0.45; }
+
+/* A recessed box holding a list, the way .path holds a path. */
+.split {
+  margin-top: 12px;
+  padding: 10px 11px 12px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / calc(0.22 * var(--shade)));
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.03);
+  transition: opacity 220ms var(--ease);
+}
+#prefSplit[data-off='1'] .split { opacity: 0.55; }
+.split__iran { display: flex; align-items: center; gap: 10px; }
+.split__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.split__name { font-size: 12px; color: var(--text); }
+.split__help { font-size: 10px; line-height: 14px; color: var(--text-off); }
+.split__part { margin-top: 12px; }
+.split__iran + .split__part {
+  padding-top: 12px;
+  box-shadow: 0 -1px 0 rgb(var(--wash) / 0.05);
+}
+.split > .split__part:first-child { margin-top: 0; }
+.split__cap {
+  display: flex; align-items: baseline; gap: 6px;
+  font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-off);
+}
+.split__chips { margin-top: 7px; }
+.split__chips:empty { display: none; }
+.split__acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.split__acts .btn .ico,
+.share__copies .btn .ico { width: 12px; height: 12px; }
+.split__add { margin-top: 8px; }
+.split__add .field__in { height: 30px; font-size: 11px; }
+.split__go { flex-wrap: wrap; }
+.split__go .note { margin-top: 0; flex: 1; min-width: 140px; }
+
+/* A chip that can be taken off: the name, then a small cross. */
+.chip--x { align-items: center; padding: 3px 4px 3px 10px; gap: 4px; }
+.chip__name { overflow-wrap: anywhere; }
+.chip__x {
+  display: grid; place-items: center;
+  width: 18px; height: 18px;
+  border-radius: 999px;
+  color: var(--text-off);
+}
+.chip__x .ico { width: 10px; height: 10px; }
+.chip__x:hover:not(:disabled) { color: var(--text); background: rgb(var(--wash) / 0.08); }
+.chip__x:disabled { opacity: 0.4; cursor: default; }
+.chip--fixed { color: var(--text); box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.12); }
+
+/* The lists that drop down under a row of buttons: running programs, and
+   places for other devices. */
+.runpop {
+  margin-top: 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.08), 0 8px 24px rgb(0 0 0 / 0.35);
+  overflow: hidden;
+}
+.runpop__find {
+  display: flex; align-items: center; gap: 7px;
+  padding: 0 10px;
+  box-shadow: 0 1px 0 rgb(var(--wash) / 0.06);
+}
+.runpop__find .ico { width: 12px; height: 12px; color: var(--text-off); flex: none; }
+.runpop__find input {
+  flex: 1; min-width: 0; height: 32px;
+  font: inherit; font-size: 11px;
+  color: var(--text); background: none; border: 0; outline: 0;
+  user-select: text; -webkit-user-select: text;
+}
+.runpop__list { list-style: none; max-height: 220px; overflow-y: auto; padding: 4px; }
+.runpop__list li { display: flex; align-items: center; gap: 2px; }
+.runpop__opt {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 11px; text-align: left;
+  color: var(--text-muted);
+}
+.runpop__opt:hover { background: rgb(var(--wash) / 0.06); color: var(--text); }
+.runpop__opt:focus-visible { outline: 0; background: rgb(var(--wash) / 0.08); }
+.runpop__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runpop__check { width: 12px; height: 12px; color: var(--ok); visibility: hidden; flex: none; }
+.runpop__opt[aria-pressed='true'] { color: var(--text); }
+.runpop__opt[aria-pressed='true'] .runpop__check { visibility: visible; }
+.runpop__none { padding: 10px; font-size: 10px; color: var(--text-off); }
+.sharepop__row--city .runpop__opt { padding-left: 30px; }
+.sharepop__flag {
+  width: 14px; height: 14px; flex: none;
+  border-radius: 999px;
+  background: center / cover no-repeat;
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.1);
+}
+.sharepop__row--city .sharepop__flag { display: none; }
+.sharepop__meta { font-size: 10px; color: var(--text-off); white-space: nowrap; }
+.sharepop__via {
+  display: grid; place-items: center;
+  width: 24px; height: 24px; flex: none;
+  border-radius: 6px;
+  color: var(--text-off);
+}
+.sharepop__via .ico { width: 12px; height: 12px; }
+.sharepop__via:hover { background: rgb(var(--wash) / 0.06); color: var(--text); }
+.sharepop__via[aria-pressed='true'] { color: var(--ok); background: rgba(31, 216, 164, 0.1); }
+
+/* Share on Wi-Fi: the switch in the head, then what to type. */
+.pane__switch { margin-left: auto; flex: none; }
+.lan { margin-top: 12px; }
+.kv {
+  margin-top: 7px;
+  padding: 4px 11px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / calc(0.22 * var(--shade)));
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.03);
+}
+.kv__row { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+.kv__row + .kv__row { box-shadow: 0 -1px 0 rgb(var(--wash) / 0.05); }
+.kv__row dt { width: 52px; font-size: 10px; color: var(--text-off); }
+.kv__row dd {
+  flex: 1; min-width: 0; font-size: 12px; color: var(--text);
+  user-select: text; -webkit-user-select: text;
+}
+.kv__copy {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 10px;
+  color: var(--text-off);
+}
+.kv__copy:hover { color: var(--text); background: rgb(var(--wash) / 0.06); }
+.kv__copy.copied { color: var(--ok); }
+
+/* The way in, once a key has said there are two. */
+.via { margin-top: 12px; }
+
+/* Other devices. */
+.share__count { text-transform: none; letter-spacing: 0; color: var(--text-muted); }
+.share__top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.share__top .seg { flex: 1; min-width: 150px; }
+.share__copies { display: flex; gap: 6px; }
+
+.runs { list-style: none; margin-top: 10px; }
+.run {
+  display: grid; grid-template-columns: 16px 1fr; column-gap: 8px;
+  padding: 6px 0;
+  font-size: 11px;
+}
+.run + .run { box-shadow: 0 -1px 0 rgb(var(--wash) / 0.05); }
+.run__mark { grid-row: span 2; display: grid; place-items: start center; padding-top: 2px; }
+.run__mark .ico { width: 12px; height: 12px; display: none; }
+.run[data-phase='pinned'] .run__ok { display: block; color: var(--ok); }
+.run[data-phase='failed'] .run__no,
+.run[data-phase='stopped'] .run__no { display: block; color: var(--fail); }
+.run[data-phase='testing'] .run__mark::before,
+.run[data-phase='waiting'] .run__mark::before {
+  content: ''; width: 7px; height: 7px; margin-top: 2px;
+  border-radius: 999px; background: var(--text-off); opacity: 0.5;
+}
+.run[data-phase='testing'] .run__mark::before { background: var(--work); opacity: 1; }
+.run__name { color: var(--text); }
+.run__detail { color: var(--text-off); font-size: 10px; }
+
+.qrs { list-style: none; margin-top: 12px; display: grid; gap: 10px; }
+.qr {
+  padding: 12px;
+  border-radius: 12px;
+  background: rgb(var(--wash) / 0.03);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.06);
+}
+.qr__head { display: flex; align-items: baseline; gap: 8px; }
+.qr__name { flex: 1; min-width: 0; font-size: 12px; color: var(--text); }
+.qr__slot { font-size: 10px; color: var(--text-off); }
+.qr__meta { margin-top: 3px; font-size: 10px; color: var(--text-off); }
+.qr .seg { margin-top: 10px; }
+.qr__code { display: flex; justify-content: center; margin-top: 12px; }
+.qr__code canvas { display: block; border-radius: 6px; image-rendering: pixelated; }
+.qr__link { display: block; max-height: 64px; overflow-y: auto; font-size: 10px; }
+
+/* A pane that is a way to another screen: the menu's row, in a pane's box. */
+.pane--go {
+  display: flex; width: 100%;
+  text-align: left;
+  background: rgb(var(--wash) / 0.022);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.055);
+  transition: background 180ms var(--ease);
+}
+.pane--go:hover { background: rgb(var(--wash) / 0.045); }
+.pane--go:active { background: var(--control-active); }
+.pane--go .pane__title { display: block; }
+.pane--go .pane__why { display: block; }
+.pane__chev {
+  flex: none;
+  width: 15px; height: 15px;
+  color: var(--text-off);
+  transform: rotate(-90deg);
+  transition: transform 220ms var(--ease), color 220ms var(--ease);
+}
+.pane--go:hover .pane__chev { transform: rotate(-90deg) translateY(3px); color: var(--text-muted); }
+@media (prefers-reduced-motion: reduce) {
+  .pane--go:hover .pane__chev { transform: rotate(-90deg); }
+}

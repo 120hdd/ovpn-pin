@@ -770,6 +770,7 @@ window.onConnected = (status) => {
             `${place}<span class="status__clock mono" id="statusClock"></span>`,
             e.host || '');
   paintClock();
+  lanPane.refresh();
   $('detIn').textContent = `${e.ip || '—'}:443`;
   $('detOut').textContent = confirmed || '—';
   $('detVia').textContent = e.host || '—';
@@ -866,6 +867,7 @@ window.onDisconnected = (info) => {
     ? `Windows is back to normal. Routed for ${info.minutes} minute${info.minutes === 1 ? '' : 's'}.`
     : 'Windows is back to normal.');
   render();
+  lanPane.refresh();
 };
 
 /* The Window screen: the tray menu's switches, plus keeping the connection
@@ -1739,9 +1741,11 @@ function paintTunnel(plan) {
   // it is, so the placeholder is the only thing that can say so.
   $('tunnelPass').placeholder = t.hasPassword ? 'saved' : 'made for you';
   $('tunnelApi').placeholder = t.hasApiPassword ? 'saved' : 'made for you';
+  paintVia(t);
   paintWayIn(t.edges, t);
-  // An address is not behind Cloudflare: there is no other way in to find.
-  $('tunnelScan').hidden = !!t.isAddress;
+  // An address is not behind Cloudflare, and Shadowsocks goes straight to
+  // the address either way: in both there is no other way in to find.
+  $('tunnelScan').hidden = !!t.isAddress || t.transport === 'ss';
 }
 
 /* Which address the client is dialling, which is normally nobody's business
@@ -1749,6 +1753,12 @@ function paintTunnel(plan) {
    one, so the pane does not grow a line saying nothing. */
 function paintWayIn(edges, t) {
   const line = $('tunnelWayIn');
+  if (t && t.transport === 'ss') {
+    line.textContent = `Straight to ${t.domain}:${t.ssPort || ''} over Shadowsocks`
+      + (t.ssPort ? `, and :${t.ssPort + 1} for server + exit.` : '.');
+    line.hidden = false;
+    return;
+  }
   // A server by address: the certificate kept the first time it was met is
   // the one it has to show from then on, and this is how to check it.
   if (t && t.isAddress) {
@@ -1852,6 +1862,1390 @@ function peek(fieldId, buttonId) {
     showing ? 'Show the password' : 'Hide the password');
 }
 
+/* ----------------------------------------------------- the key, and the way in */
+
+/* Shadowsocks or the WebSocket, for a server whose key offered both. */
+function paintVia(t) {
+  $('tunnelViaBox').hidden = !t.hasSs;
+  const seg = $('tunnelVia');
+  seg.dataset.via = t.transport === 'ss' ? 'ss' : 'ws';
+  for (const b of seg.querySelectorAll('.seg__opt')) {
+    b.setAttribute('aria-pressed', String(b.dataset.via === seg.dataset.via));
+  }
+}
+
+async function useTunnelKey() {
+  const btn = $('tunnelKeyUse');
+  const text = $('tunnelKey').value.trim();
+  if (!text) {
+    said($('tunnelKeySaid'), 'Paste the relay:// line first.', 'bad');
+    return;
+  }
+  busy(btn, true);
+  let r = null;
+  try { r = await window.pywebview.api.importKey(text); } catch (err) { r = null; }
+  busy(btn, false);
+  if (!r || !r.ok) {
+    said($('tunnelKeySaid'), (r && r.error) || 'That key could not be used.', 'bad');
+    return;
+  }
+  // Out of the page the moment it is on disk: it holds three passwords.
+  $('tunnelKey').value = '';
+  paintTunnel(r);
+  paintWay();
+  sharePane.refresh();
+  said($('tunnelKeySaid'),
+       `Set up for ${r.domain}${r.transport === 'ss' ? ', over Shadowsocks' : ''}. `
+       + 'Press Test below to check it carries.', 'good');
+}
+
+for (const b of $('tunnelVia').querySelectorAll('.seg__opt')) {
+  b.addEventListener('click', async () => {
+    const want = b.dataset.via;
+    const seg = $('tunnelVia');
+    if (seg.dataset.via === want || seg.dataset.busy === '1') return;
+    const was = seg.dataset.via;
+    seg.dataset.busy = '1';
+    paintVia({ hasSs: true, transport: want });
+    let r = null;
+    try { r = await window.pywebview.api.setTunnelTransport(want); } catch (err) { r = null; }
+    seg.dataset.busy = '0';
+    if (!r || !r.ok) {
+      paintVia({ hasSs: true, transport: was });
+      said($('tunnelKeySaid'), (r && r.error) || 'That could not be changed.', 'bad');
+      return;
+    }
+    paintTunnel(r);
+    said($('tunnelKeySaid'), want === 'ss'
+      ? 'Straight to the server over Shadowsocks.'
+      : 'Through the WebSocket, as before.', 'good');
+  });
+}
+
+$('tunnelKeyPeek').addEventListener('click', () => peek('tunnelKey', 'tunnelKeyPeek'));
+$('tunnelKeyUse').addEventListener('click', useTunnelKey);
+$('tunnelKey').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); useTunnelKey(); }
+});
+
+/* ------------------------------------------------- how Windows is routed */
+
+/* Under the switch that says whether Windows is routed, and out of reach
+   while it is off: neither answer does anything then. Tunnel is out of reach
+   in a copy with no sing-box.exe, unless it is somehow already chosen - then
+   it stays pressable, so it can be chosen away from. */
+function paintRouteWith() {
+  const seg = $('routeWith');
+  const off = !state.systemProxy;
+  const busyNow = seg.dataset.busy === '1';
+  seg.dataset.with = state.routeWith === 'tun' ? 'tun' : 'proxy';
+  $('prefRouteWith').dataset.off = off ? '1' : '0';
+  for (const b of seg.querySelectorAll('.seg__opt')) {
+    b.setAttribute('aria-pressed', String(b.dataset.with === seg.dataset.with));
+    b.disabled = off || busyNow
+      || (b.dataset.with === 'tun' && !state.tunReady && seg.dataset.with !== 'tun');
+  }
+  // Which programs a split tunnel can tell apart depends on this answer.
+  splitPane.note();
+  if (busyNow) return;
+  said($('routeWithSaid'), !state.tunReady
+    ? 'Tunnel needs sing-box.exe beside Relay, and this copy does not have it.'
+    : (seg.dataset.with === 'tun' && !state.elevated
+      ? 'Windows will ask for administrator approval each time this connects.'
+      : ''));
+}
+
+/* It moves on the press, holds while the machine answers, and goes back if
+   the answer is no. With a connection up the answer can take a while - it is
+   a UAC prompt waiting for a person. */
+for (const b of $('routeWith').querySelectorAll('.seg__opt')) {
+  b.addEventListener('click', async () => {
+    const seg = $('routeWith');
+    const want = b.dataset.with;
+    if (seg.dataset.busy === '1' || want === state.routeWith) return;
+    const was = state.routeWith;
+    state.routeWith = want;
+    seg.dataset.busy = '1';
+    paintRouteWith();
+    if (want === 'tun' && state.mode === 'on') {
+      said($('routeWithSaid'), 'Bringing up the network adapter…', 'work');
+    }
+    busy(null, true);
+    let r = null;
+    try { r = await window.pywebview.api.setRouteWith(want); } catch (err) { r = null; }
+    busy(null, false);
+    seg.dataset.busy = '0';
+    if (!r || r.ok === false) {
+      state.routeWith = (r && r.routeWith) || was;
+      paintRouteWith();
+      said($('routeWithSaid'), (r && r.error) || 'Windows would not take that.', 'bad');
+      return;
+    }
+    state.routeWith = r.routeWith || want;
+    paintRouteWith();
+  });
+}
+
+/* A chip with a way to take it off. Built, not written as a string: these
+   are whatever somebody typed, or names the backend sent. */
+function removableChip(value, label) {
+  const li = document.createElement('li');
+  li.dataset.value = value;
+  const c = document.createElement('span');
+  c.className = 'chip chip--x';
+  const name = document.createElement('span');
+  name.className = 'chip__name';
+  name.textContent = label || value;
+  const x = document.createElement('button');
+  x.type = 'button';
+  x.className = 'chip__x';
+  x.title = 'Remove';
+  x.setAttribute('aria-label', `Remove ${label || value}`);
+  x.append(icon('#i-x', 'ico'));
+  c.append(name, x);
+  li.append(c);
+  return li;
+}
+
+/* A list that drops down under the row of buttons it belongs to, with a
+   filter at the top. Shared by the running programs and the places. */
+function dropList(pop, opener, find) {
+  let open = false;
+  function outside(e) {
+    if (!pop.contains(e.target) && !opener.contains(e.target)) hide(false);
+  }
+  function show() {
+    open = true;
+    pop.hidden = false;
+    opener.setAttribute('aria-expanded', 'true');
+    find.focus({ preventScroll: true });
+    pop.scrollIntoView({ block: 'nearest' });
+    document.addEventListener('pointerdown', outside, true);
+  }
+  function hide(refocus) {
+    if (!open) return;
+    open = false;
+    pop.hidden = true;
+    opener.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outside, true);
+    if (refocus) opener.focus({ preventScroll: true });
+  }
+  pop.addEventListener('keydown', (e) => {
+    const rows = [...pop.querySelectorAll('.runpop__opt')];
+    const at = rows.indexOf(document.activeElement);
+    if (e.key === 'Escape') {
+      // Here and not in the sheet's handler: Escape puts the list away, not
+      // the screen behind it.
+      e.preventDefault();
+      e.stopPropagation();
+      hide(true);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      (rows[Math.min(at + 1, rows.length - 1)] || find).focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      (at > 0 ? rows[at - 1] : find).focus();
+    }
+  });
+  pop.addEventListener('focusout', (e) => {
+    const to = e.relatedTarget;
+    if (open && to && !pop.contains(to) && to !== opener) hide(false);
+  });
+  return { show, hide, isOpen: () => open };
+}
+
+/* ------------------------------------------------------------ split tunnel */
+
+/* The pane holds a draft. What the backend says is in force is state.split;
+   the two only become one again on Apply - with a tunnel up, applying
+   restarts the adapter, and that should happen once, not once per chip. A
+   repaint from the backend replaces the draft only while it is untouched. */
+const splitPane = (() => {
+  const pane = $('prefSplit');
+  const seg = $('splitMode');
+  const apps = $('splitApps');
+  const sites = $('splitSites');
+  const input = $('splitSite');
+  const siteSaid = $('splitSiteSaid');
+  const apply = $('splitApply');
+  const told = $('splitApplied');
+  const runBtn = $('splitRunning');
+  const find = $('splitRunFind');
+  const runList = $('splitRunList');
+  const runNone = $('splitRunNone');
+  const pop = dropList($('splitRun'), runBtn, find);
+
+  const MODES = ['off', 'bypass', 'only'];
+  const SAID = {
+    off: 'Everything goes through Relay. The list waits here until one of the other two is chosen.',
+    bypass: 'Everything goes through Relay except what is listed, which goes straight out.',
+    only: 'Only what is listed goes through Relay; everything else goes straight out.',
+  };
+  // The pill is what is in force, not what is on screen.
+  const PILL = { off: 'off', bypass: 'except list', only: 'only list' };
+
+  let draft = null;
+  let answer = null;    // the last Apply's {text, kind}, until the next edit
+  let applying = false;
+  let running = [];
+  let siteErr = '';     // 'local' | 'rejected'
+
+  const tidy = (s) => ({
+    mode: MODES.includes(s && s.mode) ? s.mode : 'off',
+    iran: !!(s && s.iran),
+    apps: Array.isArray(s && s.apps) ? s.apps.map(String) : [],
+    domains: Array.isArray(s && s.domains) ? s.domains.map(String) : [],
+  });
+  const copy = (s) => ({ ...s, apps: s.apps.slice(), domains: s.domains.slice() });
+  // Order-blind: taking a chip off and putting it back is not a change.
+  const key = (list) => list.map((v) => v.toLowerCase()).sort().join('\n');
+  const same = (a, b) => !!a && !!b && a.mode === b.mode && a.iran === b.iran
+    && key(a.apps) === key(b.apps) && key(a.domains) === key(b.domains);
+  const listOf = (kind) => (kind === 'program' ? apps : sites);
+  const valuesOf = (kind) => (kind === 'program' ? draft.apps : draft.domains);
+  const rowFor = (list, value) => [...list.children].find((li) => li.dataset.value === value);
+
+  function take(info) {
+    if (!info || !info.split) {
+      if (!state.split) pane.hidden = true;
+      return;
+    }
+    const was = state.split;
+    state.split = tidy(info.split);
+    if (info.splitLists) state.splitLists = info.splitLists;
+    if (!draft || same(draft, was)) draft = copy(state.split);
+    paint();
+  }
+
+  function paint() {
+    if (!draft) { pane.hidden = true; return; }
+    pane.hidden = false;
+    const d = draft;
+    seg.dataset.split = d.mode;
+    pane.dataset.off = d.mode === 'off' ? '1' : '0';
+    for (const b of seg.querySelectorAll('.seg__opt')) {
+      b.setAttribute('aria-pressed', String(b.dataset.split === d.mode));
+    }
+    $('splitSaid').textContent = SAID[d.mode];
+    $('splitIran').setAttribute('aria-checked', String(d.iran));
+    paintLists();
+    chips(apps, d.apps);
+    chips(sites, d.domains);
+    note();
+    $('splitEmpty').hidden = !(d.mode === 'only' && !d.iran
+                               && !d.apps.length && !d.domains.length);
+    const mode = (state.split || {}).mode || 'off';
+    $('splitPill').dataset.state = mode === 'off' ? '' : 'on';
+    $('splitPill').textContent = PILL[mode];
+    if (applying) return;
+    const dirty = !same(d, state.split);
+    apply.disabled = !dirty;
+    if (answer) said(told, answer.text, answer.kind);
+    else said(told, dirty ? 'Not applied yet.' : '');
+  }
+
+  /* The counts are the backend's, read off the lists it ships. Zero of both
+     is a copy without them, and saying so beats a switch that matches
+     nothing while looking as though it matches all of Iran. */
+  function paintLists() {
+    const l = state.splitLists;
+    const n = (x) => Number(x || 0).toLocaleString('en-US');
+    $('splitIranSaid').textContent = !l
+      ? 'Iranian domains and Iranian address ranges'
+      : (l.domains || l.ranges)
+        ? `${n(l.domains)} domains and ${n(l.ranges)} address ranges`
+        : 'The lists are missing from this copy, so this has nothing to match';
+  }
+
+  /* Through the proxy setting the only traffic Relay ever sees is what a
+     program chose to send it, so a program that ignores the setting is not
+     "except" anything - it was never coming through in the first place. */
+  function note() {
+    $('splitAppsNote').textContent = state.routeWith === 'tun'
+      ? 'Every program is affected.'
+      : 'With the proxy setting only programs that use it are affected. '
+        + 'Choose Tunnel above to cover every program.';
+  }
+
+  /* Matched up by value rather than rebuilt, so focus on a remove button
+     survives a repaint that changes nothing. */
+  function chips(list, values) {
+    const have = new Map([...list.children].map((li) => [li.dataset.value, li]));
+    const keep = new Set(values);
+    for (const [v, li] of have) if (!keep.has(v)) li.remove();
+    let at = list.firstElementChild;
+    for (const v of values) {
+      const li = have.get(v) || removableChip(v);
+      if (li === at) at = at.nextElementSibling;
+      else list.insertBefore(li, at);
+    }
+  }
+
+  function edited() {
+    answer = null;
+    paint();
+    if (pop.isOpen()) marks();
+  }
+
+  function add(kind, values) {
+    if (!draft) return;
+    const into = valuesOf(kind);
+    let fresh = 0;
+    for (const v of values) {
+      const hit = into.find((x) => x.toLowerCase() === v.toLowerCase());
+      // Already in: the chip that is there lights up instead.
+      if (hit) {
+        const li = rowFor(listOf(kind), hit);
+        if (li) lit(li.firstElementChild);
+        continue;
+      }
+      into.push(v);
+      fresh += 1;
+    }
+    if (fresh) edited();
+  }
+
+  function leave(li, kind) {
+    if (!li) return;
+    const value = li.dataset.value;
+    const near = li.nextElementSibling || li.previousElementSibling;
+    const held = li.contains(document.activeElement);
+    const into = valuesOf(kind);
+    const i = into.indexOf(value);
+    if (i >= 0) into.splice(i, 1);
+    edited();
+    if (!held) return;
+    const to = (near && near.isConnected && near.querySelector('.chip__x'))
+      || (kind === 'program' ? $('splitPick') : input);
+    to.focus({ preventScroll: true });
+  }
+
+  for (const [list, kind] of [[apps, 'program'], [sites, 'site']]) {
+    list.addEventListener('click', (e) => {
+      const x = e.target.closest('.chip__x');
+      if (x) leave(x.closest('li'), kind);
+    });
+    list.addEventListener('keydown', (e) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const x = e.target.closest('.chip__x');
+      if (!x) return;
+      e.preventDefault();
+      leave(x.closest('li'), kind);
+    });
+  }
+
+  for (const b of seg.querySelectorAll('.seg__opt')) {
+    b.addEventListener('click', () => {
+      if (!draft || draft.mode === b.dataset.split) return;
+      draft.mode = b.dataset.split;
+      edited();
+    });
+  }
+
+  $('splitIran').addEventListener('click', () => {
+    if (!draft) return;
+    draft.iran = !draft.iran;
+    edited();
+  });
+
+  /* A Windows dialog. The button holds until it has closed, so a second one
+     cannot be asked for behind it. */
+  $('splitPick').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    pop.hide(false);
+    busy(btn, true);
+    let r = null;
+    try { r = await window.pywebview.api.pickApps(); } catch (err) { r = null; }
+    busy(btn, false);
+    btn.focus({ preventScroll: true });
+    if (!r || r.error) {
+      answer = { text: (r && r.error) || 'The program picker would not open.', kind: 'bad' };
+      paint();
+      return;
+    }
+    add('program', (Array.isArray(r.apps) ? r.apps : []).map(String));
+  });
+
+  /* Commas and new lines separate entries, so a list pasted from somewhere
+     else goes in as the several chips it is. The backend has the real say
+     on Apply. */
+  function addSites() {
+    const parts = input.value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+    if (!parts.length) {
+      siteErr = 'local';
+      said(siteSaid, 'Type a site, an address or a range first.', 'bad');
+      input.focus({ preventScroll: true });
+      return;
+    }
+    const spaced = parts.find((p) => /\s/.test(p));
+    if (spaced) {
+      siteErr = 'local';
+      said(siteSaid, `“${spaced}” has a space in it.`, 'bad');
+      return;
+    }
+    if (siteErr === 'local') { siteErr = ''; said(siteSaid, ''); }
+    add('site', parts);
+    input.value = '';
+  }
+
+  $('splitSiteAdd').addEventListener('click', addSites);
+  // Enter adds; it does not apply. Applying can restart the adapter.
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addSites(); }
+  });
+  input.addEventListener('input', () => {
+    if (siteErr === 'local') { siteErr = ''; said(siteSaid, ''); }
+  });
+
+  /* ----------------------------------------------------- running now */
+
+  function marks() {
+    const mine = new Set(draft.apps.map((a) => a.toLowerCase()));
+    for (const b of runList.querySelectorAll('.runpop__opt')) {
+      b.setAttribute('aria-pressed', String(mine.has(b.dataset.app.toLowerCase())));
+    }
+  }
+
+  function drawRunning() {
+    const q = find.value.trim().toLowerCase();
+    const shown = running.filter((a) => a.toLowerCase().includes(q));
+    runList.replaceChildren(...shown.map((a) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'runpop__opt';
+      b.dataset.app = a;
+      const name = document.createElement('span');
+      name.className = 'runpop__name';
+      name.textContent = a;
+      b.append(name, icon('#i-check', 'ico runpop__check'));
+      li.append(b);
+      return li;
+    }));
+    marks();
+    runNone.hidden = shown.length > 0;
+    runNone.textContent = running.length
+      ? `Nothing running matches “${find.value.trim()}”.`
+      : 'Windows named nothing running that could be listed.';
+  }
+
+  runBtn.addEventListener('click', async () => {
+    if (pop.isOpen()) { pop.hide(true); return; }
+    if (!draft || runBtn.dataset.busy === '1') return;
+    busy(runBtn, true);
+    let r = null;
+    try { r = await window.pywebview.api.runningApps(); } catch (err) { r = null; }
+    busy(runBtn, false);
+    running = r && Array.isArray(r.apps) ? r.apps.map(String) : [];
+    find.value = '';
+    drawRunning();
+    if (!r || r.error) {
+      runNone.hidden = false;
+      runNone.textContent = (r && r.error) || 'Windows would not say what is running.';
+    }
+    pop.show();
+  });
+
+  function toggleRunning(b) {
+    const a = b.dataset.app;
+    const hit = draft.apps.find((x) => x.toLowerCase() === a.toLowerCase());
+    if (hit) {
+      draft.apps.splice(draft.apps.indexOf(hit), 1);
+      edited();
+      return;
+    }
+    add('program', [a]);
+  }
+
+  find.addEventListener('input', drawRunning);
+  runList.addEventListener('click', (e) => {
+    const b = e.target.closest('.runpop__opt');
+    if (b) toggleRunning(b);
+  });
+  find.addEventListener('keydown', (e) => {
+    // Type, Enter: the first match goes in. Only ever in.
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const first = runList.querySelector('.runpop__opt');
+    if (first && first.getAttribute('aria-pressed') !== 'true') toggleRunning(first);
+  });
+
+  /* ------------------------------------------------------------ apply */
+
+  /* What is in force afterwards is whatever the backend says, not what was
+     sent. With a tunnel up the answer waits on the adapter coming back -
+     possibly behind a UAC prompt, so possibly behind a person. */
+  async function commit() {
+    if (applying || !draft || same(draft, state.split)) return;
+    pop.hide(false);
+    const want = copy(draft);
+    const before = state.split;
+    const tunUp = state.mode === 'on' && state.systemProxy && state.routeWith === 'tun'
+      && !(want.mode === 'off' && (!before || before.mode === 'off'));
+    applying = true;
+    answer = null;
+    busy(apply, true);
+    said(told, tunUp
+      ? `Restarting the network adapter with the new list…${
+        state.elevated ? '' : ' Windows may ask for approval.'}`
+      : 'Applying…', 'work');
+    let r = null;
+    try { r = await window.pywebview.api.setSplit(want); } catch (err) { r = null; }
+    applying = false;
+    busy(apply, false);
+    // Edited while it was out: that edit is newer than the answer.
+    const moved = !same(draft, want);
+    if (!r || r.ok === false) {
+      if (r && r.split) state.split = tidy(r.split);
+      answer = { text: (r && r.error) || 'That could not be applied.', kind: 'bad' };
+    } else {
+      state.split = tidy(r.split || want);
+      if (!moved) draft = copy(state.split);
+      const rejected = Array.isArray(r.rejected) ? r.rejected.map(String) : [];
+      siteErr = rejected.length ? 'rejected' : '';
+      said(siteSaid, rejected.length
+        ? `Left out — not a site, address or range: ${rejected.join(', ')}`
+        : '', 'bad');
+      const now = r.applied === 'now';
+      let text;
+      if (state.split.mode !== 'off') {
+        text = !now ? 'Saved. It takes effect the next time Relay connects.'
+          : tunUp ? 'In force — the adapter is back up with the new list.'
+            : 'In force on the connection that is up now.';
+      } else if (before && before.mode !== 'off') {
+        text = now ? 'Off. Everything goes through Relay again.'
+          : 'Saved. It is off from the next time Relay connects.';
+      } else {
+        text = 'Saved. The list is kept for when it is turned on.';
+      }
+      answer = { kind: 'good', text };
+    }
+    paint();
+  }
+
+  apply.addEventListener('click', commit);
+
+  return { take, paint, note, hide: () => pop.hide(false) };
+})();
+
+/* ------------------------------------------------------- share on Wi-Fi */
+
+/* Off, the proxy listens on this machine only. On, it listens on the LAN
+   too, which needs a Windows Firewall rule - the backend asks for it with a
+   UAC prompt, so the page says so before the click. */
+const lanPane = (() => {
+  const api = () => window.pywebview.api;
+  let on = false;
+  let pressing = false;
+  let asking = false;
+  let applied = null;      // 'now' | 'next' from the last switch press
+  let snap = null;         // the last lanShareState answer
+  let timer = null;
+  let note = null;         // {text, kind} from the last press, until the next
+
+  const supported = () => typeof api().setLanShare === 'function'
+    && typeof api().lanShareState === 'function';
+  const visible = () => state.screen === 'connection' && $('prefs').open;
+
+  function paint() {
+    const sw = $('lanSwitch');
+    sw.setAttribute('aria-checked', String(on));
+    sw.dataset.busy = pressing ? '1' : '0';
+    sw.disabled = pressing;
+    $('lanBody').hidden = !on;
+    $('lanUac').hidden = on;
+    said($('lanSaid'), note ? note.text : '', note && note.kind);
+    if (!on) return;
+
+    const s = snap || {};
+    const addrs = s.addrs || [];
+    const main = addrs[0];
+    $('lanAddr').textContent = main || (snap ? 'no address found' : 'looking…');
+    $('lanPort').textContent = String(s.port || state.port);
+    $('lanCopyAddr').hidden = !main;
+
+    // Every other way in, small. adapters carry the network's name when
+    // Windows has one.
+    const names = new Map((s.adapters || []).map((a) => [a.ip, a]));
+    const more = addrs.slice(1).map((ip) => {
+      const a = names.get(ip);
+      const tag = a ? [a.name, a.network].filter(Boolean).join(', ') : '';
+      return tag ? `${ip} (${tag})` : ip;
+    });
+    $('lanOthers').textContent = more.length ? `Also reachable at ${more.join(' · ')}` : '';
+    $('lanOthers').hidden = !more.length;
+
+    const n = s.clients | 0;
+    $('lanClients').textContent = snap
+      ? (n ? `${n} device${n === 1 ? '' : 's'} used it in the last five minutes.`
+        : 'No other device has used it yet.')
+      : '';
+
+    const fw = s.firewall;
+    const fwSaid = !snap ? ''
+      : fw === 'ok' ? 'Windows lets other devices in.'
+        : fw === 'missing' ? 'Windows is blocking other devices: the firewall rule for this port is missing.'
+          : fw === 'public-network' ? 'Windows treats this Wi-Fi as Public and blocks other devices. Set it to Private in Windows settings.'
+            : 'Could not check the Windows firewall.';
+    said($('lanFw'), fwSaid,
+         fw === 'missing' || fw === 'public-network' ? 'bad' : (fw === 'ok' ? 'good' : ''));
+    $('lanFix').hidden = !(snap && fw === 'missing');
+
+    // On but not listening: the setting is saved and the proxy has not been
+    // restarted with it.
+    $('lanLater').hidden = !(applied === 'next' || (snap && s.listening === false));
+  }
+
+  async function poll() {
+    if (asking || !on || !supported()) return;
+    asking = true;
+    try {
+      const r = await api().lanShareState();
+      if (r) snap = r;
+      if (r && typeof r.on === 'boolean' && r.on !== on && !pressing) on = r.on;
+    } catch (err) { /* keep the last answer */ }
+    asking = false;
+    paint();
+  }
+
+  function stop() { clearInterval(timer); timer = null; }
+
+  function schedule() {
+    if (timer) return;
+    timer = setInterval(() => {
+      if (!on || !visible()) { stop(); return; }
+      poll();
+    }, 10000);
+  }
+
+  async function set(want) {
+    if (pressing) return;
+    pressing = true;
+    note = { text: want ? 'Waiting for Windows to ask permission…' : 'Turning off…', kind: 'work' };
+    paint();
+    let r;
+    try { r = await api().setLanShare(want); } catch (err) { r = { ok: false, error: String(err) }; }
+    pressing = false;
+    if (r && r.ok) {
+      on = !!r.lanShare;
+      applied = r.applied || null;
+      note = r.warning ? { text: r.warning, kind: 'bad' }
+        : (r.firewallLeft
+          ? { text: 'Off. The firewall rule was left behind; with nothing listening it lets nothing in.', kind: '' }
+          : null);
+    } else {
+      if (r && typeof r.lanShare === 'boolean') on = r.lanShare;
+      note = { text: (r && r.error) || 'Could not change it.', kind: 'bad' };
+    }
+    if (on) { snap = null; schedule(); }
+    paint();
+    if (on) poll();
+  }
+
+  async function fix() {
+    $('lanFix').disabled = true;
+    note = { text: 'Waiting for Windows to ask permission…', kind: 'work' };
+    paint();
+    let r;
+    try { r = await api().fixLanShareFirewall(); } catch (err) { r = { ok: false, error: String(err) }; }
+    $('lanFix').disabled = false;
+    note = r && r.ok ? null : { text: (r && r.error) || 'Could not add the rule.', kind: 'bad' };
+    if (r && r.firewall && snap) snap.firewall = r.firewall;
+    paint();
+    poll();
+  }
+
+  $('lanSwitch').addEventListener('click', () => set(!on));
+  $('lanFix').addEventListener('click', fix);
+  $('lanCopyAddr').addEventListener('click', (e) => {
+    copyText(e.currentTarget, (snap && snap.addrs && snap.addrs[0]) || '');
+  });
+  $('lanCopyPort').addEventListener('click', (e) => {
+    copyText(e.currentTarget, String((snap && snap.port) || state.port));
+  });
+
+  return {
+    take(info) {
+      const has = 'lanShare' in info && supported();
+      $('prefLan').hidden = !has;
+      if (!has) return;
+      if (!pressing) on = !!info.lanShare;
+      paint();
+      if (on && visible()) { poll(); schedule(); }
+    },
+    screen(slug) {
+      if (slug === 'connection' && on) { poll(); schedule(); } else if (slug !== 'connection') stop();
+    },
+    /* Connected or not: whether it is listening has probably changed. */
+    refresh() { if (on && visible()) poll(); },
+  };
+})();
+
+/* ------------------------------------------------------- other devices */
+
+/* The server keeps a few numbered slots. Slot 0 comes out at the server
+   itself and is always made; every place added here takes one of the others,
+   and the backend times that place's exits from the server and pins the slot
+   to the one that uploads best from where the server stands. A pick goes to
+   the backend in the same pieces connect() takes a code apart into. */
+const sharePane = (() => {
+  const menuRow = $('shareRow');
+  const out = $('shareOut');
+  const body = $('shareBody');
+  const whyLine = $('shareWhy');
+  const chipList = $('shareChips');
+  const addBtn = $('shareAdd');
+  const find = $('shareFind');
+  const list = $('shareList');
+  const none = $('shareNone');
+  const limit = $('shareLimit');
+  const fullLine = $('shareFull');
+  const make = $('shareMake');
+  const stop = $('shareStop');
+  const told = $('shareSaid');
+  const runs = $('shareRuns');
+  const cards = $('shareCards');
+  const kindSeg = $('shareKind');
+  const pop = dropList($('sharePop'), addBtn, find);
+
+  // Byte mode keeps the low eight bits of each character, which is wrong
+  // the day a name has a letter outside Latin-1 in it.
+  if (window.qrcode && qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs['UTF-8']) {
+    qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+  }
+
+  const NOT_READY = 'This needs your own server, set up under Connection → Your own tunnel.';
+  const KINDS = { vless: 'VLESS', vmess: 'VMess', ss: 'SS' };
+  const PHASE_SAID = {
+    waiting: 'waiting its turn',
+    testing: 'timing its exits from the server…',
+    pinned: 'pinned',
+    failed: 'no exit there answered',
+    stopped: 'not reached',
+  };
+  const QR_SIDE = 200;
+  const QR_MAX = 240;
+  const QUIET = 4;
+
+  const ex = { ready: false, slots: 0, why: '', host: '' };
+  let known = false;
+  let picks = [];
+  let offered = new Map();
+  let working = false;
+  let stopping = false;
+  const held = { make: false, stop: false };
+  let result = null;     // {at, links, subscription}
+  let kind = 'vless';
+  const byCard = new WeakMap();
+
+  function take(info) {
+    if (!info || !info.export) {
+      if (!known) menuRow.hidden = true;
+      return;
+    }
+    known = true;
+    menuRow.hidden = false;
+    adopt(info.export);
+  }
+
+  function adopt(e) {
+    ex.ready = !!e.ready;
+    ex.slots = Math.max(0, Number(e.slots) || 0);
+    ex.why = String(e.why || '');
+    if (e.host) ex.host = String(e.host);
+    if (picks.length > ex.slots) picks = picks.slice(0, ex.slots);
+    paint();
+  }
+
+  /* Asked each time the screen opens: the last set of links is the
+     server's business and only this screen wants it. */
+  async function opened() {
+    if (!known) return;
+    let r = null;
+    try { r = await window.pywebview.api.exportState(); } catch (err) { r = null; }
+    if (!r) return;
+    adopt(r);
+    const last = r.last;
+    if (!working && last && Array.isArray(last.links)
+        && (!result || (Number(last.at) || 0) > (result.at || 0))) {
+      result = { at: Number(last.at) || 0, links: last.links,
+                 subscription: last.subscription || null };
+      drawResult();
+      paint();
+    }
+    paintAt();
+  }
+
+  function paintAt() {
+    $('shareAt').textContent = result && result.at ? `made ${whenAgo(result.at)}` : '';
+  }
+
+  function paint() {
+    whyLine.hidden = ex.ready;
+    whyLine.textContent = ex.ready ? '' : (ex.why || NOT_READY);
+    body.hidden = !ex.ready;
+    out.hidden = !ex.ready || !result;
+    paintPill();
+    if (!ex.ready) { pop.hide(false); return; }
+    paintChips();
+    $('shareCount').textContent = ex.slots ? `${picks.length} of ${ex.slots}` : '';
+    addBtn.hidden = ex.slots === 0;
+    addBtn.disabled = working;
+    stop.hidden = !working;
+    for (const x of chipList.querySelectorAll('.chip__x')) x.disabled = working;
+    said(limit, ex.slots === 0
+      ? 'This server keeps no slots for other places, so only the server '
+        + 'itself can be shared. Running the installer again adds them.' : '');
+    const full = ex.slots > 0 && picks.length >= ex.slots;
+    fullLine.hidden = !full;
+    fullLine.textContent = full
+      ? `All ${ex.slots} slot${ex.slots === 1 ? ' is' : 's are'} taken. `
+        + 'Take a place off to add another.' : '';
+  }
+
+  function paintPill() {
+    const pill = $('sharePill');
+    let text = 'ready';
+    let mark = '';
+    if (!ex.ready) { text = 'not ready'; mark = 'off'; }
+    else if (working) { text = 'making'; mark = 'work'; }
+    else if (result) {
+      const n = result.links.filter((l) => !l.error).length;
+      text = `${n} config${n === 1 ? '' : 's'}`;
+      mark = 'on';
+    }
+    pill.dataset.state = mark;
+    pill.textContent = text;
+  }
+
+  function pickOf(c, city, via) {
+    const code = (city ? `${c.code}/${city.code}` : c.code) + (via ? `:${via}` : '');
+    const where = city ? `${city.name}, ${c.name}` : c.name;
+    return {
+      code,
+      country: c.code,
+      city: city ? city.code : null,
+      provider: via || null,
+      only: null,
+      label: via ? `${where} · ${PROVIDER_NAMES[via] || via}` : where,
+    };
+  }
+
+  /* The server itself is always made and cannot be taken off - so it is a
+     fact in the row rather than an entry with a cross on it. */
+  function serverChip() {
+    const li = document.createElement('li');
+    li.dataset.fixed = '1';
+    const c = document.createElement('span');
+    c.className = 'chip chip--fixed';
+    c.title = 'Slot 0 comes out at the server itself, and is always made.';
+    const name = document.createElement('span');
+    name.className = 'chip__name';
+    name.textContent = 'The server itself';
+    const host = document.createElement('span');
+    host.className = 'chip__count mono';
+    c.append(name, host);
+    li.append(c);
+    return li;
+  }
+
+  function paintChips() {
+    let first = chipList.firstElementChild;
+    if (!first || first.dataset.fixed !== '1') {
+      first = serverChip();
+      chipList.prepend(first);
+    }
+    first.querySelector('.chip__count').textContent = ex.host || '';
+    const have = new Map([...chipList.children].filter((li) => li !== first)
+      .map((li) => [li.dataset.value, li]));
+    const keep = new Set(picks.map((p) => p.code));
+    for (const [v, li] of have) if (!keep.has(v)) li.remove();
+    let at = first.nextElementSibling;
+    for (const p of picks) {
+      const li = have.get(p.code) || removableChip(p.code, p.label);
+      if (li === at) at = at.nextElementSibling;
+      else chipList.insertBefore(li, at);
+    }
+  }
+
+  function edited() {
+    paint();
+    if (pop.isOpen()) marks();
+  }
+
+  function toggle(code) {
+    if (working) return;
+    if (picks.some((p) => p.code === code)) {
+      picks = picks.filter((p) => p.code !== code);
+      edited();
+      return;
+    }
+    const p = offered.get(code);
+    if (!p) return;
+    if (picks.length >= ex.slots) { lit(fullLine); return; }
+    picks.push(p);
+    edited();
+  }
+
+  chipList.addEventListener('click', (e) => {
+    const x = e.target.closest('.chip__x');
+    if (!x || working) return;
+    const li = x.closest('li');
+    const near = li.nextElementSibling;
+    picks = picks.filter((p) => p.code !== li.dataset.value);
+    edited();
+    ((near && near.isConnected && near.querySelector('.chip__x')) || addBtn)
+      .focus({ preventScroll: true });
+  });
+
+  /* A place's row, and when two providers reach it, one small button for
+     each provider's share of it alone. */
+  function placeRow(c, city) {
+    const base = pickOf(c, city, null);
+    offered.set(base.code, base);
+    const li = document.createElement('li');
+    li.className = 'sharepop__row' + (city ? ' sharepop__row--city' : '');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'runpop__opt';
+    b.dataset.code = base.code;
+    const flag = document.createElement('span');
+    flag.className = 'sharepop__flag';
+    flag.setAttribute('aria-hidden', 'true');
+    if (!city) flag.style.backgroundImage = flagUrl(c.code);
+    const name = document.createElement('span');
+    name.className = 'runpop__name';
+    name.textContent = city ? city.name : c.name;
+    const meta = document.createElement('span');
+    meta.className = 'sharepop__meta';
+    const n = city ? city.count : c.count;
+    const cities = (c.cityList || []).length;
+    meta.textContent = (!city && cities > 1 ? `${cities} cities · ` : '')
+      + `${n || 0} relay${n === 1 ? '' : 's'}`;
+    b.append(flag, name, meta, icon('#i-check', 'ico runpop__check'));
+    li.append(b);
+    const by = (city || c).by || {};
+    const who = Object.keys(by).filter((k) => by[k] > 0).sort();
+    if (who.length > 1) {
+      for (const via of who) {
+        const p = pickOf(c, city, via);
+        offered.set(p.code, p);
+        const w = document.createElement('button');
+        w.type = 'button';
+        w.className = 'sharepop__via';
+        w.dataset.code = p.code;
+        w.title = `${p.label}: only ${PROVIDER_NAMES[via] || via}'s exits`;
+        w.setAttribute('aria-label', w.title);
+        w.append(providerMark(via, 'ico'));
+        li.append(w);
+      }
+    }
+    return li;
+  }
+
+  /* Alphabetical: this list is for finding a place by name. A filter that
+     names a city keeps its country above it. */
+  function drawPlaces() {
+    const q = find.value.trim().toLowerCase();
+    const has = (s) => String(s || '').toLowerCase().includes(q);
+    offered = new Map();
+    const rows = [];
+    const all = state.countries.slice().sort((a, b) => a.name.localeCompare(b.name));
+    for (const c of all) {
+      const cityList = (c.cityList || []).length > 1 ? c.cityList : [];
+      const whole = !q || has(c.name) || has(c.code) || [].concat(c.alias || []).some(has);
+      const cities = whole ? cityList : cityList.filter((x) => has(x.name) || has(x.nick));
+      if (!whole && !cities.length) continue;
+      rows.push(placeRow(c, null));
+      for (const city of cities) rows.push(placeRow(c, city));
+    }
+    list.replaceChildren(...rows);
+    marks();
+    none.hidden = rows.length > 0;
+    none.textContent = state.countries.length
+      ? `No place matches “${find.value.trim()}”.`
+      : 'The exit list is empty. Add an account under Accounts first.';
+  }
+
+  function marks() {
+    const mine = new Set(picks.map((p) => p.code));
+    for (const b of list.querySelectorAll('[data-code]')) {
+      b.setAttribute('aria-pressed', String(mine.has(b.dataset.code)));
+    }
+  }
+
+  addBtn.addEventListener('click', () => {
+    if (pop.isOpen()) { pop.hide(true); return; }
+    if (working || !ex.ready) return;
+    find.value = '';
+    drawPlaces();
+    pop.show();
+  });
+  find.addEventListener('input', drawPlaces);
+  find.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const first = list.querySelector('.runpop__opt');
+    if (first && first.getAttribute('aria-pressed') !== 'true') toggle(first.dataset.code);
+  });
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-code]');
+    if (b) toggle(b.dataset.code);
+  });
+
+  /* -------------------------------------------------------- the run */
+
+  function runRow(p) {
+    const rows = [...runs.children];
+    const byLabel = rows.find((li) => li.dataset.label === String(p.label || ''));
+    if (byLabel) return byLabel;
+    const i = Number(p.i) - 1;
+    return Number.isInteger(i) && i >= 0 && i < rows.length ? rows[i] : null;
+  }
+
+  function setRun(li, phase, detail) {
+    li.dataset.phase = phase;
+    li.querySelector('.run__detail').textContent = detail || PHASE_SAID[phase] || '';
+  }
+
+  function drawRuns(sent) {
+    runs.replaceChildren(...sent.map((p) => {
+      const li = document.createElement('li');
+      li.className = 'run';
+      li.dataset.label = p.label;
+      const mark = document.createElement('span');
+      mark.className = 'run__mark';
+      mark.setAttribute('aria-hidden', 'true');
+      mark.append(icon('#i-check', 'ico run__ok'), icon('#i-x', 'ico run__no'));
+      const name = document.createElement('span');
+      name.className = 'run__name';
+      name.textContent = p.label;
+      const detail = document.createElement('span');
+      detail.className = 'run__detail';
+      li.append(mark, name, detail);
+      setRun(li, 'waiting');
+      return li;
+    }));
+    runs.hidden = !sent.length;
+  }
+
+  function release() {
+    working = false;
+    stopping = false;
+    if (held.make) { held.make = false; busy(make, false); }
+    if (held.stop) { held.stop = false; busy(stop, false); }
+  }
+
+  /* The server itself is always in the set, so an empty list of places is
+     still something to make. */
+  async function commit() {
+    if (working || !ex.ready) return;
+    pop.hide(false);
+    const sent = picks.map(({ country, city, provider, only, label }) =>
+      ({ country, city, provider, only, label }));
+    working = true;
+    stopping = false;
+    held.make = true;
+    busy(make, true);
+    drawRuns(sent);
+    said(told, sent.length ? 'Timing each place from the server…'
+      : 'Asking the server for its own config…', 'work');
+    paint();
+    let r = null;
+    try { r = await window.pywebview.api.buildExport(sent); } catch (err) { r = null; }
+    if (r && r.ok !== false) return;   // ExportDone carries the rest
+    if (!working) return;
+    release();
+    runs.hidden = true;
+    said(told, (r && r.error) || 'The server could not be asked.', 'bad');
+    paint();
+  }
+
+  function progress(p) {
+    if (!p || !working) return;
+    if (p.phase === 'saving') {
+      said(told, p.detail || 'Writing the slots on the server…', 'work');
+      return;
+    }
+    const li = runRow(p);
+    if (!li) return;
+    setRun(li, p.phase in PHASE_SAID ? p.phase : 'testing', p.detail || '');
+    if (stopping) return;
+    const rows = [...runs.children];
+    const at = rows.indexOf(li) + 1;
+    said(told, p.phase === 'testing'
+      ? `Timing ${at} of ${rows.length}: ${p.label || li.dataset.label}…`
+      : `${at} of ${rows.length} done.`, 'work');
+  }
+
+  function done(d) {
+    const cut = stopping;
+    release();
+    for (const li of runs.children) {
+      if (li.dataset.phase === 'testing' || li.dataset.phase === 'waiting') setRun(li, 'stopped');
+    }
+    if (!d || !d.ok) {
+      said(told, (d && d.error) || (cut ? 'Stopped before anything was made.'
+        : 'Nothing was made.'), 'bad');
+      paint();
+      return;
+    }
+    const links = Array.isArray(d.links) ? d.links : [];
+    result = { at: Date.now() / 1000, links, subscription: d.subscription || null };
+    const madeN = links.filter((l) => !l.error).length;
+    const failed = links.length - madeN;
+    said(told, `${madeN} config${madeN === 1 ? '' : 's'} made`
+      + (failed ? `; ${failed} place${failed === 1 ? '' : 's'} found no exit that worked.`
+        : '.') + (cut ? ' Stopped early.' : ''), failed ? '' : 'good');
+    runs.hidden = true;
+    drawResult();
+    paint();
+    out.scrollIntoView({ block: 'start' });
+  }
+
+  make.addEventListener('click', commit);
+
+  stop.addEventListener('click', async () => {
+    if (!working || stopping) return;
+    stopping = true;
+    held.stop = true;
+    busy(stop, true);
+    said(told, 'Stopping once the place being timed is done…', 'work');
+    let r = null;
+    try { r = await window.pywebview.api.cancelExport(); } catch (err) { r = null; }
+    if (r && r.ok !== false) return;
+    if (!working) return;
+    stopping = false;
+    held.stop = false;
+    busy(stop, false);
+    said(told, (r && r.error) || 'It would not stop.', 'bad');
+  });
+
+  /* -------------------------------------------------------- results */
+
+  const kindsOf = (l) => ['vless', 'vmess', 'ss'].filter((k) => l[k]);
+
+  /* The standard subscription is the links one to a line, in base64. Built
+     here only when the backend did not send one. */
+  function b64(text) {
+    const bytes = new TextEncoder().encode(text);
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 1) s += String.fromCharCode(bytes[i]);
+    return btoa(s);
+  }
+
+  function lines(k) {
+    return (result ? result.links : []).filter((l) => !l.error && l[k]).map((l) => l[k]);
+  }
+
+  /* Whole device pixels per module, shown at exactly that size and never
+     scaled by CSS: a module smeared across two pixels is one a phone camera
+     reads as grey. */
+  function drawQr(canvas, text) {
+    if (typeof window.qrcode !== 'function') return false;
+    let qr = null;
+    try {
+      qr = qrcode(0, 'M');
+      qr.addData(text, 'Byte');
+      qr.make();
+    } catch (err) {
+      return false;   // longer than a code can hold
+    }
+    const n = qr.getModuleCount();
+    const cells = n + QUIET * 2;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    let unit = Math.max(1, Math.round((QR_SIDE * dpr) / cells));
+    if (unit > 1 && (unit * cells) / dpr > QR_MAX) unit -= 1;
+    const side = unit * cells;
+    canvas.width = side;
+    canvas.height = side;
+    canvas.style.width = `${side / dpr}px`;
+    canvas.style.height = `${side / dpr}px`;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, side, side);
+    g.fillStyle = '#000';
+    for (let r = 0; r < n; r += 1) {
+      for (let c = 0; c < n; c += 1) {
+        if (qr.isDark(r, c)) g.fillRect((c + QUIET) * unit, (r + QUIET) * unit, unit, unit);
+      }
+    }
+    return true;
+  }
+
+  function uploadSaid(up) {
+    if (up === undefined || up === null || up === '') return '';
+    if (typeof up === 'number') {
+      const [v, u] = splitBytes(up);
+      return `${v} ${u}/s up`;
+    }
+    const s = String(up);
+    return /\bup\b/i.test(s) ? s : `${s} up`;
+  }
+
+  function card(l) {
+    const li = document.createElement('li');
+    li.className = 'qr';
+    const k = Number(l.k) || 0;
+    byCard.set(li, l);
+
+    const head = document.createElement('div');
+    head.className = 'qr__head';
+    const name = document.createElement('span');
+    name.className = 'qr__name';
+    name.textContent = l.name || (k === 0 ? 'The server itself' : `Slot ${k}`);
+    const slot = document.createElement('span');
+    slot.className = 'qr__slot mono';
+    slot.textContent = `slot ${k}`;
+    head.append(name, slot);
+    li.append(head);
+
+    const meta = document.createElement('p');
+    meta.className = 'qr__meta';
+    if (k === 0) {
+      meta.textContent = `Comes out at your server${ex.host ? `, ${ex.host}` : ''}.`;
+    } else if (l.exit || l.upload !== undefined) {
+      const up = uploadSaid(l.upload);
+      meta.textContent = (l.exit ? `Comes out at ${l.exit}` : 'Pinned') + (up ? ` · ${up}` : '');
+    }
+    if (meta.textContent) li.append(meta);
+
+    if (l.error || !kindsOf(l).length) {
+      li.dataset.failed = '1';
+      const err = document.createElement('p');
+      err.className = 'note is-bad';
+      err.textContent = l.error || 'The server sent no link for this slot.';
+      li.append(err);
+      return li;
+    }
+
+    const kinds = kindsOf(l);
+    if (kinds.length > 1) {
+      const seg = document.createElement('div');
+      seg.className = 'seg qr__kind' + (kinds.length === 3 ? ' seg--three' : '');
+      seg.setAttribute('role', 'group');
+      seg.setAttribute('aria-label', `Which kind of link for ${name.textContent}`);
+      const slide = document.createElement('i');
+      slide.className = 'seg__slide';
+      slide.setAttribute('aria-hidden', 'true');
+      seg.append(slide);
+      for (const kk of kinds) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'seg__opt';
+        b.dataset.proto = kk;
+        b.textContent = KINDS[kk];
+        seg.append(b);
+      }
+      li.append(seg);
+    }
+
+    const box = document.createElement('div');
+    box.className = 'qr__code';
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('role', 'img');
+    box.append(canvas);
+    const nocode = document.createElement('p');
+    nocode.className = 'note note--dim qr__none';
+    nocode.hidden = true;
+    const link = document.createElement('code');
+    link.className = 'path mono qr__link';
+    const acts = document.createElement('div');
+    acts.className = 'pane__row';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn btn--quiet btn--auto qr__copy';
+    copyBtn.textContent = 'Copy link';
+    acts.append(copyBtn);
+    li.append(box, nocode, link, acts);
+    setKind(li, kind);
+    return li;
+  }
+
+  function setKind(li, want) {
+    const l = byCard.get(li);
+    if (!l || li.dataset.failed === '1') return;
+    const kinds = kindsOf(l);
+    const k = kinds.includes(want) ? want : (kinds.includes('vless') ? 'vless' : kinds[0]);
+    li.dataset.proto = k;
+    const seg = li.querySelector('.qr__kind');
+    if (seg) {
+      seg.dataset.proto = k;
+      for (const b of seg.querySelectorAll('.seg__opt')) {
+        b.setAttribute('aria-pressed', String(b.dataset.proto === k));
+      }
+    }
+    const text = String(l[k]);
+    li.querySelector('.qr__link').textContent = text;
+    const canvas = li.querySelector('canvas');
+    const drew = drawQr(canvas, text);
+    li.querySelector('.qr__code').hidden = !drew;
+    canvas.setAttribute('aria-label', `QR code of the ${KINDS[k]} link`);
+    const nocode = li.querySelector('.qr__none');
+    nocode.hidden = drew;
+    nocode.textContent = drew ? '' : 'This one is too long for a code. Copy the link instead.';
+  }
+
+  function paintKind() {
+    kindSeg.dataset.proto = kind;
+    for (const b of kindSeg.querySelectorAll('.seg__opt')) {
+      b.setAttribute('aria-pressed', String(b.dataset.proto === kind));
+    }
+    $('shareCopySub').disabled = !lines(kind).length;
+    $('shareCopyAll').disabled = !lines(kind).length;
+  }
+
+  function drawResult() {
+    out.hidden = !ex.ready || !result;
+    if (!result) return;
+    paintAt();
+    const links = result.links.slice().sort((a, b) => (Number(a.k) || 0) - (Number(b.k) || 0));
+    cards.replaceChildren(...links.map(card));
+    paintKind();
+  }
+
+  cards.addEventListener('click', (e) => {
+    const li = e.target.closest('.qr');
+    if (!li) return;
+    const opt = e.target.closest('.seg__opt');
+    if (opt) {
+      if (opt.dataset.proto !== li.dataset.proto) setKind(li, opt.dataset.proto);
+      return;
+    }
+    const btn = e.target.closest('.qr__copy');
+    const l = byCard.get(li);
+    if (btn && l) copyText(btn, String(l[li.dataset.proto] || ''));
+  });
+
+  for (const b of kindSeg.querySelectorAll('.seg__opt')) {
+    b.addEventListener('click', () => {
+      kind = b.dataset.proto;
+      paintKind();
+      for (const li of cards.children) if (li.dataset.proto !== kind) setKind(li, kind);
+    });
+  }
+
+  $('shareCopyAll').addEventListener('click', (e) =>
+    copyText(e.currentTarget, lines(kind).join('\n')));
+  $('shareCopySub').addEventListener('click', (e) => {
+    const sent = result && result.subscription && result.subscription[kind];
+    const all = lines(kind);
+    copyText(e.currentTarget, sent || (all.length ? b64(all.join('\n')) : ''));
+  });
+
+  /* After a key is used: the server it shares may be a different one. */
+  async function refresh() {
+    let info = null;
+    try { info = await window.pywebview.api.info(); } catch (err) { info = null; }
+    if (info) take(info);
+  }
+
+  return { take, opened, hide: () => pop.hide(false), progress, done, refresh };
+})();
+
+window.onExportProgress = (p) => sharePane.progress(p);
+window.onExportDone = (d) => sharePane.done(d);
+
 /* ---------------------------------------------------------------- prefs */
 
 function paintPrefs(info) {
@@ -1892,6 +3286,13 @@ function paintPrefs(info) {
 
   if (info.mode) state.way = info.mode;
   paintWay();
+  if (info.routeWith) state.routeWith = info.routeWith;
+  if ('tunReady' in info) state.tunReady = info.tunReady !== false;
+  state.elevated = !!info.elevated;
+  splitPane.take(info);
+  paintRouteWith();
+  lanPane.take(info);
+  sharePane.take(info);
   // Asked for separately: it looks for the client on disk and pokes the
   // port, which is more than info() should be doing on every repaint. The
   // strip is painted again when it lands - until then nothing here knows
@@ -3260,6 +4661,7 @@ $('sysProxy').addEventListener('click', async () => {
   const was = state.systemProxy;
   state.systemProxy = !was;
   sw.setAttribute('aria-checked', String(state.systemProxy));
+  paintRouteWith();
   busy(sw, true);
   const r = await window.pywebview.api.setSystemProxy(state.systemProxy);
   busy(sw, false);
@@ -3268,6 +4670,7 @@ $('sysProxy').addEventListener('click', async () => {
     sw.setAttribute('aria-checked', String(was));
     setHint(r.error || 'Windows would not take that.', true);
   }
+  paintRouteWith();
 });
 
 /* change, not input, and not blur either. Every other port box in this sheet
@@ -4315,10 +5718,15 @@ function showScreen(slug) {
   // moves is not the only clue.
   const row = document.querySelector(`.menu__row[data-goto="${slug}"]`);
   $('prefsTitle').textContent = row
-    ? row.querySelector('.menu__name').textContent : 'Settings';
+    ? row.querySelector('.menu__name').textContent
+    : ((found && found.dataset.title) || 'Settings');
   if (found) found.scrollTop = 0;
   $('prefsBody').scrollTop = 0;
   state.screen = found ? slug : null;
+  splitPane.hide();
+  sharePane.hide();
+  lanPane.screen(state.screen);
+  if (state.screen === 'share') sharePane.opened();
   // The floor belongs to the top level and nowhere else. Behind a screen
   // full of panes it would be texture under furniture; behind four rows and
   // a lot of nothing it is the reason the nothing has a bottom to it.
@@ -4337,19 +5745,28 @@ function showSettingsMenu() {
   showScreen(null);
 }
 
+/* One level up. A screen reached from inside another goes back to that one
+   rather than to the menu: Other devices is opened from Connection. */
+const SCREEN_PARENT = { share: 'connection' };
+function backOne() {
+  showScreen(SCREEN_PARENT[state.screen] || null);
+}
+
+$('shareRow').addEventListener('click', () => showScreen('share'));
+
 $('prefsMenu').addEventListener('click', (e) => {
   const row = e.target.closest('.menu__row');
   if (row) showScreen(row.dataset.goto);
 });
 
-$('prefsBack').addEventListener('click', showSettingsMenu);
+$('prefsBack').addEventListener('click', backOne);
 
 // Escape backs out one level rather than closing the whole sheet from three
 // screens deep, which is the behaviour a stack implies.
 $('prefs').addEventListener('cancel', (e) => {
   if (state.screen) {
     e.preventDefault();
-    showSettingsMenu();
+    backOne();
   }
 });
 
