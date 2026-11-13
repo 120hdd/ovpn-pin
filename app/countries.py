@@ -122,6 +122,9 @@ CITIES = {
     'tok': 'Tokyo',         'uio': 'Quito',         'uln': 'Ulaanbaatar',
     'vlc': 'Valencia',      'vno': 'Vilnius',       'vte': 'Vientiane',
     'waw': 'Warsaw',        'zur': 'Zurich',
+    'tor': 'Toronto',       'van': 'Vancouver',     'ist': 'Istanbul',
+    'nyc': 'New York',      'lax': 'Los Angeles',   'mia': 'Miami',
+    'sea': 'Seattle',       'dal': 'Dallas',
 }
 
 

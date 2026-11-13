@@ -7779,3 +7779,62 @@ canvas.blob__body {
 /* no place chosen: no cloth to shade */
 #pickFlag:not([style*='url'])::before, #pickFlag:not([style*='url'])::after { display: none; }
 #wash:not([style*='url'])::before { display: none; }
+
+/* ==== cities as cards of their own, the full width, joined by a line ==== */
+#picker #list .group { margin: 0 0 6px; padding: 0; border: 0; border-radius: 0; background: none; overflow: visible; }
+#picker #list .group.is-in { border: 0; background: none; }
+#picker #list .group > .row {
+  border: 1.5px solid transparent; border-radius: 12px; background: var(--card-c); overflow: hidden;
+}
+#picker #list .group.is-in > .row { border-color: var(--set-teal); }
+#picker #list .group__in {
+  position: relative; display: grid; gap: 6px; margin: 6px 0 0; padding: 0;
+  border: 0; border-radius: 0; background: none;
+}
+/* a city: its own card; a dot on the line, a building, the name */
+#picker #list .row--city {
+  position: relative; overflow: visible;
+  grid-template-columns: 22px 16px minmax(0, 1fr) auto auto;
+  grid-template-areas: "dot ic name ping rail" "dot ic meta meta rail";
+  column-gap: 10px; min-height: 50px; padding: 7px 6px 7px 12px;
+  border: 1.5px solid transparent; border-radius: 12px; background: var(--card-c);
+}
+#picker #list .row--city + .row--city, #picker #list .exits + .row--city { border-top: 1.5px solid transparent; }
+#picker #list .row--city.is-picked { border-color: var(--set-teal); }
+#picker #list .row--city:hover { background: var(--card-c2); }
+#picker #list .row--city > .row__cityico { grid-area: ic; width: 16px; height: 16px; color: var(--text-off); }
+#picker #list .row--city > .flag--dot {
+  grid-area: dot; justify-self: center; position: relative; z-index: 1;
+  width: 9px; height: 9px; border-radius: 50%;
+  background: #0f1115; box-shadow: 0 0 0 2px rgb(var(--wash) / 0.28) !important;
+}
+#picker #list .row--city.is-picked > .flag--dot { box-shadow: 0 0 0 2px var(--set-teal) !important; background: var(--set-teal); }
+/* the line: down from the country to each city's dot, and on to the next */
+#picker #list .row--city::before, #picker #list .row--city::after {
+  content: ''; position: absolute; left: 22.5px; width: 2px; border-radius: 1px;
+  background: rgb(var(--wash) / 0.16); pointer-events: none; display: block;
+}
+#picker #list .row--city::before { top: -8px; height: calc(50% + 8px); }
+#picker #list .row--city::after { top: 50%; bottom: -8px; }
+#picker #list .row--city.is-last::after { display: none; }
+/* a city's servers: a card of their own under it, the line passing by */
+#picker #list .exits {
+  position: relative; margin: 0; padding: 6px 6px 6px 46px; display: grid; gap: 4px;
+  border-radius: 12px; background: var(--card-c);
+}
+#picker #list .row--city:not(.is-last) + .exits::before {
+  content: ''; position: absolute; left: 23.5px; top: -8px; bottom: -8px; width: 2px; border-radius: 1px;
+  background: rgb(var(--wash) / 0.16);
+}
+#picker #list .group > .exits { margin-top: 6px; padding-left: 12px; }
+#picker #list .exit { background: var(--card-c2); }
+/* no dots and no line: the cities are cards in a column, nothing joining them */
+#picker #list .row--city {
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  grid-template-areas: "ic name ping rail" "ic meta meta rail";
+  padding-left: 14px;
+}
+#picker #list .row--city > .flag--dot { display: none; }
+#picker #list .row--city::before, #picker #list .row--city::after,
+#picker #list .row--city:not(.is-last) + .exits::before { display: none; }
+#picker #list .exits { padding-left: 12px; }

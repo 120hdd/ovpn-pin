@@ -40,23 +40,36 @@ ACCOUNTS = [
     {'user': 'demo-refused', 'label': 'Demo Refused', 'say': 'always turned away'},
 ]
 
-# A small fleet, in each provider's own naming.
+# A small fleet, in each provider's own naming - most countries with more
+# than one city, so the list can be seen opening into them.
 SURFSHARK = [
     ('de', 'fra', 'Frankfurt', 'Germany'), ('de', 'ber', 'Berlin', 'Germany'),
-    ('nl', 'ams', 'Amsterdam', 'Netherlands'), ('fr', 'par', 'Paris', 'France'),
-    ('uk', 'lon', 'London', 'United Kingdom'), ('tr', 'ist', 'Istanbul', 'Turkey'),
-    ('ae', 'dub', 'Dubai', 'United Arab Emirates'), ('us', 'nyc', 'New York', 'United States'),
-    ('us', 'lax', 'Los Angeles', 'United States'), ('ca', 'tor', 'Toronto', 'Canada'),
+    ('nl', 'ams', 'Amsterdam', 'Netherlands'),
+    ('fr', 'par', 'Paris', 'France'), ('fr', 'mrs', 'Marseille', 'France'), ('fr', 'bod', 'Bordeaux', 'France'),
+    ('uk', 'lon', 'London', 'United Kingdom'), ('uk', 'man', 'Manchester', 'United Kingdom'),
+    ('uk', 'edi', 'Edinburgh', 'United Kingdom'),
+    ('tr', 'ist', 'Istanbul', 'Turkey'),
+    ('us', 'nyc', 'New York', 'United States'), ('us', 'lax', 'Los Angeles', 'United States'),
+    ('us', 'mia', 'Miami', 'United States'),
+    ('ca', 'tor', 'Toronto', 'Canada'), ('ca', 'mon', 'Montreal', 'Canada'), ('ca', 'van', 'Vancouver', 'Canada'),
+    ('it', 'mil', 'Milan', 'Italy'), ('it', 'rom', 'Rome', 'Italy'),
+    ('es', 'mad', 'Madrid', 'Spain'), ('es', 'vlc', 'Valencia', 'Spain'),
     ('se', 'sto', 'Stockholm', 'Sweden'), ('ch', 'zur', 'Zurich', 'Switzerland'),
     ('jp', 'tok', 'Tokyo', 'Japan'), ('sg', 'sng', 'Singapore', 'Singapore'),
     ('am', 'evn', 'Yerevan', 'Armenia'), ('fi', 'hel', 'Helsinki', 'Finland'),
+    ('au', 'syd', 'Sydney', 'Australia'), ('au', 'mel', 'Melbourne', 'Australia'),
+    ('au', 'per', 'Perth', 'Australia'),
 ]
 WINDSCRIBE = [
-    ('de', 'fra', 'Frankfurt'), ('nl', 'ams', 'Amsterdam'), ('fr', 'par', 'Paris'),
-    ('gb', 'lon', 'London'), ('tr', 'ist', 'Istanbul'), ('us', 'nyc', 'New York'),
-    ('ca', 'tor', 'Toronto'), ('ch', 'zrh', 'Zurich'), ('ro', 'buh', 'Bucharest'),
-    ('no', 'osl', 'Oslo'), ('hk', 'hkg', 'Hong Kong'), ('es', 'mad', 'Madrid'),
+    ('de', 'fra', 'Frankfurt'), ('de', 'ber', 'Berlin'), ('nl', 'ams', 'Amsterdam'),
+    ('fr', 'par', 'Paris'), ('gb', 'lon', 'London'), ('gb', 'man', 'Manchester'),
+    ('tr', 'ist', 'Istanbul'), ('us', 'nyc', 'New York'), ('us', 'lax', 'Los Angeles'),
+    ('ca', 'tor', 'Toronto'), ('ca', 'mon', 'Montreal'), ('ch', 'zur', 'Zurich'),
+    ('ro', 'buc', 'Bucharest'), ('no', 'osl', 'Oslo'), ('hk', 'hkg', 'Hong Kong'),
+    ('es', 'mad', 'Madrid'),
 ]
+# Bumped when the fleet above changes: the demo's servers are written again.
+FLEET_VERSION = 2
 HOME_IP = '5.160.40.21'     # "your address" before connecting, an Iranian one
 
 
@@ -232,8 +245,9 @@ def _install_engine(engine, px):
 # ---------------------------------------------------------- the providers
 
 def _install_providers(surfshark, windscribe):
-    def ss_servers(timeout=None):
-        time.sleep(0.8)
+    def ss_servers(timeout=None, wait=True):
+        if wait:
+            time.sleep(0.8)
         out = []
         for country, code, place, name in SURFSHARK:
             for n in ('', '-v2'):
@@ -243,13 +257,14 @@ def _install_providers(surfshark, windscribe):
                             'load': random.randint(5, 80)})
         return out
 
-    def ws_servers(*a, **k):
-        time.sleep(0.8)
+    def ws_servers(*a, wait=True, **k):
+        if wait:
+            time.sleep(0.8)
         out = []
         for country, city, nick in WINDSCRIBE:
-            for i in (1, 2, 3):
+            for i in (1, 2):
                 out.append({'country': country, 'city': nick, 'code': city,
-                            'hostname': f'{country}-{i:03d}.totallyacdn.com',
+                            'hostname': f'{country}-{city}-{i:03d}.totallyacdn.com',
                             'nick': '', 'load': random.randint(5, 80),
                             'gbps': 10 if i == 1 else 1, 'p2p': True,
                             'premium': country not in ('de', 'nl', 'fr', 'gb', 'us', 'ca', 'ch', 'tr', 'ro', 'no'),
@@ -279,8 +294,31 @@ def _install_providers(surfshark, windscribe):
 
 # ---------------------------------------------------------------- pinning
 
+REMOTE = re.compile(r'^remote\s+\S+(\s+\d+)?', re.M)
+
+
+def pin_file(folder, name, out):
+    """Write one config's pinned copy into out, with a made-up address.
+    Returns (written name, address, port)."""
+    host = re.sub(r'(_tcp)?\.ovpn$', '', name)
+    host = host.split('.ws.')[-1] if '.ws.' in host else host
+    ip = fake_ip(host)
+    with open(os.path.join(folder, name), encoding='utf-8', errors='replace') as f:
+        text = f.read()
+    port_m = REMOTE.search(text)
+    port_s = (port_m.group(1) or ' 443').strip() if port_m else '443'
+    body = REMOTE.sub(f'remote {ip} {port_s}', text, count=1) \
+        if port_m else text + f'\nremote {ip} 443\n'
+    stamp = time.strftime('%Y-%m-%d %H:%M')
+    head = (f'# pinned by Relay demo on {stamp} - made-up address\n'
+            f'#   {host} -> {ip}\n')
+    written = name[:-5] + f'_{ip}.ovpn'
+    with open(os.path.join(out, written), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(head + body)
+    return written, ip, int(port_s) if port_s.isdigit() else 443
+
+
 def _install_pin(pin, sweep):
-    REMOTE = re.compile(r'^remote\s+\S+(\s+\d+)?', re.M)
 
     class DemoPin(pin.Pin):
         def blockers(self, folder, out, route, port, quick=False):
@@ -301,26 +339,9 @@ def _install_pin(pin, sweep):
                     if self.stopping:
                         return self._finish(emit, cancelled=True)
                     time.sleep(0.05)
-                    host = re.sub(r'(_tcp)?\.ovpn$', '', name)
-                    host = host.split('.ws.')[-1] if '.ws.' in host else host
-                    ip = fake_ip(host)
-                    with open(os.path.join(folder, name), encoding='utf-8',
-                              errors='replace') as f:
-                        text = f.read()
-                    port_m = REMOTE.search(text)
-                    port_s = (port_m.group(1) or ' 443').strip() if port_m else '443'
-                    body = REMOTE.sub(f'remote {ip} {port_s}', text, count=1) \
-                        if port_m else text + f'\nremote {ip} 443\n'
-                    stamp = time.strftime('%Y-%m-%d %H:%M')
-                    head = (f'# pinned by Relay demo on {stamp} - made-up address\n'
-                            f'#   {host} -> {ip}\n')
-                    written = name[:-5] + f'_{ip}.ovpn'
-                    with open(os.path.join(out, written), 'w', encoding='utf-8',
-                              newline='\n') as f:
-                        f.write(head + body)
+                    written, ip, port_n = pin_file(folder, name, out)
                     outcome = 'reachable' if random.random() < 0.85 else 'unreachable'
-                    self._result(emit, name, written, outcome, ip=ip,
-                                 port=int(port_s) if port_s.isdigit() else 443)
+                    self._result(emit, name, written, outcome, ip=ip, port=port_n)
                 self._finish(emit)
             except Exception as e:      # the demo should say, not hang
                 self._finish(emit, error=str(e))
@@ -396,3 +417,48 @@ def install():
     _install_providers(surfshark, windscribe)
     _install_pin(pin, sweep)
     os.makedirs(paths.STATE_DIR, exist_ok=True)
+    _seed(surfshark, windscribe, pin, sweep)
+
+
+def _seed(surfshark, windscribe, pin, sweep):
+    """The demo's own servers, pinned and ready, written again whenever the
+    fleet above changes. Only ever inside the demo's data folder."""
+    import json
+    import shutil
+    import tempfile
+    assert paths.DEMO, 'the demo seeds only its own folder'
+    mark = os.path.join(paths.STATE_DIR, 'demo-fleet.json')
+    try:
+        with open(mark, encoding='utf-8') as f:
+            if json.load(f).get('version') == FLEET_VERSION:
+                return
+    except (OSError, ValueError):
+        pass
+    root = os.path.abspath(paths.DATA_DIR)
+    out = pin.out_dir()
+    for folder in (out, surfshark.CONFIG_DIR, windscribe.CONFIG_DIR):
+        here = os.path.abspath(folder)
+        if os.path.isdir(here) and os.path.commonpath([here, root]) == root:
+            for name in os.listdir(here):
+                if name.endswith('.ovpn'):
+                    os.remove(os.path.join(here, name))
+    os.makedirs(out, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix='relay-demo-')
+    try:
+        ss_dir = os.path.join(tmp, 'ss')
+        ws_dir = os.path.join(tmp, 'ws')
+        real_ss, real_ws = surfshark.servers, windscribe.servers
+        surfshark.servers = lambda *a, **k: real_ss(wait=False)
+        windscribe.servers = lambda *a, **k: real_ws(wait=False)
+        try:
+            surfshark.write_configs(dest=ss_dir)
+            windscribe.write_configs(dest=ws_dir)
+        finally:
+            surfshark.servers, windscribe.servers = real_ss, real_ws
+        for folder in (ss_dir, ws_dir):
+            for name in sweep.configs_in(folder):
+                pin_file(folder, name, out)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    with open(mark, 'w', encoding='utf-8') as f:
+        json.dump({'version': FLEET_VERSION}, f)

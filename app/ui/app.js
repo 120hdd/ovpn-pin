@@ -412,7 +412,8 @@ function drawList(query) {
   const key = `${q}|${state.picked}|${state.countries.length}`
     + `|${(state.providers || []).join(',')}`
     + `|${[...state.openCities].sort().join(',')}`
-    + `|${state.sortBy}|${(state.favourites || []).join(',')}`;
+    + `|${state.sortBy}|${(state.favourites || []).join(',')}`
+    + `|${(state.sources || {}).source || ''}`;
   if (list.dataset.key === key) return;
   list.dataset.key = key;
 
@@ -529,6 +530,7 @@ function drawList(query) {
         r.style.setProperty('--i', at++);
         out.push(r);
       }
+      if (out.length > 1) out[out.length - 1].classList.add('is-last');
     }
     return out;
   };
@@ -6789,7 +6791,8 @@ async function toggleExits(code, after) {
     }
 
     void meta;   // the address is not shown in the quiet list
-    row.append(sign, name, said_, starFor(`file:${x.file}`));
+    row.append(sign, name, said_);
+    if (!inFavourites()) row.append(starFor(`file:${x.file}`));
     box.append(row);
   }
   after.insertAdjacentElement('afterend', box);
@@ -7010,12 +7013,18 @@ function expander(kind, code, on) {
    mouse. The track groups them, the provider mark stays outside it because
    it says who rather than offering to do anything, and each control gets a
    real target with its own colour under it. */
+/* Looking at the favourites: everything a place does, but no hearts. */
+function inFavourites() {
+  return (state.sources || {}).source === 'starred';
+}
+
 function railFor(code, kind, on, star = true) {
   const rail = document.createElement('span');
   rail.className = 'rail';
   rail.append(testMark(code));
-  // Countries have no star; their cities and servers do.
-  if (star) rail.append(starFor(code));
+  // Countries have no heart; their cities and servers do - except in the
+  // favourites, which are already that list.
+  if (star && !inFavourites()) rail.append(starFor(code));
   rail.append(kind ? expander(kind, code, on) : slot());
   return rail;
 }
@@ -7034,7 +7043,7 @@ function buildCity(c, city, via) {
   // column rather than stepping in and out under it.
   const dot = document.createElement('span');
   dot.className = 'flag flag--dot';
-  row.append(dot);
+  row.append(dot, icon('#i-building', 'ico row__cityico'));
 
   const copy = document.createElement('span');
   copy.className = 'row__copy';
@@ -7517,6 +7526,8 @@ async function useSource(key) {
     said($('srcSaid'), (r && r.error) || 'Could not switch to that.', 'bad');
     return;
   }
+  // Which list this is, before it is drawn: the favourites draw no hearts.
+  state.sources = { ...(state.sources || {}), source: r.source || key };
   afterPoolChange(r);
   const got = await window.pywebview.api.sources();
   if (got && got.ok) state.sources = got;
