@@ -14,7 +14,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   countries: [],
-  picked: 'auto',
+  picked: 'de',      // Germany until another place is chosen
   mode: 'off',          // off | busy | on | fail
   realIp: null,
   fuse: null,
@@ -334,11 +334,10 @@ function render() {
   const c = state.countries.find((x) => x.code === where);
   const live = state.mode === 'on' && state.live && state.live.code
     ? state.countries.find((x) => x.code === state.live.code) : null;
-  // Connected through "whichever answers first", the card names the one
-  // that answered.
-  const named = state.picked === 'auto' ? live : c;
-  $('pickLabel').textContent = state.picked === 'auto'
-    ? (live ? live.name : 'Whichever answers first') : nameOf(state.picked);
+  // Nothing chosen yet: the card says so, and Connect opens the list.
+  const named = state.picked ? c : live;
+  $('pickLabel').textContent = state.picked ? nameOf(state.picked)
+    : (live ? live.name : 'Choose a location');
   $('pickFlag').style.backgroundImage = named ? flagUrl(named.code) : '';
   freshen($('pickFlag'), named ? named.code : '');
   freshen($('pickLabel'), $('pickLabel').textContent);
@@ -423,30 +422,6 @@ function drawList(query) {
   const wasAt = list.scrollTop;
   list.replaceChildren();
 
-  if (!q) {
-    const auto = document.createElement('button');
-    auto.type = 'button';
-    auto.className = 'row row--auto' + (state.picked === 'auto' ? ' is-picked' : '');
-    auto.dataset.code = 'auto';
-    const aura = document.createElement('span');
-    aura.className = 'cloth cloth--auto';
-    auto.append(aura);
-    const autoIcon = document.createElement('span');
-    autoIcon.className = 'row__auto-icon';
-    autoIcon.setAttribute('aria-hidden', 'true');
-    autoIcon.append(icon('#i-bolt', 'ico'));
-    const copy = document.createElement('span');
-    copy.className = 'row__copy';
-    const name = document.createElement('span');
-    name.className = 'row__name';
-    name.textContent = 'Fastest available';
-    const sub = document.createElement('span');
-    sub.className = 'row__sub';
-    sub.textContent = 'Races every location, takes the first to answer';
-    copy.append(name, sub);
-    auto.append(autoIcon, copy);
-    list.append(auto);
-  }
   // What the list is and how many, as the first line of it - the phone's
   // "FASTEST FIRST 72". The count keeps its id: it is what the drive reads.
   const head = document.createElement('p');
@@ -855,9 +830,7 @@ window.onFailed = (err) => {
   $('exitPlace').textContent = 'not connected';
   setStatus('FAILED', 'fail', 'Could not connect', '');
   const say = {
-    'all-refused': state.picked === 'auto'
-      ? 'No server accepted just now. That happens — wait a moment and try again.'
-      : `No ${nameOf(state.picked)} server accepted just now. Try again, or let it take whichever answers first.`,
+    'all-refused': `No ${nameOf(state.picked)} server accepted just now. Try again, or choose another location.`,
     // Not the same failure as the one above, and the wrong advice for it.
     // A 407 is the account being turned away, and it is the same account at
     // every address - so every exit saying it is one fact repeated, not a
@@ -1663,6 +1636,8 @@ async function onAct() {
     window.onDisconnected(r && r.session);
     return;
   }
+  // Nowhere chosen: choosing is the first step, and picking connects.
+  if (!state.picked) { openPicker(); return; }
   state.mode = 'busy';
   render();
   setStatus('CONNECTING', 'busy', 'Looking for a server', '');
@@ -4262,7 +4237,7 @@ function ready() {
 async function bootSteps() {
   const info = await window.pywebview.api.boot();
   state.countries = info.countries || [];
-  state.picked = info.picked || 'auto';
+  state.picked = info.picked && info.picked !== 'auto' ? info.picked : 'de';
   state.way = info.mode || 'surfshark';
   state.systemProxy = info.systemProxy !== false;
   state.port = info.port || state.port;
@@ -6872,7 +6847,7 @@ function starFor(code) {
   star.dataset.star = code;
   star.dataset.on = String(isFavourite(code));
   star.setAttribute('role', 'button');
-  star.setAttribute('aria-label', 'Keep this one at the top');
+  star.setAttribute('aria-label', 'Add to favorites');
   // One drawn star that fills, rather than ☆ swapped for ★. The two
   // glyphs are different widths in most faces, so the control jumped a
   // pixel sideways every time it was pressed - and beside three stroked
@@ -6922,6 +6897,16 @@ async function toggleFavourite(code) {
   if (!r.ok) return;
   const added = r.codes.includes(code) && !state.favourites.includes(code);
   state.favourites = r.codes;
+  if (r.countries) {
+    afterPoolChange(r);
+    const got = await window.pywebview.api.sources();
+    if (got && got.ok) state.sources = got;
+    paintSourceHead();
+  } else {
+    window.pywebview.api.sources().then((got) => {
+      if (got && got.ok) { state.sources = got; paintSourceHead(); }
+    }).catch(() => {});
+  }
   $('list').dataset.key = '';
   const wasOpen = state.openExits;
   drawList($('search').value.trim());
@@ -6959,8 +6944,8 @@ function sortCountries(list) {
         || a.name.localeCompare(b.name);
     },
   }[kind];
-  return list.slice().sort((a, b) =>
-    fav(a) - fav(b) || dead(a) - dead(b) || cmp(a, b));
+  void fav;   // favourites have their own tab now; All keeps one order
+  return list.slice().sort((a, b) => dead(a) - dead(b) || cmp(a, b));
 }
 
 function cityLoad(c) {
@@ -7413,6 +7398,8 @@ function afterPoolChange(r) {
     });
   }
   state.exits = {};
+  // A different pool: whatever server list was open belongs to the old one.
+  state.openExits = null;
   $('list').dataset.key = '';
   drawList($('search').value.trim());
   paintSourceHead();

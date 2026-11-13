@@ -7772,3 +7772,10 @@ canvas.blob__body {
 #picker #list .expand[data-on='true'] .expand__h { transform: none; }
 #picker #list .expand__h, #picker #list .expand__v { transition: none; }
 #picker .sheet__title { flex: none; }
+
+/* hearts: red when on */
+#picker #list .rail .star[data-on='true'], #picker #list .exit .star[data-on='true'] { color: #ff6b81; }
+#picker #list .star[data-on='true'] .star__ico { fill: currentColor; }
+/* no place chosen: no cloth to shade */
+#pickFlag:not([style*='url'])::before, #pickFlag:not([style*='url'])::after { display: none; }
+#wash:not([style*='url'])::before { display: none; }

@@ -67,6 +67,8 @@ if paths.FROZEN and not paths.DEMO and '--ui-drive' not in sys.argv:
 
 APP_ID = 'ovpnpin.relay.demo' if paths.DEMO else 'ovpnpin.relay'
 APP_NAME = 'Relay Demo' if paths.DEMO else 'Relay'
+# Where Connect goes when no location has been chosen.
+DEFAULT_PICK = 'de'
 
 
 def run_as_worker():
@@ -480,6 +482,16 @@ class Api:
         self._tray = None
         self._busy = False
         self._settings = self._settings_early
+        favs = self._settings.get('favourites') or []
+        kept = [c for c in favs if isinstance(c, str)
+                and (c.startswith('file:') or '/' in c.split(':')[0])]
+        if kept != favs:
+            self._settings['favourites'] = kept
+            save_settings(self._settings)
+        # "Whichever answers first" is gone: with nothing chosen, Germany.
+        if self._settings.get('picked') in (None, '', 'auto'):
+            self._settings['picked'] = DEFAULT_PICK
+            save_settings(self._settings)
         self._since = None
         self._real_ip = None
         self._stop = threading.Event()
@@ -709,7 +721,7 @@ class Api:
                 'splitLists': split.iran_counts(),
                 'port': self._engine.port,
                 'defaultPort': engine.DEFAULT_PORT,
-                'picked': self._settings.get('picked', 'auto'),
+                'picked': self._settings.get('picked') or DEFAULT_PICK,
                 'favourites': self._settings.get('favourites') or [],
                 'sortBy': self._sort_by(),
                 'reachPerProvider': engine.clean_per_provider(
@@ -1874,7 +1886,7 @@ class Api:
         if self._settings.get('favourites'):
             starred = self._starred_files()
             if starred:
-                row('starred', 'Starred', 'only the places you picked out',
+                row('starred', 'Favorites', 'only the cities and servers you hearted',
                     every, starred)
 
         try:
@@ -2380,7 +2392,17 @@ class Api:
         self._settings['favourites'] = codes
         save_settings(self._settings)
         self._retray()
-        return {'ok': True, 'codes': codes, 'on': on}
+        out = {'ok': True, 'codes': codes, 'on': on}
+        # Looking at the favourites, the list is the favourites: it changes
+        # with them. With none left, the list goes back to everything.
+        if self._source() == 'starred':
+            if not codes:
+                return {**out, **self.setSource('all')}
+            self._apply_sources()
+            out.update({'source': 'starred',
+                        'countries': self._engine.catalogue(),
+                        'serverCount': len(self._engine.servers())})
+        return out
 
     SORTS = ('name', 'load')
 
@@ -3676,9 +3698,9 @@ class Tray:
         """A picker code as a person would say it. The same four shapes the
         connect call takes: auto, "fr", "fr/par", "fr:windscribe", and
         "file:<config>" for one exit by name."""
-        code = code or 'auto'
-        if code == 'auto':
-            return 'fastest'
+        code = code or ''
+        if not code or code == 'auto':
+            code = DEFAULT_PICK
         if code.startswith('file:'):
             base = os.path.basename(code[5:])
             return base[:-5] if base.lower().endswith('.ovpn') else base
@@ -3733,7 +3755,7 @@ class Tray:
         import pystray
         codes = self.api._settings.get('favourites') or []
         if not codes:
-            yield pystray.MenuItem('None yet - star a place in the list',
+            yield pystray.MenuItem('None yet - heart a city in the list',
                                    lambda: None, enabled=False)
             return
         for code in codes:
