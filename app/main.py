@@ -475,12 +475,6 @@ class Api:
         self._tray = None
         self._busy = False
         self._settings = self._settings_early
-        favs = self._settings.get('favourites') or []
-        kept = [c for c in favs if isinstance(c, str)
-                and (c.startswith('file:') or '/' in c.split(':')[0])]
-        if kept != favs:
-            self._settings['favourites'] = kept
-            save_settings(self._settings)
         # "Whichever answers first" is gone: with nothing chosen, Germany.
         if self._settings.get('picked') in (None, '', 'auto'):
             self._settings['picked'] = DEFAULT_PICK
@@ -1622,7 +1616,9 @@ class Api:
         """
         source = self._source()
         folders = [self._engine.folder]
-        if source == 'all':
+        # The favourites are picked out of everything, so they read every
+        # folder too: a hearted exit may live in any of them.
+        if source in ('all', 'starred'):
             for name in paths.SERVER_DIRS:
                 path = os.path.join(paths.DATA_DIR, name)
                 if os.path.isdir(path) and path not in folders:
@@ -1635,7 +1631,15 @@ class Api:
         # grow back.
         self._engine.only_files = None
         if source == 'starred':
-            self._engine.only_files = self._starred_files()
+            starred = self._starred_files()
+            if starred:
+                self._engine.only_files = starred
+            else:
+                # Nothing hearted: an empty filter is an empty list, and a
+                # list that says nothing matches when nothing was searched.
+                # Back to everything.
+                self._settings['source'] = 'all'
+                save_settings(self._settings)
         return folders
 
     @staticmethod
@@ -1872,7 +1876,7 @@ class Api:
         if self._settings.get('favourites'):
             starred = self._starred_files()
             if starred:
-                row('starred', 'Favorites', 'only the cities and servers you hearted',
+                row('starred', 'Favorites', 'only the places you hearted',
                     every, starred)
 
         try:

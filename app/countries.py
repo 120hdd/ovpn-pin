@@ -124,7 +124,7 @@ CITIES = {
     'waw': 'Warsaw',        'zur': 'Zurich',
     'tor': 'Toronto',       'van': 'Vancouver',     'ist': 'Istanbul',
     'nyc': 'New York',      'lax': 'Los Angeles',   'mia': 'Miami',
-    'sea': 'Seattle',       'dal': 'Dallas',
+    'sea': 'Seattle',       'dal': 'Dallas',        'par': 'Paris',
 }
 
 

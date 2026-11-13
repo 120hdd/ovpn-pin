@@ -7876,3 +7876,9 @@ canvas.blob__body {
 #picker #list .exits .exit .exit__ping, #picker #list .exits .exit .exit__why { color: var(--text-off); }
 #picker #list .exits .exit[data-state='ok'] .exit__ping { color: var(--set-teal); }
 #picker #list .exits .exit .star { width: 30px; height: 30px; }
+/* a city's time or "blocked" sits in the middle of its row, not on the name */
+#picker #list .row--city {
+  grid-template-areas: "ic name ping rail" "ic meta ping rail";
+}
+#picker #list .row--city .row__ping { grid-row: 1 / span 2; align-self: center; }
+#picker #list .row--city > .row__marks { display: contents; }

@@ -449,7 +449,9 @@ function drawList(query) {
     $('listCount').textContent = '0';
     const e = document.createElement('p');
     e.className = 'empty';
-    e.textContent = `No country matches “${q}”.`;
+    e.textContent = q ? `No country matches “${q}”.`
+      : inFavourites() ? 'No favorites yet. Tap the heart on a place in All.'
+        : 'No servers here yet.';
     list.append(e);
     return;
   }
@@ -518,7 +520,7 @@ function drawList(query) {
        A country with one city is already that city; opening it would show
        the same place again with a smaller font. */
     const cityList = c.cityList || [];
-    if (cityList.length > 1 && state.openCities.has(c.code)) {
+    if (cityList.length > (inFavourites() ? 0 : 1) && state.openCities.has(c.code)) {
       let at = 0;
       // Starred cities first; the rest keep the order the core gave.
       const starred = (x) => (isFavourite(`${c.code}/${x.code}`) ? 0 : 1);
@@ -638,7 +640,7 @@ function drawList(query) {
     row.append(copy);
     // The phone's chevron, inside the row at its right-hand end.
     if (!via) {
-      const many = (c.cityList || []).length > 1;
+      const many = (c.cityList || []).length > (inFavourites() ? 0 : 1);
       // A country with cities opens into them; one without opens straight
       // into its hosts, because there is no middle to show. Either way it is
       // the same plus in the same place - what it reveals is the row's
@@ -646,7 +648,7 @@ function drawList(query) {
       const opens = many || c.count > 1;
       row.append(railFor(code, opens ? (many ? 'expand' : 'exits') : null,
                          many ? state.openCities.has(c.code)
-                              : state.openExits === c.code, false));
+                              : state.openExits === c.code));
     } else if (!heads) {
       row.append(railFor(code, null));
     }
@@ -6046,7 +6048,7 @@ function railFor(code, kind, on, star = true) {
   const rail = document.createElement('span');
   rail.className = 'rail';
   rail.append(testMark(code));
-  // Countries have no heart; their cities and servers do - except in the
+  // Countries, cities and servers all have a heart - except in the
   // favourites, which are already that list.
   if (star && !inFavourites()) rail.append(starFor(code));
   rail.append(kind ? expander(kind, code, on) : slot());
