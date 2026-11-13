@@ -4532,7 +4532,7 @@ const iranPage = (() => {
     const none = !hits.length ? 'Nothing matches. ' : '';
     $('iranSaid').textContent = none + more + (n
       ? `${n} taken out · goes through Relay from now on.`
-      : 'Take a line out and it goes through Relay like any other site.');
+      : '');
   }
   $('iranFind').addEventListener('input', paint);
   $('iranTab').addEventListener('click', (e) => {
@@ -5032,6 +5032,7 @@ initConnectionCore();
 // Before boot, because it only rearranges markup that is already on the page
 // and a settings sheet opened in the first second should already have it.
 wireInfoButtons();
+wireHelp();
 wireFolds();
 async function boot() {
   try {
@@ -5466,6 +5467,76 @@ function drawFolds(plan) {
    and those belong where they are: read at the moment they apply, not looked
    up. So is a .tip - it is boxed rather than hidden precisely because nobody
    hovers an (i) to find out something they do not know they need. */
+/* Every help note in the app lives behind an (i), not on the page. A note
+   marked .help goes into the bubble of the (i) beside the element its
+   data-help-at names - one (i) per place, however many notes - or, with
+   nothing named, behind a small "(i) About this" of its own where it stood.
+   Moved, not copied: notes the page rewrites keep their ids. */
+function infoButton(label) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = label ? 'info info--inline' : 'info';
+  btn.setAttribute('aria-label', label || 'Why this is here');
+  btn.append(icon('#i-info', 'ico'));
+  if (label) {
+    const word = document.createElement('span');
+    word.className = 'info__word';
+    word.textContent = label;
+    btn.append(word);
+  }
+  const bubble = document.createElement('span');
+  bubble.className = 'info__bubble';
+  bubble.setAttribute('role', 'tooltip');
+  btn.append(bubble);
+  btn.addEventListener('pointerenter', () => {
+    btn.classList.remove('info--right');
+    const box = bubble.getBoundingClientRect();
+    if (box.right > window.innerWidth - 8) btn.classList.add('info--right');
+  });
+  return { btn, bubble };
+}
+
+/* Where a bubble opens: centred on its (i) when it fits, slid along to stay
+   inside the window when it does not, and above the (i) near the bottom. */
+function placeBubble(btn) {
+  const bub = btn.querySelector(':scope > .info__bubble');
+  if (!bub) return;
+  bub.style.transform = 'none';
+  bub.style.right = 'auto';
+  bub.style.left = '0px';
+  bub.style.top = '';
+  bub.style.bottom = '';
+  const br = btn.getBoundingClientRect();
+  const w = bub.offsetWidth;
+  const h = bub.offsetHeight;
+  const left = Math.min(Math.max(br.left + br.width / 2 - w / 2, 8), window.innerWidth - 8 - w);
+  bub.style.left = `${Math.round(left - br.left)}px`;
+  if (br.bottom + 7 + h > window.innerHeight - 8 && br.top - 7 - h > 8) {
+    bub.style.top = 'auto';
+    bub.style.bottom = 'calc(100% + 7px)';
+  }
+}
+for (const kind of ['pointerover', 'focusin']) {
+  document.addEventListener(kind, (e) => {
+    const btn = e.target.closest && e.target.closest('.info');
+    if (btn) placeBubble(btn);
+  });
+}
+
+function wireHelp() {
+  for (const el of document.querySelectorAll('.help')) {
+    const at = el.dataset.helpAt ? $(el.dataset.helpAt) : null;
+    let btn = at ? at.querySelector(':scope > .info') : null;
+    if (!btn) {
+      const made = infoButton(at ? '' : (el.dataset.helpLabel || 'About this'));
+      btn = made.btn;
+      if (at) at.append(btn);
+      else el.before(btn);
+    }
+    btn.querySelector('.info__bubble').append(el);
+  }
+}
+
 function wireInfoButtons() {
   const whys = document.querySelectorAll(
     '.pane__why:not(.pane__why--tight)');

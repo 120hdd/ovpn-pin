@@ -832,7 +832,7 @@
 
     <section class="screen" data-screen="addprov" data-title="Add account" hidden>
 
-    <p class="setcap">WHAT TO ADD</p>
+    <p class="setcap"><span id="addProvCap">WHAT TO ADD</span></p>
     <section class="pane scard" id="addProv">
       <button class="srow srow--go" type="button" data-pick="surfshark">
         <span class="prov__badge prov__badge--ss"><svg class="prov__mark" aria-hidden="true"><use href="#i-ss"/></svg></span>
@@ -853,7 +853,7 @@
         <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
       </button>
     </section>
-    <p class="snote snote--out">Each provider can hold more than one account. If
+    <p class="help" data-help-at="addProvCap">Each provider can hold more than one account. If
       the one in use is turned away, Relay connects with the next.</p>
     </section>
 
@@ -974,12 +974,12 @@
           <button class="seg__opt" type="button" data-with="tun"
                   aria-pressed="false">Tunnel</button>
         </div>
-        <p class="snote" id="routeHow"></p>
+        <p class="help" id="routeHow" data-help-at="sysProxyName"></p>
         <p class="note snote" id="routeWithSaid"></p>
       </div>
     </section>
 
-    <p class="setcap">SPLIT TUNNEL</p>
+    <p class="setcap"><span id="splitCap">SPLIT TUNNEL</span></p>
     <!-- 2c - and what does not go through it at all. One list, read two ways
          by the switch at the top, and nothing in it takes effect until Apply:
          with a tunnel up, applying restarts the adapter, and that should
@@ -998,7 +998,7 @@
         <button class="seg__opt" type="button" data-split="only"
                 aria-pressed="false">Only these</button>
       </div>
-      <p class="snote" id="splitSaid"></p>
+      <p class="help" id="splitSaid" data-help-at="splitCap"></p>
       <div class="split" id="splitList">
         <div class="srow split__iran">
           <svg class="ico srow__ico" aria-hidden="true"><use href="#i-split"/></svg>
@@ -1042,6 +1042,7 @@
 
     <section class="screen" data-screen="apps" data-title="Programs" hidden>
 
+    <p class="setcap"><span id="appsCap">PROGRAMS</span></p>
     <section class="pane scard listcard" id="appsPage">
       <ul class="chips split__chips" id="splitApps"
                 aria-labelledby="splitAppsCap"></ul>
@@ -1070,11 +1071,12 @@
             <p class="runpop__none" id="splitRunNone" hidden></p>
           </div>
     </section>
-    <p class="snote snote--out" id="splitAppsNote"></p>
+    <p class="help" id="splitAppsNote" data-help-at="appsCap"></p>
     </section>
 
     <section class="screen" data-screen="sites" data-title="Sites" hidden>
 
+    <p class="setcap"><span id="sitesCap">SITES</span></p>
     <section class="pane scard listcard" id="sitesPage">
       <ul class="chips split__chips" id="splitSites"
                 aria-labelledby="splitSitesCap"></ul>
@@ -1086,7 +1088,7 @@
               <button class="btn btn--quiet btn--auto" id="splitSiteAdd" type="button">Add</button>
             </div>
             <p class="note" id="splitSiteSaid" aria-live="polite"></p>
-            <p class="note note--dim"><span class="mono">digikala.com</span>
+            <p class="help" data-help-at="sitesCap"><span class="mono">digikala.com</span>
               means the site and every subdomain of it. Addresses and ranges
               such as <span class="mono">5.160.0.0/16</span> work too.</p>
     </section>
@@ -1113,84 +1115,62 @@
     <section class="screen" data-screen="proxy" hidden>
 
     <p class="setcap">THE PROXY</p>
-    <!-- 3 - the number the rest of it hangs off, sitting under the switch
-         that decides who uses it. Editable in place rather than buried in an
-         advanced pane: on a machine that already runs a proxy, 8877 is taken,
-         and until this moves the app cannot connect at all.
-
-         Everything true about the port and not needed in order to change it
-         is in the (i). What stays below the field is the one line that
-         changes what somebody does next, in a box of its own so it reads as
-         advice about a program rather than as a third paragraph. -->
-    <section class="pane pane--line pane--stacked" id="prefPort" style="--i:2">
-      <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-socket"/></svg></span>
-      <span class="pane__copy">
-        <h3 class="pane__title">The port it listens on</h3>
-        <p class="pane__why">The proxy serves here whether Windows is routed
-          or not. Move it if something else on this machine already holds
-          <span class="mono">8877</span>. One port answers both
-          <span class="mono">HTTP</span> and <span class="mono">SOCKS5</span>,
-          so there is no second port and nothing to set up, and no username or
-          password either, because it only listens on this machine.</p>
-        <label class="port">
-          <span class="port__cap mono">127.0.0.1</span>
-          <input class="field__in mono" id="listenPort" type="text"
-                 inputmode="numeric" maxlength="5" placeholder="8877"
-                 autocomplete="off" spellcheck="false"
-                 aria-label="The port the proxy listens on">
-        </label>
-        <p class="note" id="portSaid"></p>
-
-        <p class="tip">
-          <svg class="ico" aria-hidden="true"><use href="#i-info"/></svg>
-          <span>Setting this up in <b>Telegram</b>? Pick <b>SOCKS5</b> rather
-            than HTTP. Same port, and it holds one connection open instead of
-            sending every message separately in the clear.</span>
-        </p>
-      </span>
+    <section class="pane scard" id="prefPort">
+      <div class="srow">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-socket"/></svg>
+        <span class="srow__copy"><b id="portTitle">Port</b><small>127.0.0.1 &middot; HTTP and SOCKS5</small></span>
+        <input class="field__in mono portin" id="listenPort" type="text"
+               inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false"
+               aria-label="The port the proxy listens on">
+      </div>
+      <p class="note snote" id="portSaid"></p>
+      <p class="help" data-help-at="portTitle">The proxy serves here whether
+        Windows is routed through it or not, so any program can be pointed at
+        it by hand. One port answers both <b>HTTP</b> and <b>SOCKS5</b>, with no
+        password, because it only listens on this machine.</p>
+      <p class="help" data-help-at="portTitle">Setting this up in
+        <b>Telegram</b>? Pick <b>SOCKS5</b> rather than HTTP: same port, and it
+        holds one connection open instead of sending every message separately
+        in the clear.</p>
     </section>
 
     <p class="setcap">SHARE ON WI-FI</p>
-    <!-- 3b - the same port, offered to the other devices on this Wi-Fi. What
-         they should type is read from lanShareState(), which shells out to
-         PowerShell, so the page asks on opening and every ten seconds while
-         this screen is the one showing - never when nobody is looking. -->
-    <section class="pane" id="prefLan" style="--i:2" hidden>
-      <div class="pane__head">
-        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg></span>
-        <h3 class="pane__title">Share on Wi-Fi</h3>
-        <button class="toggle pane__switch" id="lanSwitch" type="button" role="switch"
+    <section class="pane scard" id="prefLan" hidden>
+      <div class="srow">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-phone"/></svg>
+        <span class="srow__copy"><b id="lanTitle">Share on Wi-Fi</b><small>other devices on this network</small></span>
+        <button class="toggle" id="lanSwitch" type="button" role="switch"
                 aria-checked="false" aria-label="Share this connection on Wi-Fi"><span></span></button>
       </div>
-      <p class="pane__why">Another device on the same network points its
-        proxy setting at this computer and leaves by the same exit.</p>
-      <p class="note note--dim" id="lanUac">Turning this on shows a Windows
-        permission prompt, once, to open the firewall for it. Turning it off
-        may ask again.</p>
-      <p class="note" id="lanSaid" role="status" aria-live="polite"></p>
+      <p class="help" data-help-at="lanTitle">Another device on the same network
+        points its proxy setting at this computer and leaves by the same exit.</p>
+      <p class="help" id="lanUac" data-help-at="lanTitle">Turning this on shows a
+        Windows permission prompt, once, to open the firewall for it. Turning it
+        off may ask again.</p>
+      <p class="help" data-help-at="lanTitle">On an iPhone: Settings &rarr;
+        Wi-Fi &rarr; (i) &rarr; Configure Proxy &rarr; Manual. Android has the
+        same under the network's advanced options. Anyone on this network can
+        use it, so share it on a network you trust.</p>
+      <p class="note snote" id="lanSaid" role="status" aria-live="polite"></p>
       <div class="lan" id="lanBody" hidden>
-        <p class="split__cap">On the other device</p>
-        <dl class="kv">
-          <div class="kv__row"><dt>Proxy</dt><dd>Manual</dd></div>
-          <div class="kv__row"><dt>Server</dt><dd class="mono" id="lanAddr">&mdash;</dd>
-            <button class="kv__copy" id="lanCopyAddr" type="button">Copy</button></div>
-          <div class="kv__row"><dt>Port</dt><dd class="mono" id="lanPort">&mdash;</dd>
-            <button class="kv__copy" id="lanCopyPort" type="button">Copy</button></div>
-        </dl>
-        <p class="note note--dim" id="lanOthers" hidden></p>
-        <p class="note" id="lanClients"></p>
-        <p class="note" id="lanFw"></p>
-        <div class="pane__row">
+        <div class="srow">
+          <span class="srow__copy"><b>Server</b><small id="lanOthers" hidden></small></span>
+          <span class="mono srow__val" id="lanAddr">&mdash;</span>
+          <button class="mini" id="lanCopyAddr" type="button">Copy</button>
+        </div>
+        <div class="srow">
+          <span class="srow__copy"><b>Port</b></span>
+          <span class="mono srow__val" id="lanPort">&mdash;</span>
+          <button class="mini" id="lanCopyPort" type="button">Copy</button>
+        </div>
+        <p class="note snote" id="lanClients"></p>
+        <p class="note snote" id="lanFw"></p>
+        <div class="sacts">
           <button class="btn btn--quiet btn--auto" id="lanFix" type="button" hidden>Allow in Windows Firewall</button>
         </div>
-        <p class="note" id="lanLater" hidden>Applies when you reconnect.</p>
-        <p class="note note--dim">On an iPhone: Settings &rarr; Wi-Fi &rarr;
-          the (i) next to this network &rarr; Configure Proxy &rarr; Manual.
-          Android has the same under the network's advanced options. Anyone
-          on this network can use it, so share it on a network you trust.</p>
+        <p class="note snote" id="lanLater" hidden>Applies when you reconnect.</p>
       </div>
     </section>
-
     </section>
 
     <section class="screen" data-screen="share" data-title="Other devices" hidden>
@@ -1396,7 +1376,8 @@
       <!-- A footnote to the button rather than a section of its own: it
            changes what the run costs, not what it produces. -->
       <div class="pane__aside">
-        <p class="pane__why pane__why--tight">Knock on each address once it is
+        <p class="pane__aside__label"><span id="pinTestCap">Check each address once it is written</span></p>
+        <p class="help" data-help-at="pinTestCap">Knock on each address once it is
           written, so a dead one is marked here rather than found later. UDP
           cannot be knocked on and says so.</p>
         <button class="toggle toggle--sm" id="pinTest" type="button"
@@ -1423,8 +1404,8 @@
         still run side by side.</p>
       <div class="pane__body">
         <div class="quick__row">
-          <span class="quick__cap">At once, per provider
-            <span class="quick__sub">fewer is gentler on the account, more is quicker</span></span>
+          <span class="quick__cap"><span id="reachPerCap">At once, per provider</span>
+            <span class="quick__sub help" data-help-at="reachPerCap">Fewer is gentler on the account, more is quicker.</span></span>
           <span class="stepper">
             <input class="field__in mono" id="reachPer" type="number"
                    min="1" max="24" step="1" inputmode="numeric"
@@ -1495,18 +1476,18 @@
           <ul class="scope" id="sweepRoute">
             <li><button class="scope__row" type="button" data-route="provider" aria-pressed="true">
               <span class="scope__name">Straight at the exit</span>
-              <span class="scope__why">dialled from this line. Takes your connection down and up once per server, and needs administrator</span>
+              <span class="scope__why">from this line · needs administrator</span>
               <span class="scope__count">&mdash;</span></button></li>
             <li><button class="scope__row" type="button" data-route="server+exit" aria-pressed="false">
               <span class="scope__name">Through your server, out at the exit</span>
-              <span class="scope__why">the leg your traffic actually takes now. Nothing disconnects, one at a time</span>
+              <span class="scope__why">the way your traffic goes now</span>
               <span class="scope__count">&mdash;</span></button></li>
             <li><button class="scope__row" type="button" data-route="server" aria-pressed="false">
               <span class="scope__name">Your server itself</span>
-              <span class="scope__why">one address, so one row rather than a folder</span>
+              <span class="scope__why">one address</span>
               <span class="scope__count">&mdash;</span></button></li>
           </ul>
-          <p class="pane__why pane__why--tight" id="routeSaid"></p>
+          <p class="help" id="routeSaid" data-help-label="About this route"></p>
         </div>
       </section>
 
@@ -1551,7 +1532,7 @@
           <svg class="ico fold__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
         </button>
         <div class="fold__body">
-          <p class="pane__why pane__why--tight">Being blocked is mostly a
+          <p class="help" data-help-label="Why by company">Being blocked is mostly a
             property of the company rather than of the address &mdash; a site that
             refuses the first M247 address usually refuses the rest. Pick none
             and all of them are swept.</p>
@@ -1578,7 +1559,7 @@
                    placeholder="chatgpt.com, youtube.com"
                    autocomplete="off" autocapitalize="off" spellcheck="false">
           </label>
-          <p class="pane__why pane__why--tight">Cloudflare's rules are set per
+          <p class="help" data-help-label="Why these sites">Cloudflare's rules are set per
             customer, so <i>clean</i> is a statement about Cloudflare and not
             about the web &mdash; an exit that serves it happily can still hand
             you a challenge page on the one site you opened this for. Each name
@@ -1979,7 +1960,7 @@
            autocomplete="off" autocapitalize="off" spellcheck="false">
   </label>
   <label class="field">
-    <span class="field__cap">Password</span>
+    <span class="field__cap" id="acctPassCap">Password</span>
     <span class="field__pair">
       <input class="field__in mono" id="acctPass" type="password" placeholder="password"
              autocomplete="off" spellcheck="false">
@@ -2000,9 +1981,8 @@
            autocomplete="off" spellcheck="false">
   </label>
 
-  <p class="addacct__safe">
-    <svg class="ico ico--sm" aria-hidden="true"><use href="#i-key"/></svg>
-    <span>Kept on this computer. Sent only to <span id="acctSafeTo">Surfshark</span>.</span>
+  <p class="addacct__safe help" data-help-at="acctPassCap">
+    <span>Kept on this computer, sealed with your Windows account's key. Sent only to <span id="acctSafeTo">Surfshark</span>.</span>
   </p>
 
   <button class="btn addacct__go" id="acctSave" type="button">Save account</button>

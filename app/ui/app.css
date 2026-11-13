@@ -7140,7 +7140,6 @@ canvas.blob__body {
 #prefs #prefRouteWith[data-off='1'] { opacity: 0.45; }
 #prefs #prefRouteWith[data-off='1'] .seg { opacity: 1; }
 #prefs #prefSplit > .seg { margin: 12px; }
-#prefs #prefSplit[data-off='1'] #splitSaid { display: none; }
 #prefs #prefSplit .split { margin: 0; padding: 0; background: none; border-radius: 0; }
 #prefs #prefSplit .split__body { padding: 0 12px 12px 42px; display: grid; gap: 8px; }
 #prefs #prefSplit .split__body[hidden] { display: none; }
@@ -7343,3 +7342,43 @@ canvas.blob__body {
 #prefs #prefSplit .split__go { padding-top: 0; }
 #prefs #prefSplit .split__go .note:empty { display: none; }
 #prefs #prefSplit .split__go:has(.note:empty) { display: none; }
+
+/* ---- help behind (i): the notes inside a bubble read as one short text */
+.info { position: relative; }
+.info__bubble > .help { display: block; margin: 0; padding: 0; background: none; border: 0;
+  font-size: inherit; line-height: inherit; color: inherit; }
+.info__bubble > .help + .help { margin-top: 7px; }
+.info__bubble > .help[hidden] { display: none; }
+.info__bubble > .help:empty { display: none; }
+.info--inline {
+  width: auto; height: auto; gap: 5px; margin: 6px 0 0; padding: 2px 0;
+  display: inline-flex; align-items: center; color: var(--text-off); font: inherit; font-size: 11px;
+}
+.info--inline:hover { color: var(--text); }
+.info__word { white-space: nowrap; }
+.pane__aside__label { flex: 1; margin: 0; font-size: 12px; color: var(--text-muted); }
+
+/* the port and Wi-Fi cards */
+#prefs .portin { flex: none; width: 76px; height: 32px; padding: 0 8px; text-align: center; font-size: 13px; }
+#prefs #prefLan .lan { border-top: 1px solid var(--set-line); }
+#prefs #prefLan .lan .srow + .srow { border-top: 1px solid var(--set-line); }
+#prefs #prefLan .sacts:not(:has(button:not([hidden]))) { display: none; }
+#prefs .scard > .snote:first-of-type { padding-top: 0; }
+/* A card with an (i) in it lets the bubble out; its first and last rows
+   keep the card's corners instead. */
+#prefs .scard:has(.info) { overflow: visible; }
+#prefs .scard:has(.info) > :first-child { border-radius: 12px 12px 0 0; }
+#prefs .scard:has(.info) > :last-child { border-radius: 0 0 12px 12px; }
+#prefs .scard:has(.info:hover), #prefs .scard:has(.info:focus-visible),
+#prefs .scard:has(.info:focus) { position: relative; z-index: 6; }
+/* inside a bubble, words are words: not the row title's block and size */
+.info__bubble b { display: inline !important; font-size: inherit !important; line-height: inherit !important; font-weight: 600; }
+.info__bubble { text-align: left; white-space: normal; font-weight: 400; }
+/* an address and its port as one field, not a label beside a box */
+#prefs .port {
+  display: inline-flex; align-items: center; gap: 0; height: 36px; padding: 0 4px 0 12px;
+  border-radius: 9px; background: var(--set-card2); border: 1px solid transparent;
+}
+#prefs .port:focus-within { border-color: var(--set-teal); }
+#prefs .port .port__cap { padding: 0; background: none; color: var(--text-off); font-size: 12.5px; }
+#prefs .port .field__in { width: 64px; height: 32px; padding: 0 4px; border: 0; background: none; font-size: 12.5px; }
