@@ -29,7 +29,7 @@ const state = {
   providers: null,      // which providers the exit list is drawn from
   testing: null,        // which row is being tested, if any
   favourites: [],       // picker codes kept at the top of the list
-  sortBy: 'ping',       // ping | name | load
+  sortBy: 'name',       // name | load
   openCities: new Set(),  // countries showing their cities
   openExits: null,      // which row has its individual exits showing
   exits: {},            // and those exits, once fetched, by that row's code
@@ -307,7 +307,6 @@ function openPicker() {
   const began = performance.now();
   state.freeze = null;
   $('list').dataset.key = '';
-  maybeQuick();
   $('search').value = '';
   $('searchMain').classList.remove('is-typed');
   state.cursor = 0;
@@ -397,8 +396,7 @@ function drawList(query) {
   // "FASTEST FIRST 72". The count keeps its id: it is what the drive reads.
   const head = document.createElement('p');
   head.className = 'listsplit listsplit--top';
-  head.textContent = q ? 'Matches ' : (state.sortBy || 'ping') === 'ping'
-    ? 'Fastest first ' : 'All locations ';
+  head.textContent = q ? 'Matches ' : 'All locations ';
   const tally = document.createElement('b');
   tally.id = 'listCount';
   head.append(tally);
@@ -414,20 +412,7 @@ function drawList(query) {
     const pos = (c) => (at.has(c.code) ? at.get(c.code) : 1e9);
     found = found.slice().sort((a, b) => pos(a) - pos(b));
   }
-  // Fastest first is only honest about the countries that were timed; the
-  // rest go below their own heading, in alphabetical order.
-  let untimedAt = -1;
-  if (!q && (state.sortBy || 'ping') === 'ping') {
-    const timed = (c) => (state.freeze ? state.freeze.tested.has(c.code) : !!c.tested);
-    const fav = (c) => (starredIn(c) ? 0 : 1);
-    const yes = found.filter(timed);
-    const no = found.filter((c) => !timed(c))
-      .sort((a, b) => fav(a) - fav(b) || a.name.localeCompare(b.name));
-    if (no.length) {
-      untimedAt = yes.length;
-      found = yes.concat(no);
-    }
-  }
+  const untimedAt = -1;
   if (!found.length) {
     $('listCount').textContent = '0';
     const e = document.createElement('p');
@@ -3264,9 +3249,8 @@ function paintPrefs(info) {
     `${info.serverCount || 0} servers · ${state.countries.length} countries`;
   state.serverCount = info.serverCount || 0;
   state.tunnelReady = !!info.tunnelReady;
-  if (info.quickAt !== undefined) state.quickAt = info.quickAt || 0;
-  if (info.autoQuick !== undefined) state.autoQuick = info.autoQuick !== false;
-  paintQuick();
+  if (info.reachPerProvider) state.reachPer = info.reachPerProvider;
+  paintReachPer();
   $('aboutPaths').textContent = info.about || '';
 
   // Whether anything can connect at all. What is signed in as what is the
@@ -6013,58 +5997,46 @@ async function startReach(code) {
   said($('reachSaid'), `Asking ${r.total} in ${nameOf(code)}…`);
 }
 
-/* One exit per country, six at a time. By hand from Test all or Settings;
-   on its own when the list opens and the last run is over six hours old -
-   never with the tunnel up, where every time would be the tunnel's. */
-async function startQuick(auto) {
-  if (state.testing) {
-    if (state.testing === 'quick' && !auto) await window.pywebview.api.cancelReach();
-    return;
+/* How many exits of one provider a test asks at once. Every ask is a login
+   with that provider's account; a whole-list test that asked dozens at once
+   is what got accounts locked, so the list is no longer timed as a whole,
+   and a country's test asks this many of one provider at a time. */
+function paintReachPer() {
+  if (document.activeElement !== $('reachPer')) $('reachPer').value = String(state.reachPer || 4);
+}
+
+async function commitReachPer() {
+  const n = parseInt($('reachPer').value, 10);
+  let r = null;
+  try {
+    r = await window.pywebview.api.setReachPerProvider(Number.isFinite(n) ? n : 4);
+  } catch (err) {
+    r = null;
   }
-  const r = await window.pywebview.api.quickTest();
-  if (!r.ok) {
-    if (!auto) {
-      said($('reachSaid'), r.error, 'bad');
-      said($('quickSaid'), r.error, 'bad');
-    }
-    return;
+  if (r && r.ok) {
+    state.reachPer = r.reachPerProvider;
+    $('reachPer').value = String(state.reachPer);
+    said($('reachPerSaid'),
+         `Saved. The next test asks ${state.reachPer} of each provider at a time.`, 'good');
+  } else {
+    paintReachPer();
+    said($('reachPerSaid'), 'That could not be saved.', 'bad');
   }
-  state.testing = 'quick';
-  paintTesting();
-  said($('reachSaid'), `Timing ${r.total} countries…`);
 }
 
-function maybeQuick() {
-  const stale = Date.now() / 1000 - (state.quickAt || 0) > 6 * 3600;
-  const up = state.mode === 'on' || state.mode === 'busy';
-  if (state.autoQuick !== false && stale && !state.testing && !up) startQuick(true);
+function stepReachPer(by) {
+  const now = parseInt($('reachPer').value, 10);
+  const from = Number.isFinite(now) ? now : (state.reachPer || 4);
+  $('reachPer').value = String(Math.min(24, Math.max(1, from + by)));
+  commitReachPer();
 }
 
-/* Settings' Quick timing: when it last ran, whether it runs on its own. */
-function paintQuick() {
-  const pill = $('quickPill');
-  if (!pill) return;
-  const running = state.testing === 'quick';
-  const at = state.quickAt || 0;
-  const mins = at ? Math.floor((Date.now() / 1000 - at) / 60) : null;
-  pill.textContent = running ? 'timing'
-    : mins === null ? 'never'
-      : mins < 60 ? `${mins}m ago`
-        : mins < 1440 ? `${Math.floor(mins / 60)}h ago` : `${Math.floor(mins / 1440)}d ago`;
-  pill.dataset.state = running || (mins !== null && mins < 360) ? 'on' : 'off';
-  $('autoQuick').setAttribute('aria-checked', String(state.autoQuick !== false));
-  const run = $('quickRun');
-  run.textContent = running ? 'Stop' : 'Time every country';
-  run.disabled = !!state.testing && !running;
-}
-
-$('testAll').addEventListener('click', () => startQuick(false));
-$('quickRun').addEventListener('click', () => startQuick(false));
-$('autoQuick').addEventListener('click', async () => {
-  state.autoQuick = state.autoQuick === false;
-  paintQuick();
-  await window.pywebview.api.setAutoQuick(state.autoQuick);
+$('reachPer').addEventListener('change', commitReachPer);
+$('reachPer').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('reachPer').blur(); }
 });
+$('reachPerUp').addEventListener('click', () => stepReachPer(1));
+$('reachPerDown').addEventListener('click', () => stepReachPer(-1));
 
 /* The bolt that is running, marked without rebuilding the list under the
    reader. Every other bolt goes quiet with it: a second press would only
@@ -6079,15 +6051,6 @@ function paintTesting() {
       : 'Test the servers here');
     el.title = busy ? 'Stop' : 'Test these';
   }
-  const all = $('testAll');
-  const quick = state.testing === 'quick';
-  all.dataset.running = quick ? '1' : '0';
-  all.disabled = !!state.testing && !quick;
-  $('testAllLabel').textContent = quick ? 'Stop' : 'Test all';
-  // The word is out of sight now, so the tooltip says it as well.
-  all.title = quick ? 'Stop'
-    : 'Test all: time one exit in every country. Times are from the last test.';
-  paintQuick();
 }
 
 /* Each result as it lands, written straight onto the row it belongs to.
@@ -6223,10 +6186,8 @@ window.onReachDone = (r) => {
             + `${refused} turned these credentials away.`
           : quick
             ? `${answered} of ${r.tested} countries answered.`
-              + (state.freeze ? ' New times are in — press Fastest first to put them in order.' : '')
             : `${answered} of ${r.tested} answered${where}.`,
     answered ? 'good' : 'bad');
-  if (quick) said($('quickSaid'), `${answered} of ${r.tested} countries answered.`);
   // The list is rebuilt rather than patched: every row's order can change,
   // because answering ones sort above blocked ones.
   $('list').dataset.key = '';
@@ -6501,12 +6462,10 @@ async function toggleFavourite(code) {
    exit is not a good answer to "sort by name" either - and starred places
    come above everything, which is the whole point of starring one. */
 function sortCountries(list) {
-  const kind = state.sortBy || 'ping';
+  const kind = state.sortBy === 'load' ? 'load' : 'name';
   const dead = (c) => (c.tested && !c.ok ? 1 : 0);
   const fav = (c) => (starredIn(c) ? 0 : 1);
   const cmp = {
-    ping: (a, b) => (a.ping === null) - (b.ping === null)
-      || (a.ping || 0) - (b.ping || 0) || a.name.localeCompare(b.name),
     name: (a, b) => a.name.localeCompare(b.name),
     load: (a, b) => {
       const la = cityLoad(a);
@@ -6683,7 +6642,7 @@ function buildCity(c, city, via) {
 
 function paintSort() {
   for (const b of $('sortBy').querySelectorAll('.pair__opt')) {
-    b.setAttribute('aria-selected', String(b.dataset.sort === (state.sortBy || 'ping')));
+    b.setAttribute('aria-selected', String(b.dataset.sort === (state.sortBy || 'name')));
   }
   slideSort();
 }
@@ -6719,9 +6678,6 @@ function slideSort() {
 function sortHasNothing(kind) {
   const list = state.countries || [];
   if (!list.length) return '';
-  if (kind === 'ping' && !list.some((c) => c.ping !== null && c.ping !== undefined)) {
-    return 'Nothing has been timed yet — test a country first.';
-  }
   if (kind === 'load' && !list.some((c) => cityLoad(c) !== null)) {
     return 'These servers do not say how busy they are.';
   }

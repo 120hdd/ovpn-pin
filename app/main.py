@@ -695,9 +695,10 @@ class Api:
                 'defaultPort': engine.DEFAULT_PORT,
                 'picked': self._settings.get('picked', 'auto'),
                 'favourites': self._settings.get('favourites') or [],
-                'sortBy': self._settings.get('sortBy', 'ping'),
-                'quickAt': self._settings.get('quickAt', 0),
-                'autoQuick': self._settings.get('autoQuick', True),
+                'sortBy': self._sort_by(),
+                'reachPerProvider': engine.clean_per_provider(
+                    self._settings.get('reachPerProvider',
+                                       engine.REACH_PER_PROVIDER)),
                 'connected': bool(self._engine.running()),
                 'keepOnClose': bool(self._settings.get('keepOnClose')),
                 'window': self._window_options(),
@@ -2166,7 +2167,11 @@ class Api:
                 # waits, so a minute of it does not read as an attack.
                 kw = {'width': 6, 'timeout': 3.5} if quick else {}
                 out = self._engine.test_reach(
-                    lambda p: self._emit('Reach', p), only=only, **kw)
+                    lambda p: self._emit('Reach', p), only=only,
+                    per_provider=engine.clean_per_provider(
+                        self._settings.get('reachPerProvider',
+                                           engine.REACH_PER_PROVIDER)),
+                    **kw)
                 if quick and not out.get('cancelled'):
                     self._settings['quickAt'] = int(time.time())
                     save_settings(self._settings)
@@ -2348,14 +2353,35 @@ class Api:
         self._retray()
         return {'ok': True, 'codes': codes, 'on': on}
 
+    SORTS = ('name', 'load')
+
+    def _sort_by(self):
+        """The saved order, with the one that is gone read as by name.
+
+        Fastest first went because it needed every country timed, and timing
+        every country was a burst of logins on each account at once - enough
+        for a provider to lock it. Times are still taken, a country at a
+        time, when somebody tests that country."""
+        kind = self._settings.get('sortBy')
+        return kind if kind in self.SORTS else 'name'
+
     def setSort(self, kind=None):
         """How the list is ordered. Answering-first stays underneath every
         one of them: a blocked exit is not a good answer to "sort by name"
         either."""
-        kind = kind if kind in ('ping', 'name', 'load') else 'ping'
+        kind = kind if kind in self.SORTS else 'name'
         self._settings['sortBy'] = kind
         save_settings(self._settings)
         return {'ok': True, 'sortBy': kind}
+
+    def setReachPerProvider(self, n=None):
+        """How many exits of one provider a test asks at once. Each ask is
+        a login with that provider's account; see engine.REACH_PER_PROVIDER.
+        Read by the next test, so a run already going keeps its own."""
+        n = engine.clean_per_provider(n)
+        self._settings['reachPerProvider'] = n
+        save_settings(self._settings)
+        return {'ok': True, 'reachPerProvider': n}
 
     def markIntroSeen(self):
         """The intro is shown once, the first time this copy opens."""
@@ -4520,7 +4546,7 @@ def ui_check(window):
         said['pickerBackOpen'] = window.evaluate_js(
             "document.getElementById('picker').open")
         window.evaluate_js(
-            "document.querySelector('#sortBy [data-sort=ping]').click()")
+            "document.querySelector('#sortBy [data-sort=name]').click()")
 
         # -- which answered, and how fast -----------------------------
         #
@@ -4721,14 +4747,14 @@ def ui_check(window):
         said['sortCounts'] = window.evaluate_js("""
             (function () {
               const out = {};
-              for (const k of ['ping', 'load', 'name']) {
+              for (const k of ['load', 'name']) {
                 document.querySelector(`#sortBy [data-sort=${k}]`).click();
                 const rows = Array.from(
                   document.querySelectorAll('.row[data-code]'))
                   .map(r => r.dataset.code).filter(c => c !== 'auto');
                 out[k] = [rows.length, rows.slice(0, 3).join(',')];
               }
-              document.querySelector('#sortBy [data-sort=ping]').click();
+              document.querySelector('#sortBy [data-sort=name]').click();
               return out;
             })()""")
         said['pickedShot'] = shot('picker-picked')

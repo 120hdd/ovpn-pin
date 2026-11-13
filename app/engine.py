@@ -424,6 +424,41 @@ def change_firewall(action, port, timeout=180):
     return False, said or 'Windows Firewall did not report back.'
 
 
+
+# How many exits of one provider a test asks at the same time, at most.
+# Every ask past the ping is a login with that provider's account, and a
+# few dozen of those from one address at once is what a provider reads as
+# the account being shared or attacked - which is how a test of the whole
+# list once got accounts locked. Across providers they still run side by
+# side: the limit is per account, not per test.
+REACH_PER_PROVIDER = 4
+REACH_PER_PROVIDER_MAX = 24
+
+
+def clean_per_provider(n):
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return REACH_PER_PROVIDER
+    return max(1, min(REACH_PER_PROVIDER_MAX, n))
+
+
+def provider_gate(pool, per_provider):
+    """A context manager per server: holds one of its provider's places.
+
+    None means no limit beyond the run's own width."""
+    import contextlib
+    if not per_provider:
+        return lambda s: contextlib.nullcontext()
+    n = clean_per_provider(per_provider)
+    sems = {}
+    for s in pool:
+        key = getattr(s, 'provider', '') or ''
+        if key not in sems:
+            sems[key] = threading.BoundedSemaphore(n)
+    return lambda s: sems.get(getattr(s, 'provider', '') or '',
+                              contextlib.nullcontext())
+
 class Engine:
     """One connection at a time, and always able to say what state it is in."""
 
@@ -1006,7 +1041,8 @@ class Engine:
         except (OSError, ValueError):
             return {}
 
-    def test_reach(self, progress, width=24, timeout=5, only=None):
+    def test_reach(self, progress, width=24, timeout=5, only=None,
+                   per_provider=None):
         """Ask every exit on offer whether it answers, and how fast.
 
         This is the thing the app could never say. An exit that is filtered
@@ -1029,6 +1065,7 @@ class Engine:
         found = self.reach()
         done, total = 0, len(pool)
         progress({'phase': 'testing', 'done': 0, 'total': total})
+        held = provider_gate(pool, per_provider)
 
         """Two passes, because the two questions cost different amounts.
 
@@ -1047,7 +1084,10 @@ class Engine:
             if self.cancelled.is_set():
                 raise OSError('cancelled')
             ip, _host = px.read_config(s.path)
-            return self.tcp_ping(ip, timeout=timeout), ip
+            with held(s):
+                if self.cancelled.is_set():
+                    raise OSError('cancelled')
+                return self.tcp_ping(ip, timeout=timeout), ip
 
         answered = []
         missed = []
@@ -1083,14 +1123,18 @@ class Engine:
             ex.shutdown(wait=False, cancel_futures=True)
             self._save_reach(found)
 
-        answered += self._second_look(missed, found, timeout, progress, total)
+        answered += self._second_look(missed, found, timeout, progress, total,
+                                      held)
 
         # -- and then whether they take the credentials -------------------
 
         def verify_one(s):
             if self.cancelled.is_set():
                 raise OSError('cancelled')
-            return self.ask_exit(s, creds, timeout)
+            with held(s):
+                if self.cancelled.is_set():
+                    raise OSError('cancelled')
+                return self.ask_exit(s, creds, timeout)
 
         done = 0
         # Wide, and measured that way: narrowing this to twelve made each
@@ -1134,7 +1178,8 @@ class Engine:
         return {'tested': done, 'total': total, 'ok': ok, 'refused': refused,
                 'cancelled': self.cancelled.is_set()}
 
-    def _second_look(self, missed, found, timeout, progress, total):
+    def _second_look(self, missed, found, timeout, progress, total,
+                     held=None):
         """Ask the ones that did not answer again, quietly and narrowly.
 
         Measured, and the reason this exists. A run over 389 addresses left
@@ -1162,10 +1207,15 @@ class Engine:
         progress({'phase': 'pinging', 'done': total, 'total': total,
                   'again': len(missed)})
         back = []
+        held = held or provider_gate(missed, None)
+
+        def again(s):
+            with held(s):
+                return self.tcp_ping(px.read_config(s.path)[0], timeout=timeout)
+
         ex = cf.ThreadPoolExecutor(max_workers=6)
         try:
-            futures = {ex.submit(self.tcp_ping, px.read_config(s.path)[0],
-                                 timeout=timeout): s for s in missed}
+            futures = {ex.submit(again, s): s for s in missed}
             for fut in cf.as_completed(list(futures)):
                 s = futures[fut]
                 try:

@@ -46,8 +46,9 @@ changes a feature updates its row.
 | Version in About | no | yes | |
 | Tray / quick-settings tile, one-press connect | part | yes | Windows: tray menu |
 | Accounts screen, one card per provider, one account each | yes | yes | |
-| Quick timing: one exit per country, on its own every 6 h | yes | yes | |
-| Untimed countries listed apart under Fastest first | yes | yes | |
+| Quick timing: one exit per country, on its own every 6 h | no | yes | Windows: removed with Fastest first - the burst of logins locked accounts; a country is tested from its bolt |
+| Untimed countries listed apart under Fastest first | no | yes | Windows: no Ping sort, by name or load |
+| Exits tested at once per provider, set in Settings | yes | no | Windows: Servers -> Testing exits, 4 by default |
 | Failed exit: red mark, reason on hover / tap | yes | yes | |
 | Connection-type strip only when more than one works | yes | yes | |
 | City rows: time on the right, star and test of their own | yes | yes | |

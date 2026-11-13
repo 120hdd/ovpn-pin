@@ -176,7 +176,7 @@ def _exits(p):
 def _sorted(p):
     """The sort strip on a choice that has no data behind it.
 
-    Two of the three sorts read a figure the list may not have - nothing has
+    One of the two sorts reads a figure the list may not have - nothing has
     a time until a test is run, and only some providers say how loaded a
     server is - so pressing them puts the note underneath into a sentence
     the other states never show. It is also the only state where the lit
@@ -191,7 +191,7 @@ def _sorted(p):
 
 
 def _unsorted(p):
-    p.do("document.querySelector('#sortBy [data-sort=\"ping\"]').click()", 0.5)
+    p.do("document.querySelector('#sortBy [data-sort=\"name\"]').click()", 0.5)
 
 
 def _prefs(p):

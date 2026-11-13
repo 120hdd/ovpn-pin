@@ -370,16 +370,12 @@
     <div class="pair pair--sort" id="sortBy" role="tablist">
       <!-- The phone's chips: each one an icon and the word, so a sort always
            says what it is. -->
-      <button class="pair__opt" type="button" data-sort="ping" role="tab"
-              aria-selected="true" aria-label="Fastest first" title="Fastest first">
-        <svg class="ico" aria-hidden="true"><use href="#i-gauge"/></svg><span>Ping</span>
-      </button>
       <button class="pair__opt" type="button" data-sort="load" role="tab"
               aria-selected="false" aria-label="Emptiest first" title="Emptiest first">
         <svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg><span>Load</span>
       </button>
       <button class="pair__opt" type="button" data-sort="name" role="tab"
-              aria-selected="false" aria-label="By name" title="By name">
+              aria-selected="true" aria-label="By name" title="By name">
         <svg class="ico" aria-hidden="true"><use href="#i-az"/></svg><span>A–Z</span>
       </button>
       <i class="pair__slide" aria-hidden="true"></i>
@@ -390,16 +386,6 @@
             aria-haspopup="dialog">
       <span id="sourceName">All locations</span>
       <svg class="listhead__chev ico ico--sm" aria-hidden="true"><use href="#i-chev-down"/></svg>
-    </button>
-    <!-- One exit per country, six at a time: a time on every row, so that
-         Fastest first is about what was measured. Stop while it runs. A bolt
-         at the end of the chips rather than a line of its own: that line was
-         40px of a list that showed three countries. The word stays, for a
-         screen reader and for paintTesting(), out of sight. -->
-    <button class="reach__all" id="testAll" type="button"
-            title="Test all: time one exit in every country. Times are from the last test.">
-      <svg class="ico ico--sm" aria-hidden="true"><use href="#i-bolt"/></svg>
-      <span class="sr" id="testAllLabel">Test all</span>
     </button>
     <i class="reach__bar" id="reachBar" aria-hidden="true"></i>
   </div>
@@ -1289,25 +1275,34 @@
     <section class="pane" id="prefQuick" style="--i:6">
       <div class="pane__head">
         <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg></span>
-        <h3 class="pane__title">Quick timing</h3>
-        <span class="pill" id="quickPill" data-state="off">never</span>
+        <h3 class="pane__title">Testing exits</h3>
       </div>
-      <p class="pane__why">One exit from each country is asked how quickly its proxy
-        answers - six at a time, a few seconds each, so a minute or so for the
-        whole list and gentle on the line. Only with the tunnel down: through it,
-        every time would be the tunnel's. The bolt on a country in the list times
-        all of its exits.</p>
+      <p class="pane__why">The bolt on a country tests its exits. Each one it
+        asks is a login with that provider's account, and too many of those
+        at once from one address is what gets an account locked. This is how
+        many exits of one provider are asked at the same time; providers
+        still run side by side.</p>
       <div class="pane__body">
-        <p class="note" id="quickSaid"></p>
         <div class="quick__row">
-          <span class="quick__cap">Time the list on its own
-            <span class="quick__sub">when it opens and the last run is over six hours old</span></span>
-          <button class="toggle" id="autoQuick" type="button" role="switch"
-                  aria-checked="true" aria-label="Time the list on its own"><span></span></button>
+          <span class="quick__cap">At once, per provider
+            <span class="quick__sub">fewer is gentler on the account, more is quicker</span></span>
+          <span class="stepper">
+            <input class="field__in mono" id="reachPer" type="number"
+                   min="1" max="24" step="1" inputmode="numeric"
+                   aria-label="How many exits of one provider are tested at once">
+            <span class="stepper__keys">
+              <button class="stepper__key" id="reachPerUp" type="button"
+                      aria-label="One more">
+                <svg class="ico" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              </button>
+              <button class="stepper__key" id="reachPerDown" type="button"
+                      aria-label="One fewer">
+                <svg class="ico" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              </button>
+            </span>
+          </span>
         </div>
-        <div class="pane__row">
-          <button class="btn btn--quiet btn--auto" id="quickRun" type="button">Time every country</button>
-        </div>
+        <p class="note" id="reachPerSaid"></p>
       </div>
     </section>
 
