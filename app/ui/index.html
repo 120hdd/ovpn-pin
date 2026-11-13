@@ -61,6 +61,7 @@
   <symbol id="i-chev-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /> <path d="M2 12h20" /></symbol>
   <symbol id="i-building" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12h4" /> <path d="M10 8h4" /> <path d="M14 21v-3a2 2 0 0 0-4 0v3" /> <path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2" /> <path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16" /></symbol>
+  <symbol id="i-mappin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.99-5.54 10.19-7.4 11.79a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0" /> <circle cx="12" cy="10" r="3" /></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /> <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></symbol>
   <symbol id="i-socket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8v1" /> <path d="M14 8v1" /> <path d="M18 8v1" /> <path d="M6 8v1" /> <path d="M19 17a2 2 0 0 0-1.765 1.059l-.47.882A2 2 0 0 1 15 20H9a2 2 0 0 1-1.765-1.059l-.47-.882A2 2 0 0 0 5 17H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z" /></symbol>
   <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></symbol>
@@ -148,38 +149,103 @@
     </span>
   </header>
 
-  <!-- The two addresses, side by side. The whole product is the difference
-       between them, so showing one without the other asks the user to
-       remember what their own IP was. -->
-  <section class="hero" id="hero" data-state="off" aria-label="Route overview">
-    <div class="blob-stage">
-      <span class="blob__glow" aria-hidden="true"></span>
-      <span class="blob__orbit blob__orbit--outer" aria-hidden="true"><i></i></span>
-      <span class="blob__orbit blob__orbit--inner" aria-hidden="true"><i></i></span>
-      <span class="blob__halo" aria-hidden="true"></span>
-      <!-- The orb is a button, as on Android: press to connect or
-           disconnect, hold to reconnect. -->
-      <span class="blob__float" id="orb" role="button" tabindex="0" aria-label="Connect">
-        <!-- WebGL2 core; app.js swaps this back to the DOM bead sphere when
-             the GPU is blocked (RDP, SwiftShader denylist). -->
-        <canvas class="blob__body" id="orbCanvas" aria-hidden="true"></canvas>
+  <!-- The picked country's flag, faint and large behind the top half: the
+       one place on the screen that says where the traffic is meant to go
+       before anything else is read. -->
+  <span class="home-wash" id="wash" aria-hidden="true"></span>
+
+  <!-- The core. Its own colour is grey; the two beads on the ring are the
+       light sources, and the orb takes their colour where they pass. The
+       orb is a button, as on Android: press to connect or disconnect. -->
+  <section class="home-hero" id="hero" data-state="off" aria-label="Route overview">
+    <p class="home-eyebrow"><span id="routeLabel">SECURE RELAY</span></p>
+    <div class="home-stage">
+      <span class="home-ring" aria-hidden="true">
+        <svg viewBox="0 0 222 222">
+          <defs>
+            <linearGradient id="homeRingGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/>
+              <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.30"/>
+              <stop offset="1" style="stop-color: var(--accent)" stop-opacity="0.95"/>
+            </linearGradient>
+          </defs>
+          <circle class="home-ring__glow" cx="111" cy="111" r="108"/>
+          <circle class="home-ring__track" cx="111" cy="111" r="108"/>
+        </svg>
+      </span>
+      <span class="orbit orbit--a" aria-hidden="true"><i class="bead"></i></span>
+      <span class="orbit orbit--b" aria-hidden="true"><i class="bead"></i></span>
+      <span class="home-orb" id="orb" role="button" tabindex="0" aria-label="Connect">
+        <span class="home-orb__glow" aria-hidden="true"></span>
+        <canvas id="orbCanvas" data-src="orb.png" aria-hidden="true"></canvas>
       </span>
     </div>
-    <p class="route-label"><i></i><span id="routeLabel">READY TO RELAY</span></p>
+    <div class="home-pill">
+      <i class="home-pill__dot" aria-hidden="true"></i>
+      <p class="home-pill__word status" id="status" role="status" data-state="off">NOT CONNECTED</p>
+    </div>
+    <div class="home-meta">
+      <p class="status__where" id="statusWhere">&nbsp;</p>
+      <p class="status__host mono" id="statusHost">&nbsp;</p>
+    </div>
+  </section>
 
-    <!-- Everything below the core is anchored to the bottom of the stage
-         rather than laid out from the top, so the meter can appear and go
-         again without the addresses moving a pixel. -->
-    <div class="hero__foot">
+  <section class="home-card stack" id="card" data-state="off">
+    <!-- The country selection: the whole top of the card, and the Change
+         chip in it, open the list of exits. -->
+    <button class="home-card__top" id="pick" type="button" aria-label="Choose the exit location">
+      <span class="pick__flag home-card__flag" id="pickFlag" aria-hidden="true"></span>
+      <span class="home-card__cap">CONNECTION</span>
+      <span class="home-card__name btn__label" id="pickLabel">Whichever answers first</span>
+      <span class="home-card__chips">
+        <span class="home-chip home-chip--where">
+          <svg class="ico" aria-hidden="true"><use href="#i-mappin"/></svg>
+          Exit location
+        </span>
+        <span class="home-chip home-chip--change">
+          <svg class="ico" aria-hidden="true"><use href="#i-globe"/></svg>
+          Change
+          <svg class="ico home-chip__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+        </span>
+      </span>
+    </button>
 
-    <!-- What has actually gone through. Absent until there is a route:
-         before that there is nothing to measure, and a pair of zeroes on
-         screen reads as a broken instrument rather than a quiet line.
+    <button class="icon card__more" id="more" type="button" hidden
+            aria-label="Connection details" aria-expanded="false">
+      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+        <path d="M2.5 4.5 L6 8 L9.5 4.5" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
+    <div class="details" id="details" hidden>
+      <dl class="details__grid">
+        <dt>In</dt><dd class="mono" id="detIn">—</dd>
+        <dt>Out</dt><dd class="mono" id="detOut">—</dd>
+        <dt>Via</dt><dd id="detVia">—</dd>
+      </dl>
+    </div>
 
-         Down is the loud one - it is the number anyone means by "how much
-         have I used" - so it is set larger, given the deeper half of the
-         wave, and reads left to right. Up answers it from the other end. -->
-    <div class="flux" id="flux" data-live="false">
+    <!-- The two addresses, side by side. The whole product is the
+         difference between them. -->
+    <div class="home-addr" id="swap" data-state="off">
+      <div class="home-addr__side">
+        <p class="home-addr__cap"><svg class="ico" aria-hidden="true"><use href="#i-socket"/></svg>YOUR ADDRESS</p>
+        <p class="home-addr__ip mono" id="realIp" title="Click to copy">…</p>
+        <p class="home-addr__place" id="realPlace">checking…</p>
+      </div>
+      <svg class="home-addr__arrow" viewBox="0 0 30 14" width="30" height="14" aria-hidden="true">
+        <path id="arrowPath" d="M1 7h26M22.5 2.5 27 7l-4.5 4.5" fill="none"
+              stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="home-addr__side">
+        <p class="home-addr__cap"><svg class="ico" aria-hidden="true"><use href="#i-eye"/></svg>SEEN AS</p>
+        <p class="home-addr__ip mono" id="exitIp" title="Click to copy">—</p>
+        <p class="home-addr__place" id="exitPlace">not connected</p>
+      </div>
+    </div>
+
+    <!-- What has actually gone through. Absent until there is a route. -->
+    <div class="flux home-flux" id="flux" data-live="false">
       <canvas class="flux__wave" id="fluxWave" aria-hidden="true"></canvas>
       <p class="flux__leg flux__leg--down">
         <svg class="flux__arw" aria-hidden="true"><use href="#i-arrow"/></svg>
@@ -195,124 +261,38 @@
       </p>
     </div>
 
-    <div class="swap" id="swap" data-state="off">
-    <div class="side">
-      <p class="side__cap"><i></i>Your address</p>
-      <p class="side__ip mono" id="realIp" title="Click to copy">…</p>
-      <p class="side__place" id="realPlace">checking…</p>
-    </div>
-
-    <div class="arrow" aria-hidden="true">
-      <svg viewBox="0 0 30 14" width="30" height="14">
-        <path id="arrowPath" d="M1 7h26M22.5 2.5 27 7l-4.5 4.5" fill="none"
-              stroke="currentColor" stroke-width="1.5"
-              stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    </div>
-
-    <div class="side side--exit">
-      <p class="side__cap">Seen as<i></i></p>
-      <p class="side__ip mono" id="exitIp" title="Click to copy">—</p>
-      <p class="side__place" id="exitPlace">not connected</p>
-    </div>
-    </div>
-    </div>
-  </section>
-
-  <section class="card" id="card" data-state="off">
-    <button class="icon card__more" id="more" type="button" hidden
-            aria-label="Connection details" aria-expanded="false">
-      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-        <path d="M2.5 4.5 L6 8 L9.5 4.5" fill="none" stroke="currentColor"
-              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    </button>
-
-    <p class="card__eyebrow">CONNECTION STATUS</p>
-    <div class="status-line">
-      <i class="status-dot" aria-hidden="true"></i>
-      <p class="status" id="status" role="status" data-state="off">DISCONNECTED</p>
-    </div>
-    <div class="status-meta">
-      <p class="status__where" id="statusWhere">&nbsp;</p>
-      <p class="status__host mono" id="statusHost">&nbsp;</p>
-    </div>
-
-    <div class="details" id="details" hidden>
-      <dl class="details__grid">
-        <dt>In</dt><dd class="mono" id="detIn">—</dd>
-        <dt>Out</dt><dd class="mono" id="detOut">—</dd>
-        <dt>Via</dt><dd id="detVia">—</dd>
-      </dl>
-    </div>
-
-    <div class="stack">
-      <!-- Which way out, above the exit picker because it decides whether
-           that picker means anything. Three, and deliberately not three
-           flavours of one thing: the first needs nothing set up and cannot
-           carry an upload, the second is a machine of your own abroad, the
-           third is that machine handing the last leg to an exit so the
-           country is still a choice. The line underneath says which of those
-           you are looking at - the strip alone would be three words and a
-           guess. -->
-      <div class="way" id="wayWrap" data-way="surfshark">
-        <!-- What the chosen way is, behind an (i) beside the strip, as on
-             Android; the line under it is only for what needs doing. -->
-        <div class="way__row">
-          <div class="seg seg--three" id="way" data-way="surfshark">
-            <i class="seg__slide" aria-hidden="true"></i>
-            <button class="seg__opt" type="button" data-way="surfshark"
-                    aria-pressed="true">Provider</button>
-            <button class="seg__opt" type="button" data-way="single"
-                    aria-pressed="false">Your server</button>
-            <button class="seg__opt" type="button" data-way="multi"
-                    aria-pressed="false">Server + exit</button>
-          </div>
-          <button class="info info--right" id="wayInfo" type="button"
-                  aria-label="What this way out is">
-            <svg class="ico" aria-hidden="true"><use href="#i-info"/></svg>
-            <span class="info__bubble" role="tooltip" id="wayWhy"></span>
-          </button>
+    <!-- Which way out. The line underneath says what needs doing, if
+         anything; what the way is lives behind the (i). -->
+    <div class="way home-way" id="wayWrap" data-way="surfshark">
+      <div class="way__row">
+        <div class="seg seg--three home-seg" id="way" data-way="surfshark">
+          <i class="seg__slide" aria-hidden="true"></i>
+          <button class="seg__opt" type="button" data-way="surfshark" aria-pressed="true">
+            <svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg><span>Provider</span></button>
+          <button class="seg__opt" type="button" data-way="single" aria-pressed="false">
+            <svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg><span>Your server</span></button>
+          <button class="seg__opt" type="button" data-way="multi" aria-pressed="false">
+            <svg class="ico" aria-hidden="true"><use href="#i-route"/></svg><span>Server + exit</span></button>
         </div>
-        <p class="note way__note" id="wayNote"></p>
+        <button class="info info--right" id="wayInfo" type="button"
+                aria-label="What this way out is">
+          <svg class="ico" aria-hidden="true"><use href="#i-info"/></svg>
+          <span class="info__bubble" role="tooltip" id="wayWhy"></span>
+        </button>
       </div>
-
-      <button class="btn btn--quiet" id="pick" type="button">
-        <span class="pick__flag" id="pickFlag" aria-hidden="true">
-          <svg viewBox="0 0 20 20" width="16" height="16">
-            <path d="M10 2.2a7.8 7.8 0 1 0 0 15.6 7.8 7.8 0 0 0 0-15.6Zm0 0c2 2.2 3 4.8 3 7.8s-1 5.6-3 7.8m0-15.6C8 4.4 7 7 7 10s1 5.6 3 7.8M2.5 10h15"
-                  fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
-          </svg>
-        </span>
-        <span class="pick__copy">
-          <span class="pick__cap">EXIT LOCATION</span>
-          <span class="btn__label" id="pickLabel">Whichever answers first</span>
-        </span>
-        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" class="btn__chev">
-          <path d="M4.5 2.5 L8 6 L4.5 9.5" fill="none" stroke="currentColor"
-                stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </button>
-
-      <!-- Two blurred lights behind a dark face. They sit tucked into the top
-           right at rest and swing apart when the pointer is over it - and
-           connected, they stay apart, because the state the button describes
-           is the state it should look like. -->
-      <button class="go" id="act" type="button" data-mode="off">
-        <i class="go__near" aria-hidden="true"></i>
-        <i class="go__far" aria-hidden="true"></i>
-        <span class="go__track">
-          <span class="go__word" data-for="off">Connect</span>
-          <span class="go__word" data-for="busy">Cancel</span>
-          <span class="go__word" data-for="on">Disconnect</span>
-        </span>
-      </button>
+      <p class="note way__note" id="wayNote"></p>
     </div>
-
     <div class="progress" id="progress" aria-hidden="true"></div>
   </section>
 
-  <p class="hint" id="hint"></p>
+  <button class="home-go" id="act" type="button" data-mode="off">
+    <svg class="home-go__power" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+    <span class="home-go__word" data-for="off">Connect</span>
+    <span class="home-go__word" data-for="busy">Cancel</span>
+    <span class="home-go__word" data-for="on">Disconnect</span>
+  </button>
+
+  <p class="hint home-hint" id="hint"></p>
 </main>
 
 <dialog class="sheet" id="picker">
@@ -543,7 +523,7 @@
       <button class="menu__row" type="button" data-goto="look">
         <span class="menu__copy">
           <span class="menu__name">Look</span>
-          <span class="menu__note">theme, the orb's colours</span>
+          <span class="menu__note">theme, how the orb moves</span>
         </span>
         <svg class="ico menu__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
       </button>
@@ -1512,19 +1492,22 @@
       </span>
     </section>
 
+    <!-- How the orb on the home screen moves. Its colour is not a choice: it
+         comes from the two beads, one colour per state. -->
     <section class="pane" style="--i:2">
       <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-gauge"/></svg></span>
       <span class="pane__copy">
-        <h3 class="pane__title">Orb colours</h3>
-        <p class="pane__why">Traffic light: silver when not connected, yellow
-          while connecting, green when connected, red when it failed. Desktop:
-          the original lavender and teal at rest.</p>
-        <div class="seg" id="orbColors" data-orb="signal">
-          <i class="seg__slide" aria-hidden="true"></i>
-          <button class="seg__opt" type="button" data-orb="signal"
-                  aria-pressed="true">Traffic light</button>
-          <button class="seg__opt" type="button" data-orb="desktop"
-                  aria-pressed="false">Desktop</button>
+        <h3 class="pane__title">Orb movement</h3>
+        <p class="pane__why">How the orb on the home screen moves. It moves the
+          same way in every state; only its colour, from the two beads on its
+          ring, says what the connection is doing.</p>
+        <div class="motions" id="orbMotion" role="radiogroup" aria-label="Orb movement">
+          <button class="motions__opt" type="button" data-motion="float" aria-pressed="false"><b>Float</b><span>rises and falls, a slight sway</span></button>
+          <button class="motions__opt" type="button" data-motion="spin" aria-pressed="false"><b>Slow spin</b><span>turns in place</span></button>
+          <button class="motions__opt" type="button" data-motion="pulse" aria-pressed="false"><b>Breathe</b><span>grows and shrinks a little</span></button>
+          <button class="motions__opt" type="button" data-motion="liquid" aria-pressed="false"><b>Liquid</b><span>stays put; the folds flow</span></button>
+          <button class="motions__opt" type="button" data-motion="sway" aria-pressed="false"><b>Sway</b><span>rocks side to side</span></button>
+          <button class="motions__opt" type="button" data-motion="still" aria-pressed="true"><b>Still + light</b><span>barely moves; a light passes over</span></button>
         </div>
       </span>
     </section>
@@ -1907,7 +1890,7 @@
 
 <script src="fuse.js"></script>
 <script src="qrcode.min.js"></script>
-<script src="sphere.js"></script>
+<script src="orbimg.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

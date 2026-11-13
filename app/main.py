@@ -703,6 +703,7 @@ class Api:
                 'keepOnClose': bool(self._settings.get('keepOnClose')),
                 'window': self._window_options(),
                 'orbColors': self._settings.get('orbColors', 'signal'),
+                'orbMotion': self._orb_motion(),
                 'onClose': self._settings.get('onClose', ''),
                 'theme': self._settings.get('theme', 'midnight'),
                 'introSeen': bool(self._settings.get('introSeen')),
@@ -2398,6 +2399,20 @@ class Api:
         save_settings(self._settings)
         menu_theme(key)
         return {'ok': True, 'theme': key}
+
+    ORB_MOTIONS = ('float', 'spin', 'pulse', 'liquid', 'sway', 'still')
+
+    def _orb_motion(self):
+        kind = self._settings.get('orbMotion')
+        return kind if kind in self.ORB_MOTIONS else 'still'
+
+    def setOrbMotion(self, kind='still'):
+        """How the orb on the home screen moves; still, with a light passing
+        over it, unless chosen otherwise."""
+        kind = kind if kind in self.ORB_MOTIONS else 'still'
+        self._settings['orbMotion'] = kind
+        save_settings(self._settings)
+        return {'ok': True, 'orbMotion': kind}
 
     def setOrbColors(self, kind='signal'):
         """Traffic light or the desktop's own lavender and teal."""

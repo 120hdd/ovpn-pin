@@ -86,87 +86,16 @@ function icon(href, className, title) {
    surface read as a travelling particle wave instead of a flat dot cloud. */
 function initConnectionCore() {
   const canvas = $('orbCanvas');
-  if (canvas && window.OrbCore && window.OrbCore.init(canvas)) return;
-
-  /* No WebGL2 (blocked GPU, remote session): swap the canvas back out and
-     fall back to the DOM bead sphere below. */
-  let shell = $('blobParticles');
-  if (!shell && canvas) {
-    shell = document.createElement('span');
-    shell.className = 'blob__body';
-    shell.id = 'blobParticles';
-    canvas.replaceWith(shell);
-  }
-  if (!shell || shell.childElementCount) return;
-
-  const addParticle = ({ x, y, size, opacity, blur, dx, dy, glow, depth, color, wave = false }) => {
-    const index = shell.childElementCount;
-    const point = document.createElement('i');
-    if (wave) point.className = 'blob__particle--wave';
-    point.style.setProperty('--x', `${x.toFixed(2)}px`);
-    point.style.setProperty('--y', `${y.toFixed(2)}px`);
-    point.style.setProperty('--s', `${size.toFixed(2)}px`);
-    point.style.setProperty('--o', opacity.toFixed(2));
-    point.style.setProperty('--blur', `${blur.toFixed(2)}px`);
-    point.style.setProperty('--dx', `${dx.toFixed(2)}px`);
-    point.style.setProperty('--dy', `${dy.toFixed(2)}px`);
-    point.style.setProperty('--glow', `${glow.toFixed(2)}px`);
-    point.style.setProperty('--z', `${Math.round(depth * 120)}`);
-    point.style.setProperty('--delay', `${(-index * 0.075).toFixed(2)}s`);
-    point.style.setProperty('--duration', `${(4.3 + (index % 9) * 0.38).toFixed(2)}s`);
-    point.style.setProperty('--dot-color', color);
-    shell.append(point);
-  };
-
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  const shellCount = 84;
-  for (let n = 0; n < shellCount; n += 1) {
-    const vertical = 1 - ((n + 0.5) / shellCount) * 2;
-    const ring = Math.sqrt(1 - vertical * vertical);
-    const angle = n * golden + vertical * 0.82;
-    const projectedX = Math.cos(angle) * ring;
-    const depth = (Math.sin(angle) * ring + 1) / 2;
-    const ripple = 1 + Math.sin(angle * 2.1 + vertical * 4.8) * 0.032;
-    addParticle({
-      x: projectedX * 59 * ripple,
-      y: vertical * 59,
-      size: 0.55 + depth * 1.15 + (n % 13 === 0 ? 0.5 : 0),
-      opacity: 0.08 + depth * 0.44,
-      blur: (1 - depth) * 0.64,
-      dx: Math.cos(angle * 1.35) * 0.75,
-      dy: Math.sin(angle * 1.62) * 0.85,
-      glow: 0.8 + depth * 2.4,
-      depth,
-      color: depth > 0.5 ? 'var(--blob-b)' : 'var(--blob-c)',
-    });
-  }
-
-  const bands = [19, 21, 19];
-  bands.forEach((count, bandIndex) => {
-    const band = bandIndex - 1;
-    for (let n = 0; n < count; n += 1) {
-      const horizontal = -0.91 + (n / (count - 1)) * 1.82;
-      const jitter = Math.sin((n + 1) * (bandIndex + 2) * 1.71) * 0.012;
-      const waveY = Math.sin(horizontal * 4.25 + band * 0.42) * 0.17
-        - horizontal * 0.14
-        + band * 0.058
-        + jitter;
-      const depth = 0.67 + (Math.cos(horizontal * 2.8 + band * 0.35) + 1) * 0.12;
-      addParticle({
-        x: (horizontal + jitter * 0.6) * 59,
-        y: waveY * 59,
-        size: 2.35 + depth * 1.35 + (1 - Math.abs(horizontal)) * 0.72 + (n % 6 === 0 ? 0.55 : 0),
-        opacity: Math.min(0.98, 0.64 + depth * 0.35),
-        blur: (1 - depth) * 0.2,
-        dx: Math.cos(horizontal * 5.2 + band) * 1.65,
-        dy: Math.sin(horizontal * 4.1 - band) * 1.45,
-        glow: 5.2 + depth * 4.2,
-        depth: Math.min(1, depth + 0.14),
-        color: band === 0 ? 'var(--blob-a)' : (band > 0 ? 'var(--blob-b)' : 'var(--blob-c)'),
-        wave: true,
-      });
-    }
-  });
+  if (!canvas) return;
+  canvas.dataset.motion = state.orbMotion || 'still';
+  canvas.dataset.reach = '1.35';
+  if (window.OrbCore && window.OrbCore.init(canvas)) return;
+  /* No WebGL2 (blocked GPU, remote session): the orb as drawn, still. */
+  const img = document.createElement('img');
+  img.src = canvas.dataset.src || 'orb.png';
+  img.alt = '';
+  img.setAttribute('aria-hidden', 'true');
+  canvas.replaceWith(img);
 }
 
 /* ------------------------------------------------------------- rendering */
@@ -200,7 +129,13 @@ window.addEventListener('resize', () => {
   refitting = setTimeout(() => ['realIp', 'exitIp'].forEach((id) => fitText($(id))), 120);
 });
 
+/* Not connected is how the app starts; disconnected is what it says after a
+   connection has ended, until the next one starts. They look different on
+   the home screen, so the word and the state follow state.ended. */
+function idleWord() { return state.ended ? 'DISCONNECTED' : 'NOT CONNECTED'; }
+
 function setStatus(word, kind, where, host) {
+  if (kind === 'busy' || kind === 'on' || kind === 'fail') state.ended = false;
   const s = $('status');
   if (s.textContent !== word) {
     s.classList.remove('fresh');
@@ -254,7 +189,8 @@ function nameOf(code) {
 
 function render() {
   const act = $('act');
-  const visualState = state.mode === 'fail' ? 'fail' : state.mode;
+  const visualState = state.mode === 'fail' ? 'fail'
+    : (state.mode === 'off' && state.ended ? 'ended' : state.mode);
   act.dataset.mode = state.mode === 'fail' ? 'off' : state.mode;
   // Owned here rather than switched off once in boot(). Adding an account is
   // a repaint and not a restart, so a button disabled at boot stayed disabled
@@ -263,19 +199,20 @@ function render() {
   $('card').dataset.busy = String(state.mode === 'busy');
   $('card').dataset.state = visualState;
   $('hero').dataset.state = visualState;
-  $('hero').dataset.scheme = state.orbColors || 'signal';
+  document.querySelector('.app').dataset.state = visualState;
   const orb = $('orb');
   orb.setAttribute('aria-disabled', String(!state.hasCredentials));
   orb.setAttribute('aria-label', ({
-    off: 'Connect', fail: 'Connect', busy: 'Cancel', on: 'Disconnect',
+    off: 'Connect', ended: 'Connect', fail: 'Connect', busy: 'Cancel', on: 'Disconnect',
   })[visualState]);
   $('swap').dataset.state = visualState;
   $('routeLabel').textContent = ({
     // Said when there is something to press: the orb is the button.
-    off: state.hasCredentials ? 'PRESS TO CONNECT' : 'READY TO RELAY',
-    busy: 'NEGOTIATING ROUTE',
-    on: 'PRIVATE ROUTE ACTIVE',
-    fail: 'ROUTE UNAVAILABLE',
+    off: state.hasCredentials ? 'SECURE RELAY' : 'READY TO RELAY',
+    busy: 'FINDING AN EXIT',
+    on: 'RELAYING',
+    ended: 'RELAY STOPPED',
+    fail: 'COULD NOT CONNECT',
   })[visualState];
   $('pick').disabled = state.mode === 'busy';
   $('more').hidden = state.mode !== 'on';
@@ -296,9 +233,19 @@ function render() {
     ? canonCode(state.picked.slice(5).replace(/^\d+\.\d+s-/, '').slice(0, 2))
     : String(state.picked || '').split(/[:/]/)[0];
   const c = state.countries.find((x) => x.code === where);
+  const live = state.mode === 'on' && state.live && state.live.code
+    ? state.countries.find((x) => x.code === state.live.code) : null;
+  // Connected through "whichever answers first", the card names the one
+  // that answered.
+  const named = state.picked === 'auto' ? live : c;
   $('pickLabel').textContent = state.picked === 'auto'
-    ? 'Whichever answers first' : nameOf(state.picked);
-  $('pickFlag').style.backgroundImage = c ? flagUrl(c.code) : '';
+    ? (live ? live.name : 'Whichever answers first') : nameOf(state.picked);
+  $('pickFlag').style.backgroundImage = named ? flagUrl(named.code) : '';
+  // Behind the top of the window: where the traffic comes out when it is
+  // up, else where it is meant to.
+  const shown = state.mode === 'on' && state.live && state.live.code
+    ? state.live.code : (c ? c.code : '');
+  $('wash').style.backgroundImage = shown ? flagUrl(shown) : '';
 }
 
 /* --------------------------------------------------------------- picker */
@@ -744,6 +691,9 @@ window.onConnected = (status) => {
   const measured = (seen.country || '').toLowerCase();
   const claimed = (e.country || '').toLowerCase();
   const place = measured ? nameOf(measured) : nameOf(claimed);
+  // Where the traffic really leaves, for the flag behind the screen and the
+  // card when the pick was "whichever answers first".
+  state.live = { code: canonCode(measured || claimed) };
 
   setIp($('exitIp'), confirmed || (e.unconfirmed ? 'unconfirmed' : 'checking…'),
         !!confirmed);
@@ -792,7 +742,7 @@ window.onFailed = (err) => {
   state.mode = 'fail';
   setIp($('exitIp'), '—', false);
   $('exitPlace').textContent = 'not connected';
-  setStatus('NOT CONNECTED', 'fail', 'Could not connect', '');
+  setStatus('FAILED', 'fail', 'Could not connect', '');
   const say = {
     'all-refused': state.picked === 'auto'
       ? 'No server accepted just now. That happens — wait a moment and try again.'
@@ -845,9 +795,11 @@ window.onFailed = (err) => {
 
 window.onDisconnected = (info) => {
   state.mode = 'off';
+  state.ended = true;
+  state.live = null;
   setIp($('exitIp'), '—', false);
   $('exitPlace').textContent = 'not connected';
-  setStatus('DISCONNECTED', 'off', '', '');
+  setStatus(idleWord(), 'off', '', '');
   setHint(info && info.minutes
     ? `Windows is back to normal. Routed for ${info.minutes} minute${info.minutes === 1 ? '' : 's'}.`
     : 'Windows is back to normal.');
@@ -3235,8 +3187,8 @@ window.onExportDone = (d) => sharePane.done(d);
 
 function paintPrefs(info) {
   $('sysProxy').setAttribute('aria-checked', String(state.systemProxy));
-  if (info.orbColors) state.orbColors = info.orbColors;
-  paintOrbColors();
+  if (info.orbMotion) state.orbMotion = info.orbMotion;
+  paintOrbMotion();
   if (info.theme) applyTheme(info.theme);
   state.onClose = info.onClose || '';
   paintOnClose();
@@ -3264,7 +3216,7 @@ function paintPrefs(info) {
   // "Saved and in use" behind a window still reading NOT SET UP and refusing
   // to connect, and only a restart cleared it.
   if (!had && state.hasCredentials && state.mode === 'off') {
-    setStatus('DISCONNECTED', 'off', '', '');
+    setStatus(idleWord(), 'off', '', '');
     setHint(`${state.countries.length} countries ready.`);
   }
 
@@ -4159,7 +4111,7 @@ async function bootSteps() {
     window.onConnected(s);
   } else {
     state.mode = 'off';
-    setStatus('DISCONNECTED', 'off', '', '');
+    setStatus(idleWord(), 'off', '', '');
     if (!info.recovered) setHint(`${state.countries.length} countries ready.`);
     render();
   }
@@ -4238,23 +4190,25 @@ async function reconnect() {
   });
 })();
 
-/* The orb's colours: traffic light or the desktop's own. */
-function paintOrbColors() {
-  const seg = $('orbColors');
-  seg.dataset.orb = state.orbColors || 'signal';
-  for (const b of seg.querySelectorAll('.seg__opt')) {
-    b.setAttribute('aria-pressed', String(b.dataset.orb === seg.dataset.orb));
+/* How the orb moves: one of six, saved, and handed to the renderer on its
+   canvas, where it is read every frame. */
+const ORB_MOTIONS = ['float', 'spin', 'pulse', 'liquid', 'sway', 'still'];
+function paintOrbMotion() {
+  const m = ORB_MOTIONS.includes(state.orbMotion) ? state.orbMotion : 'still';
+  const canvas = $('orbCanvas');
+  if (canvas) canvas.dataset.motion = m;
+  for (const b of $('orbMotion').querySelectorAll('.motions__opt')) {
+    b.setAttribute('aria-pressed', String(b.dataset.motion === m));
   }
 }
 
-for (const b of $('orbColors').querySelectorAll('.seg__opt')) {
-  b.addEventListener('click', async () => {
-    state.orbColors = b.dataset.orb;
-    paintOrbColors();
-    render();
-    await window.pywebview.api.setOrbColors(b.dataset.orb);
-  });
-}
+$('orbMotion').addEventListener('click', async (e) => {
+  const b = e.target.closest('.motions__opt');
+  if (!b) return;
+  state.orbMotion = b.dataset.motion;
+  paintOrbMotion();
+  await window.pywebview.api.setOrbMotion(b.dataset.motion);
+});
 $('pick').addEventListener('click', openPicker);
 $('pickerClose').addEventListener('click', () => shut($('picker')));
 $('search').addEventListener('input', (e) => {
@@ -7178,7 +7132,7 @@ async function prepareServers(provider) {
   $('setupDetail').textContent = `${p.written} servers pinned`;
   dlg.querySelector('.logo-mark').classList.remove('logo-mark--spin');
   if (state.mode === 'off') {
-    setStatus('DISCONNECTED', 'off', '', '');
+    setStatus(idleWord(), 'off', '', '');
     setHint(`${state.countries.length} countries ready.`);
   }
   render();

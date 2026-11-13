@@ -6244,3 +6244,335 @@ canvas.blob__body {
 @media (prefers-reduced-motion: reduce) {
   .pane--go:hover .pane__chev { transform: rotate(-90deg); }
 }
+
+/* ========================================================================
+   THE HOME SCREEN
+
+   The orb from the mockup, grey, with the two beads on its ring as the
+   light sources: the orb takes their colour where they pass. Under it the
+   state in a pill; then the connection card - the country, which is the
+   exit picker, the two addresses and the way out; then the action.
+
+   One colour per state, for both beads, the ring's end and the pill:
+   not connected silver, connecting amber, connected teal, disconnected
+   rose, failed red. The orb's movement does not change with the state.
+   ======================================================================== */
+
+.app { position: relative; isolation: isolate; overflow-x: hidden; overflow-y: auto; }
+
+#hero {
+  --bead-a: #dfe6ee;
+  --bead-b: #dfe6ee;
+  --accent: #c3cbd2;
+  --blob-b: #dfe6ee;
+}
+#hero[data-state='busy']  { --bead-a: #ffb43c; --bead-b: #ffb43c; --accent: #ffb43c; }
+#hero[data-state='on']    { --bead-a: #3fefc6; --bead-b: #3fefc6; --accent: #3fefc6; }
+#hero[data-state='ended'] { --bead-a: #ff7a90; --bead-b: #ff7a90; --accent: #ff7a90; }
+#hero[data-state='fail']  { --bead-a: #ff3d55; --bead-b: #ff3d55; --accent: #ff3d55; }
+
+/* The flag, faint and large behind the top half. */
+.home-wash {
+  position: absolute; inset: -30px -70px auto -70px; height: 470px;
+  background: center 32% / cover no-repeat;
+  opacity: 0.12;
+  filter: blur(1.5px) saturate(0.9);
+  -webkit-mask-image: radial-gradient(70% 60% at 50% 40%, #000 30%, transparent 80%);
+  mask-image: radial-gradient(70% 60% at 50% 40%, #000 30%, transparent 80%);
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity 400ms var(--ease);
+}
+.app[data-state='on'] .home-wash { opacity: 0.18; }
+
+/* ------------------------------------------------------------- the core */
+
+.home-hero {
+  display: flex; flex-direction: column; align-items: center;
+  /* Never smaller than what is in it: in a short window the screen scrolls
+     rather than letting the core slide under the header or the card. The
+     spare height, when there is some, goes above and below it evenly. */
+  flex: 1 0 auto;
+  justify-content: space-evenly;
+  padding: 4px 0 2px;
+}
+.home-eyebrow {
+  display: flex; align-items: center; gap: 14px;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.32em;
+  color: var(--text-muted);
+}
+.home-eyebrow::before, .home-eyebrow::after {
+  content: ''; width: 34px; height: 1px; background: rgb(var(--wash) / 0.28);
+}
+
+/* The stage keeps one size whatever the window does with it; the orb's
+   renderer measures it rather than assuming it. */
+.home-stage {
+  position: relative;
+  width: clamp(150px, 27vh, 230px);
+  aspect-ratio: 1;
+  margin-top: 12px;
+  flex: none;
+}
+.home-ring { position: absolute; inset: 0; }
+.home-ring svg { width: 100%; height: 100%; overflow: visible; }
+.home-ring__track { fill: none; stroke: url(#homeRingGrad); stroke-width: 1.6; }
+.home-ring__glow { fill: none; stroke: var(--accent); stroke-width: 6; opacity: 0.08; filter: blur(4px); }
+.home-stage .orbit { position: absolute; inset: 0; }
+.home-stage .bead { position: absolute; border-radius: 50%; }
+.home-stage .orbit--a .bead {
+  width: 13px; height: 13px; left: calc(50% - 6.5px); top: -6.5px;
+  background: var(--bead-a);
+  box-shadow: 0 0 6px 2px var(--bead-a), 0 0 26px 8px color-mix(in srgb, var(--bead-a) 55%, transparent);
+}
+.home-stage .orbit--b .bead {
+  width: 11px; height: 11px; left: calc(50% - 5.5px); top: -5.5px;
+  background: var(--bead-b);
+  box-shadow: 0 0 6px 2px var(--bead-b), 0 0 24px 7px color-mix(in srgb, var(--bead-b) 55%, transparent);
+}
+.home-orb {
+  position: absolute; inset: 4px;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: scale 160ms ease;
+}
+.home-orb:active { scale: 0.97; }
+.home-orb[aria-disabled='true'] { cursor: default; }
+.home-orb:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; }
+.home-orb canvas, .home-orb img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.home-orb img { object-fit: contain; padding: 14%; }
+.home-orb__glow {
+  position: absolute; inset: 24%;
+  border-radius: 50%;
+  background: var(--accent);
+  filter: blur(38px);
+  opacity: 0.16;
+  transition: background 400ms var(--ease), opacity 400ms var(--ease);
+}
+#hero[data-state='on'] .home-orb__glow { opacity: 0.30; }
+
+.home-pill {
+  --state: var(--accent);
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  width: min(260px, 100%); height: 44px;
+  margin-top: 12px;
+  border-radius: 999px;
+  background: rgb(var(--wash) / 0.025);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.12);
+  flex: none;
+}
+.home-pill__dot { width: 10px; height: 10px; border-radius: 50%; background: var(--state); box-shadow: 0 0 10px var(--state); flex: none; }
+#hero[data-state='busy'] .home-pill__dot { animation: home-blink 900ms ease-in-out infinite; }
+@keyframes home-blink { 50% { opacity: 0.25; } }
+#hero .home-pill__word {
+  font-size: 15px; font-weight: 700; letter-spacing: 0.2em;
+  color: var(--state);
+  white-space: nowrap;
+}
+.home-meta {
+  display: flex; gap: 8px; justify-content: center;
+  max-width: 100%; min-height: 16px; margin-top: 6px;
+}
+.home-meta p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-meta .status__where { flex: 0 1 auto; font-size: 11.5px; color: var(--text-muted); }
+.home-meta .status__host { flex: 0 1 auto; font-size: 10.5px; color: var(--text-off); }
+
+/* ------------------------------------------------------------- the card */
+
+.home-card.stack {
+  position: relative;
+  display: block;
+  gap: 0;
+  margin-top: 12px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgb(var(--wash) / 0.045), rgb(var(--wash) / 0.02));
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.09);
+  overflow: hidden;
+  flex: none;
+}
+.home-card__top {
+  position: relative;
+  display: flex; flex-direction: column; align-items: flex-start;
+  width: 100%; text-align: left;
+  padding: 13px 16px 12px;
+  border-radius: 0;
+}
+.home-card__top:disabled { cursor: default; }
+/* The flag fades in from the right edge of the card. */
+.home-card__flag.pick__flag,
+.home-card__flag.pick__flag[style*='url'] {
+  position: absolute; top: 0; right: 0; bottom: 0; left: auto;
+  display: block;
+  width: 60%; height: auto;
+  border-radius: 0; box-shadow: none; margin: 0;
+  background: center / cover no-repeat;
+  opacity: 0.85;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 55%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 55%);
+  filter: saturate(0.95) brightness(0.85);
+  pointer-events: none;
+}
+.home-card__flag::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, transparent 60%, rgb(0 0 0 / 0.35));
+}
+.home-card__cap { position: relative; font-size: 10.5px; font-weight: 600; letter-spacing: 0.24em; color: var(--text-muted); }
+.home-card__name {
+  position: relative; display: block; max-width: 100%;
+  text-shadow: 0 1px 10px rgb(0 0 0 / 0.45);
+  margin-top: 2px;
+  font-size: 26px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15;
+  color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.home-card__chips { position: relative; display: flex; gap: 6px; margin-top: 8px; }
+.home-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px; font-weight: 600;
+}
+.home-chip .ico { width: 13px; height: 13px; }
+.home-chip__chev { transform: rotate(-90deg); }
+.home-chip--where { color: #6fe3c8; background: rgb(111 227 200 / 0.12); box-shadow: inset 0 0 0 1px rgb(111 227 200 / 0.22); }
+.home-chip--change {
+  color: var(--text); background: rgb(0 0 0 / 0.45);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.18);
+  backdrop-filter: blur(6px);
+  transition: background 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.home-card__top:hover:not(:disabled) .home-chip--change { background: rgb(var(--wash) / 0.12); box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.32); }
+.home-card .card__more { position: absolute; top: 10px; right: 10px; z-index: 1; }
+.home-card .details { margin: 0 16px 8px; }
+
+.home-addr {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px;
+  margin: 0 16px; padding: 10px 0 12px;
+  border-top: 1px solid rgb(var(--wash) / 0.08);
+}
+.home-addr__cap { display: flex; align-items: center; gap: 6px; font-size: 9.5px; font-weight: 600; letter-spacing: 0.2em; color: var(--text-muted); }
+.home-addr__cap .ico { width: 12px; height: 12px; }
+.home-addr__ip {
+  margin-top: 6px; font-size: 13px; line-height: 1.3; color: var(--text); cursor: copy;
+  /* An IPv6 address wraps to a second line rather than losing its end:
+     an address cut short is a different address. */
+  white-space: normal; overflow-wrap: anywhere;
+}
+.home-addr__place { margin-top: 3px; font-size: 11.5px; color: var(--text-off); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-addr__arrow { color: #6fe3c8; }
+.home-addr[data-state='busy'] .home-addr__arrow { color: var(--work); }
+.home-addr[data-state='fail'] .home-addr__arrow { color: var(--fail); }
+.home-addr[data-state='on'] #exitIp { color: #6fe3c8; }
+
+.home-flux { margin: 0 16px 8px; }
+.home-flux[data-live='false'] { display: none; }
+
+.home-way { margin: 0 12px 12px; }
+.home-way .way__row { gap: 6px; }
+.home-seg.seg {
+  border-radius: 999px; padding: 3px; gap: 0;
+  background: rgb(0 0 0 / calc(0.35 * var(--shade)));
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.05);
+}
+.home-seg .seg__slide {
+  top: 3px; bottom: 3px; left: 3px;
+  width: calc((100% - 6px) / 3);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #7ce9d1, #55d3b9);
+  box-shadow: 0 4px 16px rgb(111 227 200 / 0.25);
+}
+.home-seg.seg--three[data-way='single'] .seg__slide { transform: translateX(100%); }
+.home-seg.seg--three[data-way='multi'] .seg__slide { transform: translateX(200%); }
+.home-seg .seg__opt {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; padding: 0 4px;
+  border-radius: 999px;
+  font-size: 12px; font-weight: 600;
+  color: var(--text-muted);
+}
+.home-seg .seg__opt .ico { width: 14px; height: 14px; flex: none; }
+.home-seg .seg__opt[aria-pressed='true'] { color: #06261f; }
+.home-seg .seg__opt[hidden] { display: none; }
+.home-way .way__note:empty { display: none; }
+.home-card .progress { left: 0; right: 0; bottom: 0; }
+
+/* ------------------------------------------------------------- the action */
+
+.home-go {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  width: 100%; height: 54px;
+  margin-top: 14px;
+  border-radius: 999px;
+  font-size: 18px; font-weight: 700;
+  color: #06261f;
+  background: linear-gradient(180deg, #84ecd5, #5ad6bc);
+  box-shadow: 0 10px 30px rgb(111 227 200 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.4);
+  transition: transform 120ms ease, filter 160ms ease, background 200ms ease;
+  flex: none;
+}
+.home-go:hover:not(:disabled) { filter: brightness(1.05); }
+.home-go:active:not(:disabled) { transform: scale(0.985); }
+.home-go:disabled { opacity: 0.45; cursor: default; }
+.home-go__power { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.home-go__word { display: none; }
+.home-go[data-mode='off'] .home-go__word[data-for='off'],
+.home-go[data-mode='busy'] .home-go__word[data-for='busy'],
+.home-go[data-mode='on'] .home-go__word[data-for='on'] { display: inline; }
+.home-go[data-mode='busy'] { background: linear-gradient(180deg, #ffd88a, #f2b850); color: #2b1d02; box-shadow: 0 10px 30px rgb(255 199 97 / 0.2); }
+.home-go[data-mode='on'] {
+  color: var(--text); background: rgb(var(--wash) / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.16);
+}
+
+.home-hint {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  margin-top: 10px; min-height: 16px;
+  font-size: 12px; color: var(--text-off); text-align: center;
+}
+.home-hint:not(:empty)::before, .home-hint:not(:empty)::after {
+  content: ''; flex: 0 1 60px; height: 1px; background: rgb(var(--wash) / 0.08);
+}
+.home-hint.is-bad { color: var(--fail); }
+
+/* -------------------------------------------- the orb's movement, in Look */
+
+.motions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.motions__opt {
+  display: grid; gap: 2px; padding: 8px 9px;
+  border-radius: 10px; text-align: left;
+  background: rgb(var(--wash) / 0.04);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.07);
+  transition: background 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.motions__opt:hover { background: rgb(var(--wash) / 0.07); }
+.motions__opt b { font-size: 12px; color: var(--text); }
+.motions__opt span { font-size: 10px; line-height: 13px; color: var(--text-off); }
+.motions__opt[aria-pressed='true'] { background: rgb(111 227 200 / 0.12); box-shadow: inset 0 0 0 1px rgb(111 227 200 / 0.45); }
+
+@media (prefers-reduced-motion: reduce) {
+  #hero[data-state='busy'] .home-pill__dot { animation: none; }
+}
+
+/* A short window: the same screen, tighter, so the action is never below
+   the fold. Measured at the smallest window the app opens at (656 tall). */
+@media (max-height: 760px) {
+  .home-stage { width: clamp(128px, 22vh, 200px); margin-top: 8px; }
+  .home-pill { height: 38px; margin-top: 8px; }
+  #hero .home-pill__word { font-size: 13.5px; }
+  .home-meta { margin-top: 4px; }
+  .home-card.stack { margin-top: 8px; }
+  .home-card__top { padding: 10px 14px 9px; }
+  .home-card__name { font-size: 22px; }
+  .home-card__chips { margin-top: 6px; }
+  .home-addr { padding: 8px 0 9px; }
+  .home-go { height: 46px; margin-top: 10px; font-size: 16px; }
+  .home-hint { margin-top: 6px; }
+}
+
+/* Connected: your own address is struck through - it is no longer what
+   anything sees - and the one the world sees takes the colour. */
+.home-addr[data-state='on'] #realIp {
+  color: var(--text-off);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
