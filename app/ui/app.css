@@ -7882,3 +7882,29 @@ canvas.blob__body {
 }
 #picker #list .row--city .row__ping { grid-row: 1 / span 2; align-self: center; }
 #picker #list .row--city > .row__marks { display: contents; }
+
+/* ==== micro animations in the location list ==== */
+#picker #list .group > .row, #picker #list .row--city, #picker #list .exit { transition: background-color 160ms ease, border-color 200ms ease; }
+#picker #list .expand__v { display: inline !important; transform-origin: 12px 12px; transition: transform 240ms cubic-bezier(.2,.7,.2,1); }
+#picker #list .expand[data-on='true'] .expand__v { transform: scaleY(0); }
+#picker #list .expand { transition: color 200ms ease; }
+#picker #list.is-fresh > * { animation: list-in 260ms ease both; }
+@keyframes list-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) {
+  #picker #list.is-fresh > * { animation: none; }
+  #picker #list .expand__v { transition: none; }
+}
+
+/* ==== Servers: Pinning as rows, like the Port row ==== */
+#prefs .sv .seg--mini { flex: none; display: inline-grid; grid-template-columns: 1fr 1fr; width: 132px; }
+#prefs .sv .seg--mini .seg__opt { height: 28px; font-size: 11.5px; }
+#prefs .sv #pinPortWrap[hidden] { display: none; }
+#prefs .sv #pinPortWrap { cursor: text; }
+#prefs .sv > .snote { padding: 0 12px 10px; margin: 0; }
+#prefs .sv > .snote:empty { display: none; }
+#prefs .sv .sgo { padding: 12px; border-top: 1px solid var(--set-line); }
+#prefs .sv .sgo .btn-shell { flex: 1; }
+#prefs .sv .srow > .stepper { flex: none; }
+#prefs .sv .srow + .srow, #prefs .sv .snote + .srow { border-top: 1px solid var(--set-line); }
+#prefs .snote.is-bad { color: #ff8a8a; }
+#prefs .snote.is-good { color: var(--set-teal); }

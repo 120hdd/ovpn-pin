@@ -1025,41 +1025,32 @@
         ever leaves the building. This asks over DoH instead, throws away the
         forged answers and writes the address into the file. A hostname with
         four addresses gives you four files.</p>
-      <div class="sblock" id="pinRouteStep">
-        <p class="sblock__cap">Look the names up</p>
-
-            <div class="seg" id="pinRoute" data-route="proxy">
-              <i class="seg__slide" aria-hidden="true"></i>
-              <button class="seg__opt" type="button" data-route="proxy"
-                      aria-pressed="true">Through a proxy</button>
-              <button class="seg__opt" type="button" data-route="direct"
-                      aria-pressed="false">Straight out</button>
-            </div>
-            <label class="port" id="pinPortWrap">
-              <span class="port__cap mono">127.0.0.1</span>
-              <input class="field__in mono" id="pinPort" type="text"
-                     inputmode="numeric" maxlength="5" placeholder="10808"
-                     autocomplete="off" spellcheck="false" aria-label="Proxy port">
-            </label>
-            <p class="note" id="pinRouteSaid"></p>
-      </div>
-
-      <div class="pane__go">
-        <div class="btn-shell">
-          <button class="spark spark--pin" id="pinGo" type="button" data-mode="idle">
-            <span class="spark__track">
-              <span class="spark__word" data-for="idle"
-                    ><b>P</b><b>i</b><b>n</b></span>
-              <span class="spark__word" data-for="running"
-                    ><b>P</b><b>i</b><b>n</b><b>n</b><b>i</b><b>n</b><b>g</b></span>
-              <span class="spark__word" data-for="stop"
-                    ><b>S</b><b>t</b><b>o</b><b>p</b></span>
-            </span>
-          </button>
+      <!-- How the names are looked up: a row with its two answers on the
+           right, and the proxy's port on a row of its own while it is the
+           answer - the same shape as the Port row in Proxy & sharing. -->
+      <div class="srow" id="pinRouteStep">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-globe"/></svg>
+        <span class="srow__copy"><b>Look names up</b><small>over DoH, not the forged answers</small></span>
+        <div class="seg seg--mini" id="pinRoute" data-route="proxy">
+          <i class="seg__slide" aria-hidden="true"></i>
+          <button class="seg__opt" type="button" data-route="proxy"
+                  aria-pressed="true">Proxy</button>
+          <button class="seg__opt" type="button" data-route="direct"
+                  aria-pressed="false">Direct</button>
         </div>
-        <span class="cap-field">
-          <span class="cap-field__cap">addresses each</span>
-          <span class="stepper">
+      </div>
+      <label class="srow" id="pinPortWrap">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-socket"/></svg>
+        <span class="srow__copy"><b>Proxy port</b><small>127.0.0.1 &middot; HTTP, no password</small></span>
+        <input class="field__in mono portin" id="pinPort" type="text"
+               inputmode="numeric" maxlength="5" placeholder="10808"
+               autocomplete="off" spellcheck="false" aria-label="Proxy port">
+      </label>
+      <p class="note snote" id="pinRouteSaid"></p>
+      <div class="srow">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-layers"/></svg>
+        <span class="srow__copy"><b id="pinMaxCap">Addresses per name</b><small>a name with several gives a file each</small></span>
+        <span class="stepper">
             <input class="field__in mono" id="pinMax" type="number"
                    min="1" max="32" step="1" inputmode="numeric"
                    aria-label="How many addresses to keep per config">
@@ -1074,20 +1065,30 @@
               </button>
             </span>
           </span>
-        </span>
       </div>
-
-      <!-- A footnote to the button rather than a section of its own: it
-           changes what the run costs, not what it produces. -->
-      <div class="pane__aside srow">
-        <span class="srow__copy"><b id="pinTestCap">Check each address once it is written</b></span>
+      <div class="srow">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-check"/></svg>
+        <span class="srow__copy"><b id="pinTestCap">Check each address</b><small>marks a dead one as it is written</small></span>
         <p class="help" data-help-at="pinTestCap">Knock on each address once it is
           written, so a dead one is marked here rather than found later. UDP
           cannot be knocked on and says so.</p>
         <button class="toggle" id="pinTest" type="button"
                 role="switch" aria-checked="true"><span></span></button>
       </div>
-
+      <div class="sacts sgo">
+        <div class="btn-shell">
+          <button class="spark spark--pin" id="pinGo" type="button" data-mode="idle">
+            <span class="spark__track">
+              <span class="spark__word" data-for="idle"
+                    ><b>P</b><b>i</b><b>n</b></span>
+              <span class="spark__word" data-for="running"
+                    ><b>P</b><b>i</b><b>n</b><b>n</b><b>i</b><b>n</b><b>g</b></span>
+              <span class="spark__word" data-for="stop"
+                    ><b>S</b><b>t</b><b>o</b><b>p</b></span>
+            </span>
+          </button>
+        </div>
+      </div>
       <p class="note" id="pinSaid"></p>
       <div class="meter" id="pinMeter" hidden><i id="pinBar"></i></div>
       <ol class="tally" id="pinTally" hidden></ol>

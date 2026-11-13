@@ -709,6 +709,86 @@ function drawList(query) {
 
 function rows() { return Array.from($('list').querySelectorAll('.row')); }
 
+/* Opening and closing a block of the list by its height, so what is below it
+   moves down or up rather than jumping. Nothing is rebuilt: the rest of the
+   list stays exactly as it was, which is what stopped the blink. */
+const SLIDE_MS = 340;
+function reducedMotion() {
+  return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function clearSlide(el) {
+  for (const k of ['overflow', 'maxHeight', 'opacity', 'transition', 'transform']) el.style[k] = '';
+}
+function slideOpen(el) {
+  if (reducedMotion()) return;
+  const h = el.scrollHeight;
+  el.style.overflow = 'hidden';
+  el.style.maxHeight = '0px';
+  el.style.opacity = '0';
+  el.style.transform = 'translateY(-4px)';
+  void el.offsetHeight;
+  el.style.transition = `max-height ${SLIDE_MS}ms cubic-bezier(.2,.7,.2,1), `
+    + `opacity ${SLIDE_MS - 60}ms ease, transform ${SLIDE_MS}ms cubic-bezier(.2,.7,.2,1)`;
+  el.style.maxHeight = `${h}px`;
+  el.style.opacity = '1';
+  el.style.transform = 'none';
+  setTimeout(() => clearSlide(el), SLIDE_MS + 40);
+}
+function slideClose(el, then) {
+  if (reducedMotion()) { then(); return; }
+  el.style.overflow = 'hidden';
+  el.style.maxHeight = `${el.scrollHeight}px`;
+  void el.offsetHeight;
+  el.style.transition = `max-height ${SLIDE_MS - 60}ms cubic-bezier(.4,0,.2,1), opacity 180ms ease`;
+  el.style.maxHeight = '0px';
+  el.style.opacity = '0';
+  setTimeout(then, SLIDE_MS - 40);
+}
+
+/* A country's cities, opened or closed in place. */
+function toggleCities(code) {
+  const row = document.querySelector(`#list .group > .row[data-code="${CSS.escape(code)}"]`);
+  const group = row && row.parentElement;
+  const c = state.countries.find((x) => x.code === code);
+  if (!group || !c) {
+    if (state.openCities.has(code)) state.openCities.delete(code);
+    else state.openCities.add(code);
+    $('list').dataset.key = '';
+    drawList($('search').value.trim());
+    return;
+  }
+  const btn = row.querySelector('[data-expand]');
+  // The list's own memory of what it drew no longer matches: the next full
+  // draw (a search, a sort) builds it again from the state.
+  $('list').dataset.key = '';
+  if (state.openCities.has(code)) {
+    state.openCities.delete(code);
+    if (btn) btn.dataset.on = 'false';
+    const inner = group.querySelector(':scope > .group__in');
+    if (!inner) return;
+    slideClose(inner, () => {
+      inner.remove();
+      if (!group.querySelector('.exits')) group.classList.remove('is-open');
+    });
+    return;
+  }
+  state.openCities.add(code);
+  if (btn) btn.dataset.on = 'true';
+  const starred = (x) => (isFavourite(`${c.code}/${x.code}`) ? 0 : 1);
+  const cities = (c.cityList || []).slice().sort((a, b) => starred(a) - starred(b));
+  const inner = document.createElement('div');
+  inner.className = 'group__in';
+  cities.forEach((city, i) => {
+    const r = buildCity(c, city);
+    r.style.setProperty('--i', i);
+    if (i === cities.length - 1 && cities.length > 1) r.classList.add('is-last');
+    inner.append(r);
+  });
+  group.append(inner);
+  group.classList.add('is-open');
+  slideOpen(inner);
+}
+
 /* Beside the title: how many countries and servers the list holds. */
 function paintTotals() {
   const list = state.countries || [];
@@ -3672,11 +3752,7 @@ $('list').addEventListener('click', (e) => {
   const open = e.target.closest('[data-expand]');
   if (open) {
     e.stopPropagation();
-    const code = open.dataset.expand;
-    if (state.openCities.has(code)) state.openCities.delete(code);
-    else state.openCities.add(code);
-    $('list').dataset.key = '';
-    drawList($('search').value.trim());
+    toggleCities(open.dataset.expand);
     return;
   }
   // An exit row picks that one exit; the row that opens them is not a pick
@@ -5730,11 +5806,15 @@ async function toggleExits(code, after) {
   state.openExits = open ? null : code;
   for (const el of document.querySelectorAll('.exits')) {
     const group = el.parentElement;
-    el.remove();
-    // A card shut again when its servers go, unless its cities are open.
-    if (group && group.classList.contains('group') && !group.querySelector('.group__in')) {
-      group.classList.remove('is-open');
-    }
+    const gone = () => {
+      el.remove();
+      // A card shut again when its servers go, unless its cities are open.
+      if (group && group.classList.contains('group') && !group.querySelector('.group__in')) {
+        group.classList.remove('is-open');
+      }
+    };
+    if (open) slideClose(el, gone);
+    else gone();
   }
   for (const b of document.querySelectorAll('[data-exits]')) {
     // The attribute and nothing else. The sign is two paths now and CSS
@@ -5839,6 +5919,7 @@ async function toggleExits(code, after) {
   const group = after.parentElement && after.parentElement.classList.contains('group')
     ? after.parentElement : null;
   if (group) group.classList.add('is-open');
+  slideOpen(box);
 }
 
 
@@ -6440,6 +6521,8 @@ async function dropRestore() {
    has to be cleared by hand - otherwise the picker goes on showing exits that
    are not there any more. */
 function afterPoolChange(r) {
+  // Which list this is, before it is drawn (the favourites draw no hearts).
+  if (r.source) state.sources = { ...(state.sources || {}), source: r.source };
   if (r.countries) {
     state.countries = r.countries;
     state.fuse = new Fuse(state.countries, {
@@ -6451,6 +6534,10 @@ function afterPoolChange(r) {
   state.openExits = null;
   $('list').dataset.key = '';
   drawList($('search').value.trim());
+  const list = $('list');
+  list.classList.remove('is-fresh');
+  void list.offsetWidth;
+  list.classList.add('is-fresh');
   paintSourceHead();
 }
 
