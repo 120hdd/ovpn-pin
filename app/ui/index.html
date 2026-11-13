@@ -745,7 +745,7 @@
           </div>
           <button class="prov__add" id="provAdd" type="button">
             <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
-            <span>Add a provider</span>
+            <span>Add account</span>
           </button>
           <p class="note" id="useSaid"></p>
         </div>
@@ -820,9 +820,9 @@
 
     </section>
 
-    <section class="screen" data-screen="addprov" data-title="Add a provider" hidden>
+    <section class="screen" data-screen="addprov" data-title="Add account" hidden>
 
-    <p class="setcap">CHOOSE A PROVIDER</p>
+    <p class="setcap">WHAT TO ADD</p>
     <section class="pane scard" id="addProv">
       <button class="srow srow--go" type="button" data-pick="surfshark">
         <span class="prov__badge prov__badge--ss"><svg class="prov__mark" aria-hidden="true"><use href="#i-ss"/></svg></span>
@@ -834,6 +834,12 @@
         <span class="prov__badge prov__badge--ws"><svg class="prov__mark" aria-hidden="true"><use href="#i-ws"/></svg></span>
         <span class="srow__copy"><b>Windscribe</b><small>your login, then a short puzzle once</small></span>
         <span class="pill" id="addProvWindscribe">none</span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
+      <button class="srow srow--go" type="button" data-pick="server">
+        <span class="prov__badge prov__badge--own"><svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg></span>
+        <span class="srow__copy"><b>Your own server</b><small>paste its key, or set one up</small></span>
+        <span class="pill" id="addProvServer">not set</span>
         <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
       </button>
     </section>

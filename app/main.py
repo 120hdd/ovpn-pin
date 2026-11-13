@@ -65,7 +65,7 @@ if '--ui-drive' in sys.argv:
 if paths.FROZEN and not paths.DEMO and '--ui-drive' not in sys.argv:
     paths.prepare_data()
 
-APP_ID = 'ovpnpin.relay'
+APP_ID = 'ovpnpin.relay.demo' if paths.DEMO else 'ovpnpin.relay'
 APP_NAME = 'Relay Demo' if paths.DEMO else 'Relay'
 
 
@@ -414,6 +414,19 @@ if '--probe-test' in sys.argv:
 # under whatever launched the process.
 try:
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+except Exception:
+    pass
+
+# The name and picture Windows puts on this app's notifications. Without a
+# registration under the id above, a notification is headed with the raw id
+# ("ovpnpin.relay"). The current user's own classes, so nothing needs admin.
+try:
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                          rf'Software\Classes\AppUserModelId\{APP_ID}') as _k:
+        winreg.SetValueEx(_k, 'DisplayName', 0, winreg.REG_SZ, APP_NAME)
+        if os.path.isfile(paths.ICON_PNG):
+            winreg.SetValueEx(_k, 'IconUri', 0, winreg.REG_SZ, paths.ICON_PNG)
 except Exception:
     pass
 

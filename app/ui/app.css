@@ -6745,9 +6745,11 @@ canvas.blob__body {
   from { opacity: 0; transform: translateY(4px); }
   to   { opacity: 1; transform: none; }
 }
+/* From nothing to whatever the element's own opacity is - not to 1. The
+   flag behind the orb sits at 0.12-0.18, and fading it "to 1" showed it
+   whole for a moment and then dropped it back. */
 @keyframes home-fade {
   from { opacity: 0; }
-  to   { opacity: 1; }
 }
 #hero .home-pill__word.fresh { animation: home-rise 360ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 #routeLabel.fresh,
@@ -7311,3 +7313,20 @@ canvas.blob__body {
 #acctDlg .addacct__demobtn:disabled { opacity: 0.45; cursor: default; }
 #acctDlg .addacct__demobtn b { font-size: 11.5px; font-weight: 600; }
 #acctDlg .addacct__demobtn small { font-size: 9.5px; color: var(--text-off); }
+
+/* Accounts: a provider with no account is not listed; Add account adds one */
+#prefs .screen:not([data-prov]) .prov[data-account='0'] { display: none; }
+#prefs .prov[data-account='0'] + .prov { border-top: 0; }
+#prefs .prov__badge--own { background: rgb(var(--wash) / 0.08); color: var(--set-teal); }
+#prefs .prov__badge--own .ico { width: 20px; height: 20px; }
+#prefs #addProv .pill[data-state='off'] { color: var(--text-off); }
+
+/* A sheet's close is not the window's close: a filled round chip, so the
+   two never read as the same button. */
+#prefs #prefsClose, #acctDlg #acctDlgClose {
+  width: 30px; height: 30px; border-radius: 50%;
+  background: rgb(var(--wash) / 0.09); color: var(--text);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.1) !important;
+}
+#prefs #prefsClose:hover, #acctDlg #acctDlgClose:hover { background: rgb(var(--wash) / 0.16); }
+#prefs #prefsClose .ico, #acctDlg #acctDlgClose .ico { width: 13px; height: 13px; stroke-width: 2.4; }

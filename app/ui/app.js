@@ -4244,7 +4244,8 @@ async function bootSteps() {
 
   if (!info.hasCredentials) {
     setStatus('NOT SET UP', 'fail', 'No sign-in details yet', '');
-    setHint('Add an account, or your own server, and this can connect.', true);
+    // Guidance, not a failure: it goes in the notes, not to Windows.
+    setHint('Add an account, or your own server, and this can connect.', false);
     render();
     // Nothing to connect with: the welcome above asks how it will
     // connect, rather than opening Settings on a page of options. A copy
@@ -4381,6 +4382,13 @@ for (const card of document.querySelectorAll('.prov')) {
 $('provAdd').addEventListener('click', () => showScreen('addprov'));
 for (const b of document.querySelectorAll('#addProv [data-pick]')) {
   b.addEventListener('click', () => {
+    if (b.dataset.pick === 'server') {
+      // Your own server is added on the Accounts screen itself: its key.
+      showScreen('accounts');
+      $('prefTunnel').scrollIntoView({ block: 'start' });
+      $('tunnelKey').focus();
+      return;
+    }
     showScreen(b.dataset.pick);
     acctSetProvider(b.dataset.pick);
     acctShowForm(true);
@@ -6081,6 +6089,9 @@ function paintAddProv() {
     pill.textContent = n ? `${n} account${n === 1 ? '' : 's'}` : 'none';
     pill.dataset.state = n ? 'on' : 'off';
   }
+  const own = $('addProvServer');
+  own.textContent = state.tunnelReady ? 'set up' : 'not set';
+  own.dataset.state = state.tunnelReady ? 'on' : 'off';
 }
 function backOne() {
   showScreen(SCREEN_PARENT[state.screen] || null);
