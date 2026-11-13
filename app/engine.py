@@ -482,6 +482,9 @@ class Engine:
         # from every folder at once, and copying them into a folder of their
         # own to say so would go stale the moment one was re-pinned.
         self.only_files = None
+        # What the list shows, narrowed further (the favourites). Unlike
+        # only_files it does not limit what can be connected to.
+        self.view_files = None
         self.auth_file = auth_file or paths.AUTH_FILE
         # Where it listens. Settable because 8877 is only free until it is
         # not - a second copy of this, a proxy the person already runs, a
@@ -528,6 +531,11 @@ class Engine:
                 if (self.providers is None or s.provider in self.providers)
                 and (self.only_files is None or s.file in self.only_files)]
 
+    def shown(self):
+        """The exits the list shows: those on offer, less any view filter."""
+        return [s for s in self.servers()
+                if self.view_files is None or s.file in self.view_files]
+
     def counts_by_provider(self):
         """How many exits each provider has, whatever is selected.
 
@@ -573,7 +581,7 @@ class Engine:
         notes = windscribe.meta()
         by_country = {}
         cities = {}
-        for s in self.servers():
+        for s in self.shown():
             note = notes.get(windscribe.config_stem(s.file)) or {}
             # The city is the level Windscribe's own client groups by, and it
             # is the one worth having: "Paris" is a place somebody means,
@@ -913,7 +921,7 @@ class Engine:
         found = self.reach()
         notes = windscribe.meta()
         out = []
-        for s in self.servers():
+        for s in self.shown():
             if s.country != country:
                 continue
             if provider and s.provider != provider:

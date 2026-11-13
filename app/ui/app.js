@@ -259,6 +259,19 @@ $('notes').addEventListener('keydown', (e) => {
 const CANON = { gb: 'uk' };
 const canonCode = (c) => CANON[(c || '').toLowerCase()] || (c || '').toLowerCase();
 
+/* A country's name from its code even when it is not in the list on offer:
+   "Germany", not "DE". */
+function countryName(code) {
+  const cc = String(code || '').toUpperCase();
+  if (!cc) return '';
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'region' })
+      .of(cc === 'UK' ? 'GB' : cc) || cc;
+  } catch (err) {
+    return cc;
+  }
+}
+
 function nameOf(code) {
   // A named exit says the country and the host it was pinned from. The
   // filename carries both - "at-vie.ws.at-007.totallyacdn.com_1.2.3.4.ovpn" -
@@ -277,7 +290,7 @@ function nameOf(code) {
   const [place, via] = (code || '').toLowerCase().split(':');
   const [where, city] = place.split('/');
   const c = state.countries.find((x) => x.code === where);
-  let name = c ? c.name : (where || '').toUpperCase();
+  let name = c ? c.name : countryName(where);
   if (city) {
     const found = (c && c.cityList || []).find((x) => x.code === city);
     name = found ? `${name} · ${found.name}` : `${name} · ${city.toUpperCase()}`;
@@ -335,7 +348,8 @@ function render() {
   const live = state.mode === 'on' && state.live && state.live.code
     ? state.countries.find((x) => x.code === state.live.code) : null;
   // Nothing chosen yet: the card says so, and Connect opens the list.
-  const named = state.picked ? c : live;
+  // Its flag even when the place is not in the list on offer right now.
+  const named = state.picked ? (c || (where ? { code: where } : null)) : live;
   $('pickLabel').textContent = state.picked ? nameOf(state.picked)
     : (live ? live.name : 'Choose a location');
   $('pickFlag').style.backgroundImage = named ? flagUrl(named.code) : '';

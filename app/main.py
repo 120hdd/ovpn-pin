@@ -1630,10 +1630,13 @@ class Api:
         # let through - a list that could shrink on every call and never
         # grow back.
         self._engine.only_files = None
+        self._engine.view_files = None
         if source == 'starred':
             starred = self._starred_files()
             if starred:
-                self._engine.only_files = starred
+                # A view, not a limit: the list shows the favourites, and a
+                # place chosen before still connects.
+                self._engine.view_files = starred
             else:
                 # Nothing hearted: an empty filter is an empty list, and a
                 # list that says nothing matches when nothing was searched.
