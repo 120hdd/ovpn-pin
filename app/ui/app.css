@@ -7284,3 +7284,12 @@ canvas.blob__body {
 #acctDlg .addacct__cancel { height: 34px; margin-top: 8px; border-radius: 9px; background: var(--set-card2); color: var(--text); font-size: 12.5px; font-weight: 700; }
 #acctDlg .addacct__cancel { width: 100%; }
 #prefs .listcard .split__chips, #prefs .listcard .split__add { margin: 0; }
+/* the provider's on/off switch, on its row and on its page */
+#prefs .prov__head .prov__use { flex: none; margin: 0; gap: 0; }
+#prefs .prov__head .prov__switch { width: 36px; height: 20px; border-radius: 999px; background: rgb(var(--wash) / 0.13); }
+#prefs .prov__head .prov__switch::after { top: 2px; left: 2px; width: 16px; height: 16px; background: #c9ccd2; }
+#prefs .prov__head .prov__in:checked + .prov__switch { background: var(--set-teal); }
+#prefs .prov__head .prov__in:checked + .prov__switch::after { transform: translateX(16px); background: var(--set-ink); }
+#prefs .prov__head .prov__in:disabled + .prov__switch { opacity: 0.35; }
+#prefs .screen:not([data-prov]) .prov__state { display: none; }
+#prefs .screen[data-prov] .prov > .prov__foot { display: none; }

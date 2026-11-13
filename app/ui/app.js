@@ -4367,14 +4367,21 @@ for (const card of document.querySelectorAll('.prov')) {
   const go = () => {
     if (state.screen !== card.dataset.provider) showScreen(card.dataset.provider);
   };
-  head.addEventListener('click', go);
+  // The switch on the row is its own control: pressing it does not open
+  // the page.
+  head.addEventListener('click', (e) => { if (!e.target.closest('.prov__use')) go(); });
   head.addEventListener('keydown', (e) => {
+    if (e.target.closest('.prov__use')) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
   });
 }
 $('provAdd').addEventListener('click', () => showScreen('addprov'));
 for (const b of document.querySelectorAll('#addProv [data-pick]')) {
-  b.addEventListener('click', () => showScreen(b.dataset.pick));
+  b.addEventListener('click', () => {
+    showScreen(b.dataset.pick);
+    acctSetProvider(b.dataset.pick);
+    acctShowForm(true);
+  });
 }
 // Try the next account when the one in use is turned away, per provider.
 for (const key of ['surfshark', 'windscribe']) {

@@ -620,6 +620,12 @@
                   <span class="prov__n" id="useSurfsharkN">—</span>
                 </span>
                 <span class="prov__state" aria-hidden="true"></span>
+                <!-- Whether exits are drawn from Surfshark at all: on its row, and
+                     on its page. -->
+                <label class="prov__use" title="Use Surfshark">
+                  <input class="prov__in" type="checkbox" id="useSurfshark" value="surfshark" aria-label="Use Surfshark">
+                  <span class="prov__switch" aria-hidden="true"></span>
+                </label>
                 <svg class="ico prov__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
               </div>
               <!-- Account, servers, pinned: the three things between a
@@ -661,7 +667,6 @@
                   <svg class="ico prov__actchev" aria-hidden="true"><use href="#i-chev-down"/></svg>
                 </button>
               </div>
-              <p class="prov__cap">USE</p>
               <div class="prov__foot">
                 <!-- The one thing to do about this provider, whatever that
                      is this minute. Written by paintUse. -->
@@ -670,11 +675,6 @@
                      from which accounts exist, because an account can be
                      signed in and still be one you do not want exits from
                      today. The tick box is still what holds the state. -->
-                <label class="prov__use" title="Draw exits from Surfshark">
-                  <span class="prov__usecap">Connect through</span>
-                  <input class="prov__in" type="checkbox" id="useSurfshark" value="surfshark">
-                  <span class="prov__switch" aria-hidden="true"></span>
-                </label>
               </div>
             </div>
             <div class="prov" data-provider="windscribe">
@@ -685,6 +685,12 @@
                   <span class="prov__n" id="useWindscribeN">—</span>
                 </span>
                 <span class="prov__state" aria-hidden="true"></span>
+                <!-- Whether exits are drawn from Windscribe at all: on its row, and
+                     on its page. -->
+                <label class="prov__use" title="Use Windscribe">
+                  <input class="prov__in" type="checkbox" id="useWindscribe" value="windscribe" aria-label="Use Windscribe">
+                  <span class="prov__switch" aria-hidden="true"></span>
+                </label>
                 <svg class="ico prov__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
               </div>
               <ol class="prov__steps" id="useWindscribeSteps">
@@ -730,16 +736,10 @@
                   <svg class="ico prov__actchev" aria-hidden="true"><use href="#i-chev-down"/></svg>
                 </button>
               </div>
-              <p class="prov__cap">USE</p>
               <div class="prov__foot">
                 <button class="prov__do" id="useWindscribeDo" type="button" hidden></button>
                 <!-- Windscribe only: the credential behind a session goes
                      stale, and this fetches another without a puzzle. -->
-                <label class="prov__use" title="Draw exits from Windscribe">
-                  <span class="prov__usecap">Connect through</span>
-                  <input class="prov__in" type="checkbox" id="useWindscribe" value="windscribe">
-                  <span class="prov__switch" aria-hidden="true"></span>
-                </label>
               </div>
             </div>
           </div>
