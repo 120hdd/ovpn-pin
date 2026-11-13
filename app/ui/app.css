@@ -7839,3 +7839,40 @@ canvas.blob__body {
 #picker #list .row--city:not(.is-last) + .exits::before { display: none; }
 #picker #list .exits { padding-left: 12px; }
 #prefs .setstat { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* ==== option A: one row of tools, the list right under, a city and its
+   servers as one card ==== */
+#picker .reach { flex-wrap: nowrap; border-bottom: 0; gap: 8px; }
+#picker .ltabs { flex: 0 1 auto; min-width: 0; gap: 16px; }
+#picker .ltabs__tab { flex: none; }
+#picker .ltabs__more { flex: none; margin-left: 2px; }
+#picker .lsort { flex: none; }
+#picker .ltabs__tab[aria-selected='true']::after { bottom: 0; }
+#picker .sheet__list { padding-top: 8px; }
+#picker #list .listsplit--top { display: none; }
+#picker #list .listsplit--top.is-search { display: block; margin-top: 4px; }
+
+/* a city and its open servers: one card */
+#picker #list .row--city:has(+ .exits) {
+  border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom-width: 0;
+}
+#picker #list .row--city + .exits, #picker #list .group > .row + .exits {
+  margin-top: -6px; padding: 0; gap: 0;
+  border: 1.5px solid transparent; border-top: 0;
+  border-radius: 0 0 12px 12px; background: var(--card-c);
+}
+#picker #list .row--city.is-picked:has(+ .exits) + .exits { border-color: var(--set-teal); }
+#picker #list .group > .row:has(+ .exits) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+#picker #list .group > .row + .exits { margin-top: 0; }
+#picker #list .group.is-in > .row + .exits { border-color: var(--set-teal); }
+#picker #list .exits .exit {
+  height: 38px; margin: 0; padding: 0 6px 0 14px; gap: 12px;
+  border: 0; border-top: 1px solid var(--line-c); border-radius: 0; background: none;
+}
+#picker #list .exits .exit:hover { background: var(--card-c2); }
+#picker #list .exits .exit:last-child { border-radius: 0 0 11px 11px; }
+#picker #list .exits .exit .row__tag { width: 16px; height: 16px; flex: none; }
+#picker #list .exits .exit .exit__name { font-size: 12.5px; }
+#picker #list .exits .exit .exit__ping, #picker #list .exits .exit .exit__why { color: var(--text-off); }
+#picker #list .exits .exit[data-state='ok'] .exit__ping { color: var(--set-teal); }
+#picker #list .exits .exit .star { width: 30px; height: 30px; }
