@@ -7330,3 +7330,16 @@ canvas.blob__body {
 }
 #prefs #prefsClose:hover, #acctDlg #acctDlgClose:hover { background: rgb(var(--wash) / 0.16); }
 #prefs #prefsClose .ico, #acctDlg #acctDlgClose .ico { width: 13px; height: 13px; stroke-width: 2.4; }
+
+/* your own server, listed with the accounts */
+#prefs .prov__server { border-top: 1px solid var(--set-line); }
+#prefs .prov__server[hidden] { display: none; }
+#prefs #serverRowPill[data-state='on'] { color: var(--set-teal); }
+/* the connection method has no switch: its two answers are the switch */
+#prefs #routeCard #sysProxy { display: none; }
+#prefs #prefRouteWith[data-off='1'] { opacity: 1; }
+/* split tunnel: no Apply, only what happened */
+#prefs #splitApply { display: none; }
+#prefs #prefSplit .split__go { padding-top: 0; }
+#prefs #prefSplit .split__go .note:empty { display: none; }
+#prefs #prefSplit .split__go:has(.note:empty) { display: none; }

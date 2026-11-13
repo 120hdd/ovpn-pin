@@ -1782,6 +1782,11 @@ function paintTunnel(plan) {
   else { label = 'ready'; mark = 'on'; }
   pill.textContent = label;
   pill.dataset.state = mark;
+  // Listed with the accounts once there is a server to list.
+  $('serverRow').hidden = !t.domain;
+  $('serverRowSub').textContent = t.domain || '';
+  $('serverRowPill').textContent = label;
+  $('serverRowPill').dataset.state = mark;
 
   if (document.activeElement !== $('tunnelDomain')) {
     $('tunnelDomain').value = t.domain || '';
@@ -1990,10 +1995,18 @@ function paintRouteWith() {
   seg.dataset.with = state.routeWith === 'tun' ? 'tun' : 'proxy';
   $('prefRouteWith').dataset.off = off ? '1' : '0';
   for (const b of seg.querySelectorAll('.seg__opt')) {
-    b.setAttribute('aria-pressed', String(b.dataset.with === seg.dataset.with));
-    b.disabled = off || busyNow
+    b.setAttribute('aria-pressed', String(!off && b.dataset.with === seg.dataset.with));
+    b.disabled = busyNow
       || (b.dataset.with === 'tun' && !state.tunReady && seg.dataset.with !== 'tun');
   }
+  $('routeHow').textContent = off
+    ? 'Windows is not sent through Relay right now: it only answers programs '
+      + `pointed at 127.0.0.1:${state.port || 8877} by hand. Pick one to turn it on.`
+    : seg.dataset.with === 'tun'
+      ? 'A network adapter carries every program, including the ones that '
+        + 'ignore the Windows proxy. If it will not come up, Relay uses the proxy.'
+      : 'Relay sets the Windows proxy. Browsers and most programs follow it; '
+        + 'a program that ignores it still goes out directly.';
   // Which programs a split tunnel can tell apart depends on this answer.
   splitPane.note();
   if (busyNow) return;
@@ -2011,7 +2024,23 @@ for (const b of $('routeWith').querySelectorAll('.seg__opt')) {
   b.addEventListener('click', async () => {
     const seg = $('routeWith');
     const want = b.dataset.with;
-    if (seg.dataset.busy === '1' || want === state.routeWith) return;
+    if (seg.dataset.busy === '1') return;
+    // Either answer means Windows goes through Relay.
+    if (!state.systemProxy) {
+      seg.dataset.busy = '1';
+      let on = null;
+      try { on = await window.pywebview.api.setSystemProxy(true); } catch (err) { on = null; }
+      seg.dataset.busy = '0';
+      if (on && on.ok === false) {
+        said($('routeWithSaid'), on.error || 'Windows would not take that.', 'bad');
+        paintRouteWith();
+        return;
+      }
+      state.systemProxy = true;
+      $('sysProxy').setAttribute('aria-checked', 'true');
+      paintRouteWith();
+    }
+    if (want === state.routeWith) return;
     const was = state.routeWith;
     state.routeWith = want;
     seg.dataset.busy = '1';
@@ -2193,7 +2222,7 @@ const splitPane = (() => {
     const dirty = !same(d, state.split);
     apply.disabled = !dirty;
     if (answer) said(told, answer.text, answer.kind);
-    else said(told, dirty ? 'Not applied yet.' : '');
+    else said(told, dirty ? 'Applying…' : '');
   }
 
   /* The counts are the backend's, read off the lists it ships. Zero of both
@@ -2235,10 +2264,15 @@ const splitPane = (() => {
     }
   }
 
+  let soon = null;
   function edited() {
     answer = null;
     paint();
     if (pop.isOpen()) marks();
+    // No Apply button: the change goes in a moment after the last edit, so
+    // a run of edits restarts an adapter once rather than once per edit.
+    clearTimeout(soon);
+    soon = setTimeout(commit, 700);
   }
 
   function add(kind, values) {
@@ -4383,9 +4417,7 @@ $('provAdd').addEventListener('click', () => showScreen('addprov'));
 for (const b of document.querySelectorAll('#addProv [data-pick]')) {
   b.addEventListener('click', () => {
     if (b.dataset.pick === 'server') {
-      // Your own server is added on the Accounts screen itself: its key.
-      showScreen('accounts');
-      $('prefTunnel').scrollIntoView({ block: 'start' });
+      showScreen('server');
       $('tunnelKey').focus();
       return;
     }
@@ -4412,6 +4444,7 @@ function paintFailover(f) {
   }
 }
 $('tunnelSetupOpen').addEventListener('click', () => showScreen('setup'));
+$('serverRow').addEventListener('click', () => showScreen('server'));
 $('acctDlgBack').addEventListener('click', () => acctShowForm(false));
 
 /* About: where this copy is, and the way to open each place. */
@@ -4498,7 +4531,7 @@ const iranPage = (() => {
     const more = hits.length > CAP ? `Showing ${CAP} of ${hits.length.toLocaleString('en-US')} - search to narrow. ` : '';
     const none = !hits.length ? 'Nothing matches. ' : '';
     $('iranSaid').textContent = none + more + (n
-      ? `${n} taken out · press Apply on Routing to put it in force.`
+      ? `${n} taken out · goes through Relay from now on.`
       : 'Take a line out and it goes through Relay like any other site.');
   }
   $('iranFind').addEventListener('input', paint);
@@ -6080,7 +6113,7 @@ function showSettingsMenu() {
 
 /* One level up. A screen reached from inside another goes back to that one
    rather than to the menu: Other devices is opened from Connection. */
-const SCREEN_PARENT = { share: 'accounts', setup: 'accounts', surfshark: 'accounts', windscribe: 'accounts',
+const SCREEN_PARENT = { share: 'server', setup: 'server', server: 'accounts', surfshark: 'accounts', windscribe: 'accounts',
   addprov: 'accounts', apps: 'routing', sites: 'routing', iran: 'routing' };
 function paintAddProv() {
   for (const key of ['surfshark', 'windscribe']) {

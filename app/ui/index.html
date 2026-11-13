@@ -577,7 +577,7 @@
 
     <section class="screen" data-screen="accounts" hidden>
 
-    <p class="setcap">PROVIDERS</p>
+    <p class="setcap">YOUR ACCOUNTS</p>
 
     <!-- 1 · the accounts.
 
@@ -743,6 +743,12 @@
               </div>
             </div>
           </div>
+          <button class="srow srow--go prov__server" id="serverRow" type="button" hidden>
+            <span class="prov__badge prov__badge--own"><svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg></span>
+            <span class="srow__copy"><b>Your own server</b><small id="serverRowSub"></small></span>
+            <span class="pill" id="serverRowPill" data-state="on">ready</span>
+            <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+          </button>
           <button class="prov__add" id="provAdd" type="button">
             <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
             <span>Add account</span>
@@ -755,7 +761,13 @@
       </div>
     </section>
 
-    <p class="setcap">YOUR OWN SERVER</p>
+
+
+
+    </section>
+
+    <section class="screen" data-screen="server" data-title="Your own server" hidden>
+
     <!-- 4 - the server of your own. Its own pane rather than a line, because
          unlike everything above it this one cannot be answered by choosing:
          there is a machine to set up first, and a pane that says so is
@@ -816,8 +828,6 @@
         <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
       </button>
     </section>
-
-
     </section>
 
     <section class="screen" data-screen="addprov" data-title="Add account" hidden>
@@ -949,7 +959,7 @@
         <section class="pane scard" id="routeCard">
       <div class="srow">
         <svg class="ico srow__ico" aria-hidden="true"><use href="#i-route"/></svg>
-        <span class="srow__copy"><b id="sysProxyName">Route all of Windows</b><small>every program goes through Relay</small></span>
+        <span class="srow__copy"><b id="sysProxyName">Connection method</b><small>how Windows is sent through Relay</small></span>
         <span class="mono" id="routeAddr" hidden>127.0.0.1:8877</span>
         <button class="toggle" id="sysProxy" type="button"
                 role="switch" aria-checked="true" aria-labelledby="sysProxyName"><span></span></button>
@@ -960,13 +970,11 @@
              aria-labelledby="routeWithTitle">
           <i class="seg__slide" aria-hidden="true"></i>
           <button class="seg__opt" type="button" data-with="proxy"
-                  aria-pressed="true">Proxy setting</button>
+                  aria-pressed="true">Proxy</button>
           <button class="seg__opt" type="button" data-with="tun"
-                  aria-pressed="false">Tunnel (TUN)</button>
+                  aria-pressed="false">Tunnel</button>
         </div>
-        <p class="snote">Proxy setting reaches browsers and most programs. Tunnel
-          catches every program, and goes back to the proxy setting if the
-          adapter will not come up.</p>
+        <p class="snote" id="routeHow"></p>
         <p class="note snote" id="routeWithSaid"></p>
       </div>
     </section>
