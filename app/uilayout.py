@@ -219,7 +219,7 @@ def _prefs_working(p):
     longer produce.
     """
     p.click('#settings', 1.0)
-    p.click('.menu__row[data-goto="connection"]', 0.5)
+    p.click('.menu__row[data-goto="accounts"]', 0.5)
     p.do("document.getElementById('prefsBody').scrollTop = 720", 0.2)
     p.do("busy(document.getElementById('tunnelTest'), true);"
          "said(document.getElementById('tunnelSaid'),"

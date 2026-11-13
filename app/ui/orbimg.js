@@ -124,8 +124,8 @@
     float inB = exp(-dot(cuv - u_beadB, cuv - u_beadB) * kr);
     float shade = 0.25 + 1.05 * l2;
     vec3 tinted = rgb;
-    tinted = mix(tinted, u_colA * shade, clamp(inA * u_power * u_sat * 0.75, 0.0, 0.92));
-    tinted = mix(tinted, u_colB * shade, clamp(inB * u_power * u_sat * 0.75, 0.0, 0.92));
+    tinted = mix(tinted, u_colA * shade, clamp(inA * u_power * u_sat * 0.9, 0.0, 0.95));
+    tinted = mix(tinted, u_colB * shade, clamp(inB * u_power * u_sat * 0.9, 0.0, 0.95));
     rgb = tinted;
     vec3 glow = beadLight(u_beadA, u_colA, P, n, ns) + beadLight(u_beadB, u_colB, P, n, ns);
     rgb += glow * u_power * 0.55 * (0.45 + 0.55 * l2);
@@ -144,20 +144,28 @@
   // differs only in colour and in how strongly the beads light the orb.
   const MOTION = { pace: 1.0, sweep: 0.00, morph: 0.60 };
   const STATES = {
-    off:   { ...MOTION, power: 0.80, sat: 1.00 },   // not connected
-    busy:  { ...MOTION, power: 1.30, sat: 1.45 },   // connecting
+    off:   { ...MOTION, power: 1.00, sat: 1.00 },   // not connected
+    busy:  { ...MOTION, power: 1.35, sat: 1.45 },   // connecting
     on:    { ...MOTION, power: 1.40, sat: 1.45 },   // connected
-    ended: { ...MOTION, power: 0.90, sat: 1.35 },   // disconnected
-    fail:  { ...MOTION, power: 1.00, sat: 1.40 },   // failed
+    ended: { ...MOTION, power: 1.25, sat: 1.40 },   // disconnected
+    fail:  { ...MOTION, power: 1.30, sat: 1.45 },   // failed
   };
 
   const TEAL = [0.655, 0.906, 0.875];
 
+  /* A colour as the page reports it. Both forms: a registered custom
+     property (the page tweens the state's colours) comes back as
+     rgb(r, g, b), not as the #rrggbb it was written in - and reading only
+     the second left every bead falling back to teal. */
   function hexToRgb(v) {
-    const m = /^#?([0-9a-f]{6})$/i.exec(String(v || '').trim());
-    if (!m) return null;
-    const n = parseInt(m[1], 16);
-    return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+    const t = String(v || '').trim();
+    const m = /^#?([0-9a-f]{6})$/i.exec(t);
+    if (m) {
+      const n = parseInt(m[1], 16);
+      return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+    }
+    const r = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(t);
+    return r ? [r[1] / 255, r[2] / 255, r[3] / 255] : null;
   }
 
   window.OrbCore = {
@@ -279,9 +287,14 @@
         }
       }
 
+      let tick = 0;
       function frame(now) {
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
+        // The page crossfades the state's colours over most of a second, so
+        // they are read again every few frames rather than once on the
+        // change - once would catch them at the start of the fade.
+        if ((++tick % 6) === 0) want = targets();
         const k = 1 - Math.exp(-dt * 2.5);
         cur.pace = ease(cur.pace, want.pace, k);
         cur.sweep = ease(cur.sweep, want.sweep, k);

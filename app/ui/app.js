@@ -100,7 +100,20 @@ function initConnectionCore() {
 
 /* ------------------------------------------------------------- rendering */
 
+/* An IPv6 address is shown shortened - its first two groups and its last -
+   so the row stays one line. The whole address is the tooltip and is what
+   a click copies. */
+function shortIp(value) {
+  const v = String(value || '');
+  if (!v.includes(':') || v.length <= 22) return v;
+  const g = v.split(':').filter(Boolean);
+  return g.length > 3 ? `${g[0]}:${g[1]}:…:${g[g.length - 1]}` : v;
+}
+
 function setIp(el, value, fresh) {
+  el.dataset.full = value;
+  el.title = shortIp(value) !== value ? `${value} - click to copy` : 'Click to copy';
+  value = shortIp(value);
   if (el.textContent === value) return;
   el.textContent = value;
   fitText(el);
@@ -146,13 +159,98 @@ function setStatus(word, kind, where, host) {
   s.dataset.state = kind;
   $('statusWhere').innerHTML = where || '&nbsp;';
   $('statusHost').innerHTML = host || '&nbsp;';
+  // Not keyed on the clock inside it, which ticks every second.
+  freshen(document.querySelector('.home-meta'), `${kind}|${$('statusWhere').textContent.replace(/\d+:\d+(:\d+)?/g, '')}|${host || ''}`);
+}
+
+/* What the app has to say goes into the messages behind the bell, not
+   across the screen. The same sentence twice in a row is one message with
+   a newer time. bad marks an error; the bell's count turns red for those. */
+const notes = [];
+let notesSeen = 0;
+
+/* Restart a short arrival animation on el (its .fresh class), but only
+   when what it shows has really changed. */
+function freshen(el, key) {
+  if (!el || el.dataset.freshKey === key) return;
+  const first = el.dataset.freshKey === undefined;
+  el.dataset.freshKey = key;
+  if (first) return;                 // the first paint is not a change
+  el.classList.remove('fresh');
+  void el.offsetWidth;
+  el.classList.add('fresh');
 }
 
 function setHint(text, bad) {
-  const el = $('hint');
-  el.textContent = text || '';
-  el.classList.toggle('is-bad', !!bad);
+  const t = String(text || '').trim();
+  if (!t) return;
+  const last = notes[notes.length - 1];
+  if (last && last.text === t) {
+    last.at = Date.now();
+    last.bad = last.bad || !!bad;
+  } else {
+    notes.push({ text: t, bad: !!bad, at: Date.now() });
+    if (notes.length > 60) notes.splice(0, notes.length - 60);
+  }
+  if (!$('notes').hidden) notesSeen = notes.length;
+  paintNotes();
+  // An error is a Windows notification too, so it is seen with the window
+  // behind something else or down in the tray.
+  if (bad) {
+    try { window.pywebview.api.notify(t); } catch (err) { /* no backend */ }
+  }
 }
+
+function paintNotes() {
+  const unread = notes.slice(notesSeen);
+  const bell = $('notesOpen');
+  bell.dataset.n = String(Math.min(unread.length, 99));
+  bell.dataset.bad = String(unread.some((n) => n.bad));
+  const list = $('notesList');
+  list.replaceChildren(...notes.slice().reverse().map((n, i) => {
+    const li = document.createElement('li');
+    li.className = 'home-notes__item' + (n.bad ? ' is-bad' : '');
+    if (notes.length - 1 - i >= notesSeen) li.classList.add('is-new');
+    const mark = document.createElement('i');
+    mark.className = 'home-notes__mark';
+    mark.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.className = 'home-notes__text';
+    text.textContent = n.text;
+    const when = document.createElement('time');
+    when.className = 'home-notes__when';
+    const secs = Math.round((Date.now() - n.at) / 1000);
+    when.textContent = secs < 45 ? 'just now' : secs < 3600 ? `${Math.round(secs / 60)} min ago`
+      : new Date(n.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    li.append(mark, text, when);
+    return li;
+  }));
+  $('notesNone').hidden = notes.length > 0;
+  $('notesClear').hidden = notes.length === 0;
+}
+
+function notesPanel(open) {
+  $('notes').hidden = !open;
+  $('notesOpen').setAttribute('aria-expanded', String(open));
+  if (open) {
+    paintNotes();                 // drawn with the new ones still marked
+    notesSeen = notes.length;
+    $('notesOpen').dataset.n = '0';
+    $('notesOpen').dataset.bad = 'false';
+    document.addEventListener('pointerdown', notesOutside, true);
+  } else {
+    document.removeEventListener('pointerdown', notesOutside, true);
+    paintNotes();
+  }
+}
+function notesOutside(e) {
+  if (!$('notes').contains(e.target) && !$('notesOpen').contains(e.target)) notesPanel(false);
+}
+$('notesOpen').addEventListener('click', () => notesPanel($('notes').hidden));
+$('notesClear').addEventListener('click', () => { notes.length = 0; notesSeen = 0; paintNotes(); });
+$('notes').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); notesPanel(false); $('notesOpen').focus(); }
+});
 
 // The app files the United Kingdom under `uk`; Windscribe's filenames say
 // `gb`. The engine folds them together, so anything reading a code out of a
@@ -214,6 +312,7 @@ function render() {
     ended: 'RELAY STOPPED',
     fail: 'COULD NOT CONNECT',
   })[visualState];
+  freshen($('routeLabel'), $('routeLabel').textContent);
   $('pick').disabled = state.mode === 'busy';
   $('more').hidden = state.mode !== 'on';
   // Put away the moment the route goes, rather than left showing the last
@@ -241,11 +340,14 @@ function render() {
   $('pickLabel').textContent = state.picked === 'auto'
     ? (live ? live.name : 'Whichever answers first') : nameOf(state.picked);
   $('pickFlag').style.backgroundImage = named ? flagUrl(named.code) : '';
+  freshen($('pickFlag'), named ? named.code : '');
+  freshen($('pickLabel'), $('pickLabel').textContent);
   // Behind the top of the window: where the traffic comes out when it is
   // up, else where it is meant to.
   const shown = state.mode === 'on' && state.live && state.live.code
     ? state.live.code : (c ? c.code : '');
   $('wash').style.backgroundImage = shown ? flagUrl(shown) : '';
+  freshen($('wash'), shown);
 }
 
 /* --------------------------------------------------------------- picker */
@@ -1575,7 +1677,7 @@ async function copyText(el, text) {
 }
 
 async function copyIp(el) {
-  const text = (el.textContent || '').trim();
+  const text = (el.dataset.full || el.textContent || '').trim();
   if (!text || text === '—' || text === '…' || text === 'unknown') return;
   await copyText(el, text);
 }
@@ -1621,8 +1723,8 @@ function paintWay() {
     for (const b of $('way').querySelectorAll('.seg__opt')) {
       b.hidden = !open.includes(b.dataset.way);
     }
-    // One way left is nothing to choose, so the strip is not drawn at all.
-    $('wayWrap').querySelector('.way__row').hidden = open.length < 2;
+    // One way left is nothing to choose, so the button is not drawn at all.
+    $('wayChip').hidden = open.length < 2;
     if (open.length && !open.includes(way)) {
       chooseWay(open[0]);
       return;
@@ -1638,6 +1740,11 @@ function paintWay() {
   document.querySelector('.stack').dataset.way = way;
 
   $('wayWhy').textContent = WAY_SAID[way];
+  $('wayChipLabel').textContent = ({ surfshark: 'Provider', single: 'Your server', multi: 'Server + exit' })[way];
+  freshen($('wayChipLabel'), way);
+  $('wayChip').querySelector('use').setAttribute('href',
+    ({ surfshark: '#i-layers', single: '#i-tower', multi: '#i-route' })[way]);
+  $('wayChip').classList.toggle('is-bad', !ready);
   const note = $('wayNote');
   said(note, ready ? '' : WAY_NEEDS_TUNNEL, ready ? '' : 'bad');
   note.classList.remove('is-swapping');
@@ -2382,7 +2489,7 @@ const lanPane = (() => {
 
   const supported = () => typeof api().setLanShare === 'function'
     && typeof api().lanShareState === 'function';
-  const visible = () => state.screen === 'connection' && $('prefs').open;
+  const visible = () => state.screen === 'proxy' && $('prefs').open;
 
   function paint() {
     const sw = $('lanSwitch');
@@ -2511,7 +2618,7 @@ const lanPane = (() => {
       if (on && visible()) { poll(); schedule(); }
     },
     screen(slug) {
-      if (slug === 'connection' && on) { poll(); schedule(); } else if (slug !== 'connection') stop();
+      if (slug === 'proxy' && on) { poll(); schedule(); } else if (slug !== 'proxy') stop();
     },
     /* Connected or not: whether it is listening has probably changed. */
     refresh() { if (on && visible()) poll(); },
@@ -3222,6 +3329,7 @@ function paintPrefs(info) {
 
   if (info.mode) state.way = info.mode;
   paintWay();
+  paintSetStatus(info);
   if (info.routeWith) state.routeWith = info.routeWith;
   if ('tunReady' in info) state.tunReady = info.tunReady !== false;
   state.elevated = !!info.elevated;
@@ -3249,6 +3357,27 @@ function paintPrefs(info) {
   //
   // acctRefresh does this job now, and it reads the roster rather than a
   // single username, which is the whole reason the pane was replaced.
+}
+
+/* The settings home's top row: how many providers can connect, how
+   Windows is routed, and whether your own server is set up. And the small
+   counts on the rows under it. */
+function paintSetStatus(info) {
+  const per = (info && info.providerState) || {};
+  const ready = Object.keys(per).filter((k) => per[k].usable).length;
+  const server = !!(info && info.tunnelReady);
+  const tun = (info && info.routeWith) === 'tun';
+  const routed = state.systemProxy;
+  const put = (id, text, on) => {
+    $(id).textContent = text;
+    $(id + 'Dot').dataset.on = on ? '1' : '0';
+  };
+  put('setAcct', ready ? `${ready} ready` : 'none', ready > 0);
+  put('setRoute', routed ? (tun ? 'Tunnel' : 'Proxy') : 'Off', routed);
+  put('setServer', server ? 'Ready' : 'Not set', server);
+  $('setAcctTag').textContent = String(ready + (server ? 1 : 0));
+  $('setPortTag').textContent = String(info && info.port || state.port || '');
+  $('setServersTag').textContent = String((info && info.serverCount) || 0);
 }
 
 /* paintAuthPill lived here, and painted an #authPill that the accounts roster
@@ -4209,6 +4338,57 @@ $('orbMotion').addEventListener('click', async (e) => {
   paintOrbMotion();
   await window.pywebview.api.setOrbMotion(b.dataset.motion);
 });
+/* Settings, Accounts: a provider's row opens its own page; the last
+   row adds one; your own server's setup folds behind "Set one up". */
+for (const card of document.querySelectorAll('.prov')) {
+  const head = card.querySelector('.prov__head');
+  head.setAttribute('role', 'button');
+  head.tabIndex = 0;
+  const go = () => {
+    if (state.screen !== card.dataset.provider) showScreen(card.dataset.provider);
+  };
+  head.addEventListener('click', go);
+  head.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
+  });
+}
+$('provAdd').addEventListener('click', () => {
+  acctSetProvider(['surfshark', 'windscribe'].find((k) => !acctTaken(k)) || 'surfshark');
+  acctShowForm(true);
+});
+$('tunnelSetupOpen').addEventListener('click', () => showScreen('setup'));
+// Test on the card is the setup screen's Test; its answer is said in both.
+$('tunnelKeyTest').addEventListener('click', () => $('tunnelTest').click());
+new MutationObserver(() => {
+  const from = $('tunnelSaid');
+  const to = $('tunnelSaidHere');
+  to.textContent = from.textContent;
+  to.className = from.className.replace('tunnelSaid', '');
+}).observe($('tunnelSaid'), { childList: true, characterData: true, subtree: true, attributes: true });
+
+/* Split tunnel: Programs and Sites are rows that open to their lists, and
+   say under their names what is in them. */
+for (const row of document.querySelectorAll('#prefSplit [data-fold]')) {
+  row.addEventListener('click', () => {
+    const body = row.nextElementSibling;
+    body.hidden = !body.hidden;
+    row.setAttribute('aria-expanded', String(!body.hidden));
+  });
+}
+function paintSplitSubs() {
+  const n = (id) => [...$(id).children].filter((li) => li.dataset.value).length;
+  const apps = n('splitApps');
+  const sites = n('splitSites');
+  $('splitAppsSub').textContent = apps
+    ? `${apps} program${apps === 1 ? '' : 's'}` : 'none yet · add, or pick from what is running';
+  $('splitSitesSub').textContent = sites
+    ? `${sites} site${sites === 1 ? '' : 's'}` : 'none yet · digikala.com or 5.160.0.0/16';
+}
+for (const id of ['splitApps', 'splitSites']) {
+  new MutationObserver(paintSplitSubs).observe($(id), { childList: true });
+}
+paintSplitSubs();
+
 $('pick').addEventListener('click', openPicker);
 $('pickerClose').addEventListener('click', () => shut($('picker')));
 $('search').addEventListener('input', (e) => {
@@ -4324,6 +4504,30 @@ $('settings').addEventListener('click', async () => {
 $('prefsClose').addEventListener('click', () => shut($('prefs')));
 
 
+/* The ways out, as a list under their button. Choosing one closes it; so
+   does a click anywhere else, or Escape. */
+function wayMenu(open) {
+  $('wayWrap').hidden = !open;
+  $('wayChip').setAttribute('aria-expanded', String(open));
+  if (open) {
+    document.addEventListener('pointerdown', wayOutside, true);
+    const on = $('way').querySelector('.seg__opt[aria-pressed="true"]:not([hidden])')
+      || $('way').querySelector('.seg__opt:not([hidden])');
+    if (on) on.focus({ preventScroll: true });
+  } else {
+    document.removeEventListener('pointerdown', wayOutside, true);
+  }
+}
+function wayOutside(e) {
+  if (!$('wayWrap').contains(e.target) && !$('wayChip').contains(e.target)) wayMenu(false);
+}
+$('wayChip').addEventListener('click', () => wayMenu($('wayWrap').hidden));
+$('wayWrap').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); wayMenu(false); $('wayChip').focus(); }
+});
+$('way').addEventListener('click', (e) => {
+  if (e.target.closest('.seg__opt')) setTimeout(() => wayMenu(false), 120);
+});
 $('way').addEventListener('click', (e) => {
   const opt = e.target.closest('.seg__opt');
   if (opt && !opt.disabled) chooseWay(opt.dataset.way);
@@ -5255,6 +5459,7 @@ function acctPaint() {
   for (const card of document.querySelectorAll('.prov')) {
     const key = card.dataset.provider;
     card.dataset.account = acctTaken(key) ? '1' : '0';
+    provWho(key);
   }
 
   // The pill counts what is usable, not what is listed - a roster entry with
@@ -5326,6 +5531,16 @@ function acctShowForm(on) {
 }
 
 /* One account per provider. */
+/* The account in use, before the provider row's own line. */
+function provWho(key) {
+  const count = $('use' + key[0].toUpperCase() + key.slice(1) + 'N');
+  const says = count.dataset.says || count.textContent;
+  const rows = acct.rows.filter((r) => r.provider === key);
+  const row = rows.find((r) => r.active) || rows.find((r) => r.signedIn) || rows[0];
+  const who = row && (row.label || row.username || '');
+  count.textContent = who ? `${who} · ${says}` : says;
+}
+
 function acctTaken(provider) {
   return acct.rows.some((r) => r.provider === provider);
 }
@@ -5520,7 +5735,7 @@ function provStep(has) {
 
 function provSays(has) {
   if (!has.account) return 'not signed in';
-  if (has.servers) return `${has.servers} exits`;
+  if (has.servers) return `${has.servers} exits pinned`;
   if (has.waiting) return `${has.waiting} to pin`;
   return 'no servers yet';
 }
@@ -5547,7 +5762,7 @@ async function provDo(key, step, btn) {
 }
 
 $('useOpts').addEventListener('click', (e) => {
-  const btn = e.target.closest('.prov__do');
+  const btn = e.target.closest('.prov__do, .prov__act');
   if (!btn) return;
   provDo(btn.closest('.prov').dataset.provider, btn.dataset.step, btn);
 });
@@ -5645,18 +5860,24 @@ function fillFloor() {
   floor.appendChild(more);
 }
 
+/* A provider's page is the accounts screen showing that one provider. */
+const PROV_PAGES = ['surfshark', 'windscribe'];
 function showScreen(slug) {
+  const prov = PROV_PAGES.includes(slug) ? slug : null;
+  const real = prov ? 'accounts' : slug;
   for (const s of document.querySelectorAll('.screen')) {
-    s.hidden = s.dataset.screen !== slug;
+    s.hidden = s.dataset.screen !== real;
   }
-  const found = document.querySelector(`.screen[data-screen="${slug}"]`);
+  const found = document.querySelector(`.screen[data-screen="${real}"]`);
+  const accts = document.querySelector('.screen[data-screen="accounts"]');
+  if (prov) accts.dataset.prov = prov; else delete accts.dataset.prov;
   $('prefsMenu').hidden = !!found;
   $('prefsBack').hidden = !found;
   // The title says where you are, so that the one piece of chrome that
   // moves is not the only clue.
   const row = document.querySelector(`.menu__row[data-goto="${slug}"]`);
-  $('prefsTitle').textContent = row
-    ? row.querySelector('.menu__name').textContent
+  $('prefsTitle').textContent = prov ? PROVIDER_NAMES[prov]
+    : row ? row.querySelector('.menu__name').textContent
     : ((found && found.dataset.title) || 'Settings');
   if (found) found.scrollTop = 0;
   $('prefsBody').scrollTop = 0;
@@ -5685,7 +5906,7 @@ function showSettingsMenu() {
 
 /* One level up. A screen reached from inside another goes back to that one
    rather than to the menu: Other devices is opened from Connection. */
-const SCREEN_PARENT = { share: 'connection' };
+const SCREEN_PARENT = { share: 'accounts', setup: 'accounts', surfshark: 'accounts', windscribe: 'accounts' };
 function backOne() {
   showScreen(SCREEN_PARENT[state.screen] || null);
 }
@@ -5779,6 +6000,8 @@ function paintUse(info) {
     // pinned, which are not the same problem and do not have the same
     // answer - so it said neither.
     count.textContent = provSays(has);
+    count.dataset.says = count.textContent;
+    provWho(key);
 
     // And the one thing to do about it. Update is the only step that is not
     // required, so it is the only one drawn quietly; the rest are the reason
@@ -5800,6 +6023,21 @@ function paintUse(info) {
     for (const li of $('use' + cap + 'Steps').children) {
       li.dataset.done = done[li.dataset.step] ? '1' : '0';
     }
+
+    // The provider's own page: getting its servers and pinning them, each a
+    // row of its own with where it stands under it.
+    const got = has.servers > 0 || has.waiting > 0;
+    const get = $('use' + cap + 'Get');
+    get.dataset.step = got ? 'update' : 'fetch';
+    get.querySelector('b').textContent = got ? 'Update servers' : 'Get servers';
+    get.disabled = !has.account;
+    $('use' + cap + 'GetSay').textContent = !has.account ? 'add an account first'
+      : got ? 'download the newest list' : 'none downloaded yet';
+    const pinRow = $('use' + cap + 'Pin');
+    pinRow.disabled = !has.waiting;
+    $('use' + cap + 'PinSay').textContent = has.waiting
+      ? `${has.waiting} waiting to be pinned`
+      : has.servers ? `${has.servers} pinned, none waiting` : 'nothing to pin yet';
   }
   paintAcctHero();
 
@@ -7070,7 +7308,7 @@ for (const b of $('welcomeDlg').querySelectorAll('[data-provider]')) {
 $('welcomeServer').addEventListener('click', () => {
   shut($('welcomeDlg'));
   $('prefs').showModal();
-  showScreen('connection');
+  showScreen('accounts');
   refreshPrefs();
 });
 

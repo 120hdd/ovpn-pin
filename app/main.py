@@ -2406,6 +2406,22 @@ class Api:
         kind = self._settings.get('orbMotion')
         return kind if kind in self.ORB_MOTIONS else 'still'
 
+    def notify(self, text='', title=''):
+        """An error, shown as a Windows notification as well as in the
+        page's messages. The same words within half a minute are shown once:
+        a retry loop failing every few seconds should not be a stream of
+        pop-ups."""
+        text = str(text or '').strip()
+        if not text:
+            return {'ok': False}
+        now = time.time()
+        last = getattr(self, '_notified', None)
+        if last and last[0] == text and now - last[1] < 30:
+            return {'ok': True, 'shown': False}
+        self._notified = (text, now)
+        shown = bool(self._tray and self._tray.notify(text, title or f'{APP_NAME}: something went wrong'))
+        return {'ok': True, 'shown': shown}
+
     def setOrbMotion(self, kind='still'):
         """How the orb on the home screen moves; still, with a light passing
         over it, unless chosen otherwise."""
@@ -3495,6 +3511,19 @@ class Tray:
         if state == 'on' and since:
             text += f' · {elapsed(time.time() - since)}'
         return f'{APP_NAME} — {text}'
+
+    def notify(self, text, title=APP_NAME):
+        """A Windows notification from the tray icon. Returns whether one
+        was shown; with no icon (it failed to start) there is nowhere for it
+        to come from."""
+        icon = getattr(self, 'icon', None)
+        if not icon:
+            return False
+        try:
+            icon.notify(str(text)[:250], str(title)[:60])
+            return True
+        except Exception:
+            return False
 
     def set_state(self, state):
         self._state = state
