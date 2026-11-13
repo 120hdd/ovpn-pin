@@ -360,6 +360,9 @@ function openPicker() {
   $('searchMain').classList.remove('is-typed');
   state.cursor = 0;
   drawList('');
+  window.pywebview.api.sources().then((r) => {
+    if (r && r.ok) { state.sources = r; paintSourceHead(); }
+  }).catch(() => {});
   $('picker').showModal();
   slideSort();
   setTimeout(() => $('search').focus(), 30);
@@ -425,10 +428,13 @@ function drawList(query) {
     auto.type = 'button';
     auto.className = 'row row--auto' + (state.picked === 'auto' ? ' is-picked' : '');
     auto.dataset.code = 'auto';
+    const aura = document.createElement('span');
+    aura.className = 'cloth cloth--auto';
+    auto.append(aura);
     const autoIcon = document.createElement('span');
     autoIcon.className = 'row__auto-icon';
     autoIcon.setAttribute('aria-hidden', 'true');
-    autoIcon.textContent = '\u2726';
+    autoIcon.append(icon('#i-bolt', 'ico'));
     const copy = document.createElement('span');
     copy.className = 'row__copy';
     const name = document.createElement('span');
@@ -444,12 +450,13 @@ function drawList(query) {
   // What the list is and how many, as the first line of it - the phone's
   // "FASTEST FIRST 72". The count keeps its id: it is what the drive reads.
   const head = document.createElement('p');
-  head.className = 'listsplit listsplit--top';
-  head.textContent = q ? 'Matches ' : 'All locations ';
+  head.className = 'listsplit listsplit--top' + (q ? ' is-search' : '');
+  head.textContent = q ? 'Matches ' : (state.sortBy === 'load' ? 'Emptiest first ' : 'A–Z ');
   const tally = document.createElement('b');
   tally.id = 'listCount';
   head.append(tally);
   list.append(head);
+  paintTotals();
 
   let found = sortCountries(
     q ? state.fuse.search(q).map((r) => r.item) : state.countries);
@@ -563,8 +570,9 @@ function drawList(query) {
     // quarter of the row tinted the colour of a flag is a decoration that
     // reads as a state - and with a time, a load and a verdict now on the
     // same line, the line needs the room more than it needs the picture.
+    // The flag as cloth on the card's left edge, fading out to the right.
     const chip = document.createElement('span');
-    chip.className = via ? 'flag flag--dot' : 'flag';
+    chip.className = via ? 'flag flag--dot' : 'cloth';
     if (!via) chip.style.setProperty('--flag', flagUrl(c.code));
     row.append(chip);
 
@@ -614,27 +622,26 @@ function drawList(query) {
       // where and how many. Nothing in front before it has been asked,
       // because "untested" and "blocked" must not look alike.
       row.dataset.state = reachState(c);
+      // The counts and nothing else: no time and no city name on a country.
+      // Only a state worth stopping for leads the line.
       const cities = c.cityList || [];
-      const places = cities.length > 1 ? `${cities.length} cities`
-        : (cities[0] && cities[0].name) || '';
+      const places = cities.length > 1 ? `${cities.length} cities` : '';
       meta.textContent = '';
-      if (c.tested && !c.ok && c.tested >= c.count) {
+      if (state.testing === c.code) {
+        const lead = document.createElement('span');
+        lead.className = 'row__lead';
+        lead.dataset.level = 'work';
+        lead.textContent = 'testing…';
+        meta.append(lead);
+      } else if (c.tested && !c.ok && c.tested >= c.count) {
         const lead = document.createElement('span');
         lead.className = 'row__lead';
         lead.dataset.level = 'high';
         lead.textContent = 'Blocked here';
         meta.append(lead);
-      } else if (c.tested && c.ok && c.ping !== null && c.ping !== undefined) {
-        const dot = document.createElement('i');
-        dot.className = 'row__dot';
-        dot.dataset.level = pingLevel(c.ping);
-        const ms = document.createElement('b');
-        ms.textContent = msSaid(c.ping);
-        meta.append(dot, ms);
       }
-      // "11 relays" breaks before the number, never inside it, when the
-      // line has to wrap.
-      const rest = [places, `${c.count} relay${c.count === 1 ? '' : 's'}`]
+      // "11 servers" breaks before the number, never inside it.
+      const rest = [places, `${c.count} server${c.count === 1 ? '' : 's'}`]
         .filter(Boolean).map((s) => s.replace(/ /g, '\u00a0')).join(' \u00b7 ');
       meta.append((meta.childNodes.length ? ' \u00b7 ' : '') + rest);
       // Who runs these exits and what they offer, on a line of their own:
@@ -645,18 +652,6 @@ function drawList(query) {
       for (const k of Object.keys(by).filter((k) => by[k] > 0).sort()) {
         badges.append(providerTag(k, by[k], (c.byTested || {})[k] || 0,
                                   (c.byOk || {})[k] || 0, (c.byPing || {})[k]));
-      }
-      for (const [has, word, why, kind] of [
-        [cities.some((x) => x.gbps === 10), '10G', '10 Gbps link', 'fast'],
-        [cities.some((x) => x.p2p), 'P2P', 'P2P allowed', 'p2p'],
-      ]) {
-        if (!has) continue;
-        const m = document.createElement('span');
-        m.className = 'mark';
-        m.dataset.kind = kind;
-        m.textContent = word;
-        m.title = why;
-        badges.append(m);
       }
       copy.append(name, meta, badges);
     }
@@ -674,7 +669,7 @@ function drawList(query) {
       const opens = many || c.count > 1;
       row.append(railFor(code, opens ? (many ? 'expand' : 'exits') : null,
                          many ? state.openCities.has(c.code)
-                              : state.openExits === c.code));
+                              : state.openExits === c.code, false));
     } else if (!heads) {
       row.append(railFor(code, null));
     }
@@ -720,6 +715,15 @@ function drawList(query) {
 }
 
 function rows() { return Array.from($('list').querySelectorAll('.row')); }
+
+/* Beside the title: how many countries and servers the list holds. */
+function paintTotals() {
+  const list = state.countries || [];
+  const servers = list.reduce((n, c) => n + (c.count || 0), 0);
+  $('pickerTotals').textContent = list.length
+    ? `${list.length} countr${list.length === 1 ? 'y' : 'ies'} · ${servers} server${servers === 1 ? '' : 's'}`
+    : '';
+}
 
 function markCursor() {
   const all = rows();
@@ -6561,22 +6565,8 @@ function patchRow(file, rec) {
     if (sign) sign.dataset.state = ex.dataset.state;
   }
 
-  const country = canonCode(file.replace(/^\d+\.\d+s-/, '').slice(0, 2));
-  const row = document.querySelector(`.row[data-code="${country}"] .row__meta`);
-  if (!row) return;
-  if (rec.ms !== null && rec.ms !== undefined) {
-    const was = row.dataset.best ? Number(row.dataset.best) : null;
-    if (was === null || rec.ms < was) {
-      row.dataset.best = String(rec.ms);
-      const base = row.textContent.split(' · ')[0];
-      row.textContent = `${base} · ${msSaid(rec.ms)}`;
-      lit(row);
-    }
-  } else if (rec.ok === false && !row.dataset.best) {
-    const base = row.textContent.split(' · ')[0];
-    row.textContent = `${base} · no answer`;
-    lit(row);
-  }
+  // Countries carry no time in the quiet list; their cities and servers
+  // say how fast once the run is over.
 }
 
 /* A number that has just changed, marked for as long as it takes to notice.
@@ -6779,13 +6769,19 @@ async function toggleExits(code, after) {
     // "Madrid · es-mad" at least says what the six have in common, and the
     // address beside it is what tells them apart.
     const short = (x.host || x.file).split('.')[0] || x.host;
-    const where = x.nick ? `${x.cityName} ${x.nick}` : x.cityName;
+    // The city alone: nicknames are left out of the quiet list.
+    const where = x.cityName;
     // The box's own name only when it distinguishes one row from another.
     // Surfshark pins several addresses to one host, so a column of them read
     // "Jakarta - id-jak" eight times over: the city said eight times, and
     // the address - the only thing that differed - crowded to the edge.
-    name.textContent = (where && shared) ? where
+    // The words in a span of their own, so a long place gives way with an
+    // ellipsis and the server's number after it is never the part cut off.
+    const words = document.createElement('span');
+    words.className = 'exit__where';
+    words.textContent = (where && shared) ? where
       : where && where !== short ? where : short;
+    name.append(words);
     // The server's own number tells two exits in one city apart: ar-008.
     const num = serverNumber(x.host || x.file);
     if (num && where) {
@@ -6817,7 +6813,8 @@ async function toggleExits(code, after) {
       said_.append(bubble);
     }
 
-    row.append(sign, name, meta, said_);
+    void meta;   // the address is not shown in the quiet list
+    row.append(sign, name, said_, starFor(`file:${x.file}`));
     box.append(row);
   }
   after.insertAdjacentElement('afterend', box);
@@ -6926,7 +6923,13 @@ async function toggleFavourite(code) {
   const added = r.codes.includes(code) && !state.favourites.includes(code);
   state.favourites = r.codes;
   $('list').dataset.key = '';
+  const wasOpen = state.openExits;
   drawList($('search').value.trim());
+  if (wasOpen) {
+    state.openExits = null;
+    const holder = document.querySelector(`[data-exits="${CSS.escape(wasOpen)}"]`);
+    if (holder) await toggleExits(wasOpen, holder.closest('.row'));
+  }
   // Starring moves the row to the top of the list, which is a redraw - so
   // the row you pressed is gone and a new one is somewhere else. The pop is
   // what carries the eye to it; without it the list simply changes shape and
@@ -7001,11 +7004,14 @@ function expander(kind, code, on) {
   svg.setAttribute('class', 'ico expand__ico');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
-  // A chevron that turns over when the row is open, as on the phone.
-  const path = document.createElementNS(NS, 'path');
-  path.setAttribute('class', 'expand__chev');
-  path.setAttribute('d', 'M6 9l6 6 6-6');
-  svg.append(path);
+  // A plus that folds into a minus when the row is open.
+  const across = document.createElementNS(NS, 'path');
+  across.setAttribute('class', 'expand__h');
+  across.setAttribute('d', 'M5 12h14');
+  const up = document.createElementNS(NS, 'path');
+  up.setAttribute('class', 'expand__v');
+  up.setAttribute('d', 'M12 5v14');
+  svg.append(across, up);
   el.append(svg);
   return el;
 }
@@ -7019,11 +7025,13 @@ function expander(kind, code, on) {
    mouse. The track groups them, the provider mark stays outside it because
    it says who rather than offering to do anything, and each control gets a
    real target with its own colour under it. */
-function railFor(code, kind, on) {
+function railFor(code, kind, on, star = true) {
   const rail = document.createElement('span');
   rail.className = 'rail';
-  rail.append(testMark(code), starFor(code),
-              kind ? expander(kind, code, on) : slot());
+  rail.append(testMark(code));
+  // Countries have no star; their cities and servers do.
+  if (star) rail.append(starFor(code));
+  rail.append(kind ? expander(kind, code, on) : slot());
   return rail;
 }
 
@@ -7068,7 +7076,7 @@ function buildCity(c, city, via) {
   const meta = document.createElement('span');
   meta.className = 'row__meta';
   const n = via ? (city.by || {})[via] || 0 : city.count;
-  const bits = [`${n} relay${n === 1 ? '' : 's'}`];
+  const bits = [`${n} server${n === 1 ? '' : 's'}`];
   // The load down here, the time on the right: the time is what picks a
   // city, so it is the number that stands out.
   if (city.load !== null && city.load !== undefined) bits.push(`${loadSaid(city.load)} load`);
@@ -7089,7 +7097,7 @@ function buildCity(c, city, via) {
   }
   // The nickname after the name, where it is the part of the line that can
   // go without anyone missing it.
-  if (nick) name.append(' ', nick);
+  void nick;   // the quiet list leaves Windscribe's nicknames out
 
   // The phone's second line: whose relays, 10G and P2P, then the count and
   // the load - so the name line keeps its room for the name and the time.
@@ -7098,18 +7106,6 @@ function buildCity(c, city, via) {
     // A city's own numbers are not split per provider, so the sign says
     // how many are there and leaves the verdict to the country's.
     lead.push(providerTag(key, city.by[key], 0, 0, null));
-  }
-  for (const [has, word, why, kind] of [
-    [city.gbps === 10, '10G', '10 Gbps link', 'fast'],
-    [city.p2p, 'P2P', 'P2P allowed here', 'p2p'],
-  ]) {
-    if (!has) continue;
-    const m = document.createElement('span');
-    m.className = 'mark';
-    m.dataset.kind = kind;
-    m.textContent = word;
-    m.title = why;
-    lead.push(m);
   }
   const count = document.createElement('span');
   count.className = 'row__count';
@@ -7126,8 +7122,13 @@ function paintSort() {
   for (const b of $('sortBy').querySelectorAll('.pair__opt')) {
     b.setAttribute('aria-selected', String(b.dataset.sort === (state.sortBy || 'name')));
   }
+  $('sortWord').textContent = state.sortBy === 'load' ? 'Load' : 'A–Z';
   slideSort();
 }
+$('sortToggle').addEventListener('click', () => {
+  const next = state.sortBy === 'load' ? 'name' : 'load';
+  $('sortBy').querySelector(`[data-sort="${next}"]`).click();
+});
 
 /* The lit backing, under whichever icon is chosen. Without this the pill
    stayed 0 wide at the left edge and never showed at all, which left three
@@ -7461,7 +7462,24 @@ function paintSourceHead() {
   // look on is how somebody comes to wonder where three hundred locations
   // went.
   $('sourcePick').dataset.narrow = (s.source && s.source !== 'all') ? '1' : '0';
+  const rows = s.rows || [];
+  const here = s.source || 'all';
+  for (const tab of document.querySelectorAll('#srcTabs [data-source]')) {
+    const r = rows.find((x) => x.key === tab.dataset.source);
+    tab.querySelector('i').textContent = r ? String(r.count) : '0';
+    tab.disabled = !r;
+    tab.setAttribute('aria-selected', String(tab.dataset.source === here));
+  }
+  const TABS = ['all', 'pinned', 'starred'];
+  const extra = rows.some((x) => !TABS.includes(x.key));
+  $('sourcePick').hidden = !extra;
+  $('sourcePick').dataset.on = String(!TABS.includes(here));
 }
+$('srcTabs').addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-source]');
+  if (!tab || tab.disabled || tab.getAttribute('aria-selected') === 'true') return;
+  useSource(tab.dataset.source);
+});
 
 async function openSource() {
   const r = await window.pywebview.api.sources();

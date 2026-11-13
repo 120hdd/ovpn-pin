@@ -328,7 +328,8 @@
   <header class="sheet__top">
     <span class="sheet__heading">
       <span class="sheet__kicker">RELAY NETWORK</span>
-      <span class="sheet__title">Choose an exit</span>
+      <span class="sheet__title">Locations</span>
+      <span class="sheet__count" id="pickerTotals"></span>
     </span>
     <button class="icon" id="pickerClose" type="button" aria-label="Close">
       <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
@@ -376,7 +377,25 @@
          moment rather than about the exits. -->
     <!-- Answering-first sits underneath all three: a blocked exit is not a
          good answer to "sort by name" either. -->
-    <div class="pair pair--sort" id="sortBy" role="tablist">
+    <!-- What the list shows, as tabs with what each holds. The same pools the
+         old "Everything" menu chose between; any other pool (verified, a
+         site's) is behind the small button at their end. -->
+    <div class="ltabs" id="srcTabs" role="tablist">
+      <button class="ltabs__tab" type="button" role="tab" data-source="all">All<i></i></button>
+      <button class="ltabs__tab" type="button" role="tab" data-source="pinned">Pinned<i></i></button>
+      <button class="ltabs__tab" type="button" role="tab" data-source="starred">Starred<i></i></button>
+      <button class="ltabs__more" id="sourcePick" type="button" aria-haspopup="dialog"
+              aria-label="Other lists" title="Other lists" hidden>
+        <span id="sourceName" hidden>All locations</span>
+        <svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg>
+      </button>
+    </div>
+    <!-- One button for the order: pressed, it switches A-Z and Load. -->
+    <button class="lsort" id="sortToggle" type="button" title="Change the order">
+      <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span id="sortWord">A–Z</span>
+    </button>
+    <div class="pair pair--sort" id="sortBy" role="tablist" hidden>
       <!-- The phone's chips: each one an icon and the word, so a sort always
            says what it is. -->
       <button class="pair__opt" type="button" data-sort="load" role="tab"
@@ -389,13 +408,6 @@
       </button>
       <i class="pair__slide" aria-hidden="true"></i>
     </div>
-    <!-- Where the exits come from, as a chip at the end of the sorts - the
-         phone's "Everything". The count is the list's first line now. -->
-    <button class="listhead listhead--pick" id="sourcePick" type="button"
-            aria-haspopup="dialog">
-      <span id="sourceName">All locations</span>
-      <svg class="listhead__chev ico ico--sm" aria-hidden="true"><use href="#i-chev-down"/></svg>
-    </button>
     <i class="reach__bar" id="reachBar" aria-hidden="true"></i>
   </div>
   <!-- How a test is going, and what it found. Empty, and gone, until there

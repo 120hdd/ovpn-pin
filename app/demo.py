@@ -250,7 +250,7 @@ def _install_providers(surfshark, windscribe):
             for i in (1, 2, 3):
                 out.append({'country': country, 'city': nick, 'code': city,
                             'hostname': f'{country}-{i:03d}.totallyacdn.com',
-                            'nick': nick, 'load': random.randint(5, 80),
+                            'nick': '', 'load': random.randint(5, 80),
                             'gbps': 10 if i == 1 else 1, 'p2p': True,
                             'premium': country not in ('de', 'nl', 'fr', 'gb', 'us', 'ca', 'ch', 'tr', 'ro', 'no'),
                             'health': random.randint(5, 80)})
