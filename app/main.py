@@ -62,11 +62,11 @@ if '--ui-drive' in sys.argv:
 # A packaged app keeps its executable and scripts read-only. Import the
 # shipped starter files and any state left by older portable builds before
 # engine, accounts and the worker resolve their paths.
-if paths.FROZEN and '--ui-drive' not in sys.argv:
+if paths.FROZEN and not paths.DEMO and '--ui-drive' not in sys.argv:
     paths.prepare_data()
 
 APP_ID = 'ovpnpin.relay'
-APP_NAME = 'Relay'
+APP_NAME = 'Relay Demo' if paths.DEMO else 'Relay'
 
 
 def run_as_worker():
@@ -439,6 +439,9 @@ import countries                                             # noqa: E402
 import uishot                                                # noqa: E402
 import vdesk                                                 # noqa: E402
 import surfshark                                             # noqa: E402
+if paths.DEMO:
+    import demo                                              # noqa: E402
+    demo.install()
 import windscribe                                            # noqa: E402
 from engine import Engine                                    # noqa: E402
 
@@ -717,7 +720,8 @@ class Api:
                           f'\n{paths.APP_DIR}'),
                 'places': {'app': paths.APP_DIR, 'data': paths.DATA_DIR,
                            'log': os.path.join(paths.STATE_DIR, 'proxy.log')},
-                'failover': self._failover()}
+                'failover': self._failover(),
+                'demo': paths.DEMO}
 
     def info(self):
         """Everything the settings sheet needs, re-read rather than cached -
@@ -4921,6 +4925,8 @@ def main():
         print(f'{APP_NAME} is already running; brought it to the front.')
         return
 
+    if paths.DEMO:
+        demo.install_api(Api, accounts)
     api = Api()
     undo = install_safety(api)
 

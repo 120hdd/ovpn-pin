@@ -435,6 +435,36 @@ def audit_public_output(out):
         raise RuntimeError('Public starter contains credentials: ' + ', '.join(unsafe))
 
 
+DEMO_NAME = 'RelayDemo'
+# Never copied into the demo: anything that is somebody's data rather than
+# part of the program. The demo keeps its own under LocalAppData\RelayDemo.
+DEMO_SKIP = {'.ovpn-auth', '.windscribe-auth', '.env', '.state', 'servers',
+             'pinned', 'configs', 'windscribe', 'dropped', 'accounts.json',
+             'settings.json'}
+
+
+def make_demo(out):
+    """dist/RelayDemo: the same program, started as the demo by the
+    demo.flag file beside it (see paths.DEMO and demo.py). Its exe is named
+    apart so the two are never mistaken for one another."""
+    dest = os.path.join(DIST, DEMO_NAME)
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    for name in os.listdir(out):
+        if name in DEMO_SKIP:
+            continue
+        src = os.path.join(out, name)
+        target = os.path.join(dest, f'{DEMO_NAME}.exe' if name == f'{NAME}.exe' else name)
+        if os.path.isdir(src):
+            shutil.copytree(src, target)
+        else:
+            shutil.copy2(src, target)
+    with open(os.path.join(dest, 'demo.flag'), 'w', encoding='utf-8') as f:
+        f.write('This copy is the demo: made-up accounts and servers, and it '
+                'never changes Windows settings.\n')
+    return os.path.join(dest, f'{DEMO_NAME}.exe')
+
+
 def make_shortcut(target, folder, name, icon=None):
     """A .lnk via PowerShell, so there is nothing to install to make one."""
     link = os.path.join(folder, f'{name}.lnk')
@@ -557,6 +587,7 @@ def main():
         '--hidden-import', 'paths',
         '--hidden-import', 'sweep',
         '--hidden-import', 'pin',
+        '--hidden-import', 'demo',
         # Named like the rest of them. main.py imports it, but every
         # local module here is declared rather than discovered, and one
         # that is not is a build that runs and a window that cannot
@@ -736,6 +767,14 @@ def main():
         link = make_shortcut(
             exe, os.path.join(os.path.expanduser('~'), 'Desktop'),
             NAME, shortcut_icon)
+        demo_exe = make_demo(out)
+        demo_link = make_shortcut(
+            demo_exe, os.path.join(os.path.expanduser('~'), 'Desktop'),
+            'Relay Demo', shortcut_icon and os.path.join(
+                os.path.dirname(demo_exe), os.path.basename(shortcut_icon)))
+        print(f'   demo      {demo_exe}')
+        if demo_link:
+            print(f'   shortcut  {demo_link}')
 
     print()
     print('done.')

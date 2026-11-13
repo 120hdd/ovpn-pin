@@ -3312,6 +3312,9 @@ window.onExportDone = (d) => sharePane.done(d);
 /* ---------------------------------------------------------------- prefs */
 
 function paintPrefs(info) {
+  // The demo copy says so, on the bar, and offers its made-up accounts.
+  state.demo = !!info.demo;
+  document.documentElement.dataset.demo = state.demo ? '1' : '0';
   $('sysProxy').setAttribute('aria-checked', String(state.systemProxy));
   if (info.orbMotion) state.orbMotion = info.orbMotion;
   paintOrbMotion();
@@ -5647,12 +5650,45 @@ async function acctRefresh() {
 
 /* -- adding one -------------------------------------------------------- */
 
+async function paintDemoAccounts() {
+  const box = $('acctDemo');
+  box.hidden = !state.demo;
+  if (!state.demo) return;
+  if (!state.demoAccounts) {
+    const r = await window.pywebview.api.demoAccounts();
+    state.demoAccounts = (r && r.accounts) || [];
+  }
+  const list = $('acctDemoList');
+  list.textContent = '';
+  for (const a of state.demoAccounts) {
+    const taken = acct.rows.some((r) => r.provider === acct.provider
+      && (r.username || '').toLowerCase() === a.user);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'addacct__demobtn';
+    b.disabled = taken;
+    const name = document.createElement('b');
+    name.textContent = a.label;
+    const say = document.createElement('small');
+    say.textContent = taken ? 'already added' : a.say;
+    b.append(name, say);
+    b.addEventListener('click', () => {
+      $('acctUser').value = a.user;
+      $('acctPass').value = 'demo';
+      $('acctLabel').value = a.label;
+      $('acctSave').click();
+    });
+    list.append(b);
+  }
+}
+
 function acctShowForm(on) {
   const dlg = $('acctDlg');
   if (!on) {
     shut(dlg);
     return;
   }
+  paintDemoAccounts();
   $('acctUser').value = '';
   $('acctPass').value = '';
   $('acctTwo').value = '';
@@ -6027,6 +6063,7 @@ function showScreen(slug) {
   const note = $('useSaid');
   note.dataset.needs = '';
   said(note, '');
+  said($('acctSaid'), '');
 }
 
 function showSettingsMenu() {

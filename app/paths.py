@@ -40,6 +40,15 @@ else:
     DATA_DIR = os.path.dirname(APP_DIR)
     PROXY_PY = os.path.join(DATA_DIR, 'core', 'ovpn-proxy.py')
 
+# The demo copy: the same app with stand-ins for everything that leaves the
+# machine (see demo.py), and a data folder of its own so the real copy's
+# accounts and settings are never read or written by it.
+DEMO = ('--demo' in sys.argv
+        or os.path.isfile(os.path.join(APP_DIR, 'demo.flag')))
+if DEMO:
+    DATA_DIR = (os.path.join(os.path.dirname(DATA_DIR), 'RelayDemo') if FROZEN
+                else os.path.join(DATA_DIR, '.demo'))
+
 UI_DIR = os.path.join(RES_DIR, 'ui')
 ICON = os.path.join(RES_DIR, 'assets', 'app.ico')
 ICON_PNG = os.path.join(RES_DIR, 'assets', 'app.png')
