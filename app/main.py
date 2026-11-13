@@ -249,11 +249,6 @@ def run_selftest():
            'pinSource': pin.source_dir(),
            'pinSourceCount': len(sweep.configs_in(pin.source_dir())),
            'pinOut': pin.out_dir(),
-           # And the tunnel. Named here because "no tunnel client found" in
-           # the window is a sentence about this machine, and this is where
-           # questions about what a copy can see get answered.
-           'tunnelClient': paths.gost_exe(),
-           'tunnelInstaller': os.path.isfile(paths.INSTALLER),
            # What would bring up the adapter in tunnel mode.
            'tunEngine': paths.singbox_exe(),
            # The Iran preset split tunnelling reads; zeros mean lists/ was
@@ -443,9 +438,7 @@ import engine                                                # noqa: E402
 import pin                                                   # noqa: E402
 import sweep                                                 # noqa: E402
 import tun                                                   # noqa: E402
-import tunnel                                                # noqa: E402
 import split                                                 # noqa: E402
-import export                                                # noqa: E402
 import webview                                               # noqa: E402
 import winproxy                                              # noqa: E402
 import winwindow                                             # noqa: E402
@@ -507,8 +500,6 @@ class Api:
         # One reachability test at a time. It is eight connections wide
         # already; two of them racing would measure each other.
         self._testing = False
-        self._tunnel = None
-        self._tunnel_key = None
         # Set once the tray exists: leaving for good is one action, wherever
         # it is asked for.
         self._quit = None
@@ -717,7 +708,6 @@ class Api:
                 'tunReady': tun.available(),
                 'elevated': tun.is_admin(),
                 'split': split.clean(self._settings.get('split'))[0],
-                'export': self._export_ready(),
                 'splitLists': split.iran_counts(),
                 'port': self._engine.port,
                 'defaultPort': engine.DEFAULT_PORT,
@@ -735,9 +725,6 @@ class Api:
                 'onClose': self._settings.get('onClose', ''),
                 'theme': self._settings.get('theme', 'midnight'),
                 'introSeen': bool(self._settings.get('introSeen')),
-                'tunnelReady': bool(self._settings.get('tunnelDomain')
-                                    and self._settings.get('tunnelPassword')),
-                'mode': self._settings.get('mode', 'surfshark'),
                 'hasCredentials': self._has_credentials(),
                 'username': self._engine.username(),
                 'version': app_version(),
@@ -1179,8 +1166,7 @@ class Api:
                 'runtimebroker.exe', 'dllhost.exe', 'tasklist.exe',
                 'searchindexer.exe', 'spoolsv.exe', 'memory compression',
                 'secure system', 'lsaiso.exe', 'wmiprvse.exe', 'audiodg.exe',
-                os.path.basename(sys.executable).lower(), 'sing-box.exe',
-                'gost.exe'}
+                os.path.basename(sys.executable).lower(), 'sing-box.exe'}
         names = set()
         for line in out.splitlines():
             name = line.split('","', 1)[0].strip('"').lower()
@@ -2161,13 +2147,13 @@ class Api:
     def quickTest(self):
         """Time one exit per country, gently: six at a time, a short wait.
 
-        Only with the tunnel down. Through it, every exit would be timed from
-        wherever the tunnel comes out, which says nothing about this line.
+        Only while disconnected. Through a connection, every exit would be
+        timed from wherever it comes out, which says nothing about this line.
         """
         if self._engine.running():
             return {'ok': False,
-                    'error': "Disconnect first: through the tunnel, the "
-                             "times would be the tunnel's."}
+                    'error': "Disconnect first: through a connection, the "
+                             "times would be the connection's."}
         return self.testReach('quick')
 
     def setAutoQuick(self, on=True):
@@ -2563,409 +2549,6 @@ class Api:
         self._retray()
         return {'ok': True}
 
-    # -- the tunnel of your own -------------------------------------------
-
-    def _tunnel_client(self):
-        """The gost client, built from what the installer printed.
-
-        Rebuilt whenever the settings change rather than held: the domain and
-        the passwords are the whole of its identity, and an object still
-        holding the old ones is the kind of thing that fails a long way from
-        where it was caused.
-        """
-        st = self._settings
-        exe = paths.gost_exe()
-        if not exe:
-            raise RuntimeError('no-client')
-        if not st.get('tunnelDomain'):
-            raise RuntimeError('not-set-up')
-        ss = self._tunnel_ss()
-        want = (exe, st.get('tunnelDomain'), st.get('tunnelPassword', ''),
-                st.get('tunnelApiPassword', ''),
-                json.dumps(ss, sort_keys=True) if ss else '',
-                st.get('tunnelPin', ''), self._tunnel_port())
-        if not self._tunnel or self._tunnel_key != want:
-            if self._tunnel and self._tunnel_key and self._tunnel_key[4] != want[4]:
-                # The way in changed under a running client. Its config is
-                # the old one, and start() only writes a new one when nothing
-                # is listening - so it has to go before the new one can come.
-                try:
-                    self._tunnel.stop()
-                except Exception:
-                    pass
-            self._tunnel = tunnel.Tunnel(
-                exe=exe, workdir=paths.TUNNEL_STATE, domain=want[1],
-                password=want[2], api_password=want[3], ss=ss,
-                expected_pin=want[5], port=want[6])
-            self._tunnel_key = want
-        return self._tunnel
-
-    def _tunnel_port(self):
-        """Where the server's TLS answers: what its key said, else 443."""
-        port = self._settings.get('tunnelPort')
-        return port if isinstance(port, int) and 0 < port < 65536 else 443
-
-    def _tunnel_ss(self):
-        """The Shadowsocks settings, when that is the chosen way in."""
-        st = self._settings
-        ss = st.get('tunnelSs')
-        if st.get('tunnelTransport') == 'ss' and isinstance(ss, dict):
-            return ss
-        return None
-
-    def tunnelPlan(self):
-        """What the settings pane draws. The passwords go back as whether
-        they are set, never as themselves - the page has no use for them and
-        a screenshot of the settings sheet should not be a leak."""
-        st = self._settings
-        client = None
-        try:
-            client = self._tunnel_client()
-        except RuntimeError:
-            pass
-        return {
-            'mode': st.get('mode', 'surfshark'),
-            'domain': st.get('tunnelDomain', ''),
-            'port': self._tunnel_port(),
-            'hasPassword': bool(st.get('tunnelPassword')),
-            'hasApiPassword': bool(st.get('tunnelApiPassword')),
-            'hasClient': bool(paths.gost_exe()),
-            'running': bool(client and client.listening()),
-            'edges': client.edges() if client else [],
-            'isAddress': tunnel.is_address(st.get('tunnelDomain', '')),
-            'pin': client.pin() if client else '',
-            # The way in: through Cloudflare (or the address) over a
-            # WebSocket, or straight to the address over Shadowsocks. The
-            # second is only offered once a key has said the server has it.
-            'transport': 'ss' if self._tunnel_ss() else 'ws',
-            'hasSs': isinstance(st.get('tunnelSs'), dict),
-            'ssPort': (st.get('tunnelSs') or {}).get('port'),
-        }
-
-    def importKey(self, text):
-        """Set the whole tunnel up from the key the installer printed.
-
-        Everything is replaced - server, both passwords, pin, Shadowsocks -
-        because a key is one server's complete description, and mixing half
-        of it with what was there before would be a server that exists
-        nowhere. Shadowsocks becomes the way in when the key offers it: it is
-        straight to the address, the quicker of the two when the address is
-        reachable.
-        """
-        try:
-            key = tunnel.parse_key(text)
-        except ValueError as e:
-            return {'ok': False, 'error': str(e)}
-        refused = self._tunnel_busy()
-        if refused:
-            return refused
-        self._stop_tunnel_client()
-        st = self._settings
-        st['tunnelDomain'] = key['host']
-        st['tunnelPassword'] = key['password']
-        st['tunnelApiPassword'] = key['api_password']
-        st['tunnelPin'] = key['pin']
-        # Kept only when it is not 443, so a key without one puts an earlier
-        # server's port back to the default rather than inheriting it.
-        if key['port'] != 443:
-            st['tunnelPort'] = key['port']
-        else:
-            st.pop('tunnelPort', None)
-        if key['ss']:
-            st['tunnelSs'] = key['ss']
-            st['tunnelTransport'] = 'ss'
-        else:
-            st.pop('tunnelSs', None)
-            st['tunnelTransport'] = 'ws'
-        if key['export']:
-            st['tunnelExport'] = key['export']
-        else:
-            st.pop('tunnelExport', None)
-        # Links made for another server, or for this one set up again with
-        # a new id, are links to nothing.
-        st.pop('exportLast', None)
-        save_settings(st)
-        self._tunnel = None
-        # Forgotten on purpose even when the host is unchanged: a server set
-        # up again has a new certificate, and the key's pin is the authority.
-        try:
-            self._tunnel_client().forget_cert()
-        except RuntimeError:
-            pass
-        return {'ok': True, **self.tunnelPlan()}
-
-    def setTunnelTransport(self, transport):
-        """WebSocket or Shadowsocks, for a server whose key offered both."""
-        if transport not in ('ws', 'ss'):
-            return {'ok': False, 'error': 'unknown way in'}
-        if transport == 'ss' and not isinstance(self._settings.get('tunnelSs'), dict):
-            return {'ok': False, 'error': 'this server has no Shadowsocks '
-                                          'settings - paste its key first'}
-        if transport == ('ss' if self._tunnel_ss() else 'ws'):
-            return {'ok': True, **self.tunnelPlan()}
-        refused = self._tunnel_busy()
-        if refused:
-            return refused
-        self._stop_tunnel_client()
-        self._settings['tunnelTransport'] = transport
-        save_settings(self._settings)
-        return {'ok': True, **self.tunnelPlan()}
-
-    def _tunnel_busy(self):
-        """A refusal when the tunnel is carrying the connection right now.
-
-        Changing the way in rewrites and restarts the client underneath it,
-        which would drop the connection without the window knowing why."""
-        if self._engine.running() and self._settings.get('mode') in ('single', 'multi'):
-            return {'ok': False, 'error': 'Disconnect first - the tunnel is '
-                                          'carrying the connection right now.'}
-        return None
-
-    def _stop_tunnel_client(self):
-        """Stop the client, whichever window started it, so the next start
-        writes a configuration for the new way in rather than reusing one
-        left listening with the old."""
-        try:
-            self._tunnel_client().stop()
-        except Exception:
-            pass
-        self._tunnel = None
-
-    def _ensure_tunnel_passwords(self):
-        """The two passwords, made here when there are none yet. The install
-        command carries them to the server, so this window already holds what
-        the server will ask for and nothing has to be copied back."""
-        changed = False
-        for key in ('tunnelPassword', 'tunnelApiPassword'):
-            if not self._settings.get(key):
-                self._settings[key] = secrets.token_urlsafe(15)
-                changed = True
-        if changed:
-            save_settings(self._settings)
-            self._tunnel = None
-
-    def installCommand(self, domain=None):
-        """The lines to paste on the server: install, status and uninstall.
-
-        Install is one line that carries the installer inside itself - base64,
-        because nothing hosts it - and runs it with this window's own
-        passwords, made now if there are none. Once it has run there is only
-        Test left to press. A leading space keeps it out of the server's shell
-        history (Ubuntu's bash ignores lines that start with one).
-
-        No provider account goes in it. Server + exit sends the picked
-        location's own credential through the API each time it connects.
-        """
-        try:
-            with open(paths.INSTALLER, 'rb') as f:
-                blob = base64.b64encode(f.read()).decode()
-        except OSError as e:
-            return {'ok': False, 'error': f'the installer is missing: {e}'}
-        host = (domain or self._settings.get('tunnelDomain') or '').strip()
-        if not host:
-            return {'ok': False, 'error': "type the server's IP or domain first"}
-        if host != self._settings.get('tunnelDomain'):
-            self.saveTunnel(domain=host)
-        self._ensure_tunnel_passwords()
-        pw = self._settings['tunnelPassword']
-        api = self._settings['tunnelApiPassword']
-        return {'ok': True,
-                'command': " mkdir -p /opt/relay && echo '" + blob + "' | base64 -d "
-                           "> /opt/relay/install-server.sh && bash "
-                           f"/opt/relay/install-server.sh {host} "
-                           f"--password '{pw}' --api-password '{api}'",
-                'status': "systemctl --no-pager --lines=0 status gost sing-box nginx"
-                          " | grep -E '^. |Active:'; ss -lnt | grep -E "
-                          "':443 |:838[89] |127.0.0.1:(1000[0-3]|18080) '",
-                'uninstall': "systemctl disable --now gost sing-box;"
-                             " rm -f /etc/systemd/system/gost.service"
-                             " /etc/systemd/system/sing-box.service"
-                             " /usr/local/bin/gost /usr/local/bin/sing-box"
-                             f" /etc/nginx/sites-enabled/relay-{host}.conf"
-                             f" /etc/nginx/sites-available/relay-{host}.conf;"
-                             " rm -rf /etc/gost /etc/sing-box /etc/relay /opt/relay;"
-                             " systemctl daemon-reload; systemctl reload nginx"}
-
-    def saveTunnel(self, domain=None, password=None, apiPassword=None):
-        """Keep what was typed. Blank means unchanged, not cleared: the page
-        never sends the passwords back, so treating empty as "erase" would
-        wipe them every time the domain was edited."""
-        if domain is not None:
-            if domain.strip() != self._settings.get('tunnelDomain', ''):
-                # A new server: the certificate kept for the old one is not
-                # this one's, and would only make it refuse.
-                try:
-                    self._tunnel_client().forget_cert()
-                except RuntimeError:
-                    pass
-                # And what a key said about the old one - its Shadowsocks,
-                # its exported locations - is not true of the new one.
-                for name in ('tunnelSs', 'tunnelExport', 'exportLast',
-                             'tunnelPort'):
-                    self._settings.pop(name, None)
-                self._settings['tunnelTransport'] = 'ws'
-            self._settings['tunnelDomain'] = domain.strip()
-        if password:
-            self._settings['tunnelPassword'] = password.strip()
-        if apiPassword:
-            self._settings['tunnelApiPassword'] = apiPassword.strip()
-        save_settings(self._settings)
-        self._tunnel = None
-        return self.tunnelPlan()
-
-    def setMode(self, mode):
-        if mode not in ('surfshark', 'single', 'multi'):
-            return {'ok': False, 'error': 'unknown-mode'}
-        self._settings['mode'] = mode
-        save_settings(self._settings)
-        return {'ok': True, 'mode': mode}
-
-    def testTunnel(self):
-        """Carry something through it, rather than checking that a port is open.
-
-        Three answers in one: the client runs, the far end is reachable and
-        takes the API password, and traffic actually comes out the other side.
-        The last is the one a port check misses - restart the server under a
-        multiplexed session and what is left answers the connection and then
-        503s everything, which looks exactly like a healthy tunnel from here.
-
-        A wedged session is worth recovering from rather than reporting, so
-        the client is restarted once and asked again. Once, and then it is
-        told to you: a Test button that retries forever is a Test button that
-        never finishes.
-
-        Past that there is one more thing worth trying, because there is one
-        more thing that is worth telling apart. A restart does not help when
-        the CDN address the domain resolves to has been filtered, and from
-        in here that failure is indistinguishable from a dead server - both
-        are a 503. So the third attempt asks which it is before acting, and
-        only goes looking for another address when that is the answer. The
-        other verdicts are reported rather than worked around: a scan cannot
-        fix a server that is down, and running one anyway would spend the
-        time and then blame the wrong thing.
-        """
-        try:
-            client = self._tunnel_client()
-            if client.ss:
-                return self._test_ss(client)
-            by_address = tunnel.is_address(client.domain)
-            if by_address:
-                # Taken the first time, then required: a server showing
-                # another certificate is refused here, before gost is.
-                try:
-                    client.ensure_cert()
-                    client.check_cert()
-                except tunnel.PinChanged as e:
-                    return {'ok': False, 'error': str(e), 'verdict': 'pin-changed'}
-                except OSError as e:
-                    return {'ok': False, 'verdict': 'unreachable',
-                            'error': f'{client.domain} did not answer on '
-                                     f'{client.port}: {e}'}
-            client.start()
-            seen, restarted, found = None, False, []
-            try:
-                seen = client.probe()
-            except Exception:
-                restarted = True
-                try:
-                    client.restart()
-                    seen = client.probe()
-                except Exception as e:
-                    if by_address:
-                        # No edges to look for: the address is the one way in.
-                        return {'ok': False, 'restarted': True,
-                                'error': f'{client.domain} answered but carried '
-                                         f'nothing: {str(e)[:160]}',
-                                'running': client.listening()}
-                    verdict, why = client.diagnose()
-                    if verdict not in ('edges-blocked', 'wrong-zone'):
-                        return {'ok': False, 'error': why, 'verdict': verdict,
-                                'restarted': True,
-                                'running': client.listening()}
-                    found, tally = client.rescan()
-                    if not found:
-                        return {'ok': False, 'verdict': 'no-way-in',
-                                'restarted': True,
-                                'error': f'none of the {sum(tally.values())} '
-                                         'addresses tried could reach your '
-                                         'server - it looks like the domain '
-                                         'is being filtered rather than the '
-                                         'address',
-                                'running': client.listening()}
-                    try:
-                        seen = client.probe()
-                    except Exception as e:
-                        return {'ok': False, 'verdict': 'still-down',
-                                'repaired': found, 'restarted': True,
-                                'error': f'found a way in at {found[0]} and '
-                                         f'the tunnel still will not carry '
-                                         f'anything: {str(e)[:120]}',
-                                'running': client.listening()}
-            return {'ok': True, 'exit': client.current_exit(),
-                    'seen': seen, 'restarted': restarted,
-                    'repaired': found, 'edges': client.edges(),
-                    'running': client.listening()}
-        except RuntimeError as e:
-            return {'ok': False, 'error': str(e)}
-        except Exception as e:
-            return {'ok': False, 'error': str(e)[:200]}
-
-    def _test_ss(self, client):
-        """Test, for a server reached straight over Shadowsocks.
-
-        Simpler than the WebSocket's, because there is less in the way: no
-        edges to go looking for and no certificate on the way in. What is
-        left to tell apart is a stale client - restarted once - and a server
-        whose port does not carry. The exit the server is set to is asked
-        through its API, which is the one place a certificate is still
-        involved; not getting an answer there is said, not fatal.
-        """
-        client.start()
-        restarted = False
-        try:
-            seen = client.probe()
-        except Exception:
-            restarted = True
-            try:
-                client.restart()
-                seen = client.probe()
-            except Exception as e:
-                return {'ok': False, 'restarted': True,
-                        'running': client.listening(),
-                        'error': f'{client.domain}:{client.ss["port"]} did not '
-                                 f'carry anything over Shadowsocks: '
-                                 f'{str(e)[:140]}'}
-        try:
-            exit_ = client.current_exit()
-        except Exception:
-            exit_ = ''
-        return {'ok': True, 'exit': exit_, 'seen': seen,
-                'restarted': restarted, 'repaired': [], 'edges': [],
-                'running': client.listening()}
-
-    def rescanEdges(self):
-        """Look for a way in now, whatever state the tunnel is in.
-
-        The same repair testTunnel reaches for on its own, on a button, for
-        when somebody would rather force it than argue with a symptom. It
-        rewrites the configuration and restarts the client onto it, which is
-        the only thing that makes a running client read the new addresses -
-        the server's API rewrites the server's chains, not this end's.
-        """
-        try:
-            client = self._tunnel_client()
-            found, tally = client.rescan()
-            return {'ok': bool(found), 'edges': found,
-                    'answered': tally.get('ok', 0),
-                    'tried': sum(tally.values()),
-                    'running': client.listening(),
-                    'error': '' if found else
-                             'no address reached your server from this line'}
-        except RuntimeError as e:
-            return {'ok': False, 'error': str(e)}
-        except Exception as e:
-            return {'ok': False, 'error': str(e)[:200]}
-
     def status(self):
         return self._engine.status()
 
@@ -3006,19 +2589,10 @@ class Api:
                 and want not in self._engine.providers:
             want = None
 
-        # Which way out. Three of them now: straight to a provider's exit,
-        # through a tunnel of our own, or through the tunnel and out of an
-        # exit beyond it. The picker on the card sets this; the parse above
-        # says which country, and is the same question either way.
-        mode = self._settings.get('mode', 'surfshark')
-
         def attempt():
-            if mode == 'surfshark':
-                return self._engine.connect(
-                    where, lambda p: self._emit('Progress', p),
-                    provider=want, only=only, city=city)
-            return self._through_tunnel(where, mode, provider=want,
-                                        only=only, city=city)
+            return self._engine.connect(
+                where, lambda p: self._emit('Progress', p),
+                provider=want, only=only, city=city)
 
         def work():
             try:
@@ -3057,7 +2631,7 @@ class Api:
                     path = os.path.join(paths.STATE_DIR, 'connect-errors.log')
                     with open(path, 'a', encoding='utf-8') as f:
                         f.write(time.strftime('%Y-%m-%d %H:%M:%S ')
-                                + f'{mode} {country!r}\n' + traceback.format_exc() + '\n')
+                                + f'{country!r}\n' + traceback.format_exc() + '\n')
                     if os.path.getsize(path) > 64_000:
                         with open(path, encoding='utf-8') as f:
                             tail = f.read()[-32_000:]
@@ -3077,251 +2651,6 @@ class Api:
                                       'port': self._engine.port})
             finally:
                 self._busy = False
-
-        threading.Thread(target=work, daemon=True).start()
-        return {'ok': True}
-
-    def _through_tunnel(self, country, mode, provider=None, only=None, city=None):
-        """Connect by way of the user's own server.
-
-        Multi-IP mode is the only one with a choice to make, and it makes it
-        on the server: the exit is set through the API before the worker
-        comes up, so the change is in place by the time anything is carried.
-        Picking here rather than probing from this machine is deliberate -
-        see Engine.address_for.
-        """
-        progress = lambda p: self._emit('Progress', p)
-        client = self._tunnel_client()
-        progress({'phase': 'starting', 'country': '', 'city': ''})
-        client.start()
-
-        label = 'your server'
-        if mode == 'multi':
-            if country in (None, '', 'auto') and not (only or city or provider):
-                # No place asked for, so leave the server on whatever it
-                # was last set to rather than picking one on its behalf.
-                label = 'chosen exit'
-            else:
-                # The pick as the list made it: a country, a city in one, one
-                # provider's share, or one server. A single server used to
-                # reach here as no country at all, and the server stayed on
-                # whatever exit it had last - a Swiss pick came out in Turkey.
-                ordered = self._engine.candidates(
-                    None if country in (None, '', 'auto') else country,
-                    provider=provider, only=only, city=city)
-                if not ordered:
-                    raise RuntimeError('no-servers')
-                # From a server in Iran, upload is throttled per foreign exit
-                # IP: most in a city carry next to nothing up while
-                # downloading at megabytes. So each is set in turn and asked
-                # to carry an upload end to end, and the first that does is
-                # kept - the location stays the one picked. A single server
-                # was picked by hand and is used as it is.
-                server, ip, user, password, rate = self._best_exit(
-                    client, ordered, 1 if only else 6,
-                    lambda s: progress({
-                        'phase': 'starting', 'country': s.country,
-                        'city': f'testing upload via {s.file.split("_")[0]}'}))
-                label = server.country
-
-        return self._engine.connect_tunnel(
-            client.address('multi' if mode == 'multi' else 'single'),
-            label, progress)
-
-    def _best_exit(self, client, ordered, tries, testing=None):
-        """The server's exit-chain on whichever of `ordered` carries an
-        upload best, tried in order: (server, ip, user, password, rate).
-
-        From a server in Iran, upload is throttled per foreign exit IP: most
-        in a city carry next to nothing up while downloading at megabytes.
-        So each is set in turn and asked to carry an upload end to end, and
-        the first that does is kept - the location stays the one picked. A
-        single server (tries 1) was picked by hand and is used as it is.
-        """
-        best, last = None, None
-        for server in ordered[:tries]:
-            ip, _host = engine.px.read_config(server.path)
-            # The chosen exit's own provider, asked after it is chosen. This
-            # used to be the Surfshark credential whatever the exit, so a
-            # Windscribe country here was refused by its own exit - and the
-            # server answered 503 for every connection after.
-            user, password = self._engine.credentials_for(server)
-            client.set_exit(ip, user, password, name=server.file)
-            last = server.file
-            if tries == 1:
-                best = (server, ip, user, password, 0)
-                break
-            if testing:
-                testing(server)
-            rate = client.upload_rate('multi')
-            if best is None or rate > best[4]:
-                best = (server, ip, user, password, rate)
-            if rate >= 64 << 10:
-                break
-        if best is None:
-            raise RuntimeError('no-servers')
-        server, ip, user, password, rate = best
-        if server.file != last:
-            # The fastest was not the last one tried: put it back.
-            client.set_exit(ip, user, password, name=server.file)
-        return best
-
-    # -- configs for other devices (export.py) ------------------------------
-
-    def _export_ready(self):
-        st = self._settings
-        x = st.get('tunnelExport')
-        if not st.get('tunnelDomain'):
-            return {'ready': False, 'slots': 0,
-                    'why': 'Set up your own server first - configs for other '
-                           'devices go through it.'}
-        if not isinstance(x, dict) or not x.get('id'):
-            return {'ready': False, 'slots': 0,
-                    'why': 'Your server needs the installer from this version: '
-                           'run it again and paste the new key it prints.'}
-        if not paths.gost_exe():
-            return {'ready': False, 'slots': 0,
-                    'why': 'gost.exe is missing, so the upload of each location '
-                           'cannot be measured.'}
-        return {'ready': True, 'slots': int(x.get('slots') or 0), 'why': ''}
-
-    def exportState(self):
-        ready = self._export_ready()
-        last = self._settings.get('exportLast')
-        return {**ready, 'host': self._settings.get('tunnelDomain', ''),
-                'running': bool(getattr(self, '_exporting', False)),
-                'last': last if isinstance(last, dict) else None}
-
-    def cancelExport(self):
-        stop = getattr(self, '_export_stop', None)
-        if stop:
-            stop.set()
-        return {'ok': True}
-
-    def buildExport(self, picks):
-        """Point a slot at each picked location, then make the links.
-
-        Each location gets the exit that carries an upload best from the
-        server, found the way server + exit finds one - which moves the
-        server's own exit-chain about, so it is read first and put back
-        after. Then the server is asked to write it all to its file, so the
-        slots outlive a restart. A location that fails is said on its row
-        and the rest go on; the server refusing is the end of it.
-        """
-        ready = self._export_ready()
-        if not ready['ready']:
-            return {'ok': False, 'error': ready['why']}
-        if getattr(self, '_exporting', False):
-            return {'ok': False, 'error': 'Already making configs.'}
-        if self._busy:
-            return {'ok': False, 'error': 'Wait for the connection to finish.'}
-        # None is fine: the server's own slot is always made, and somebody
-        # may want only that.
-        picks = [p for p in (picks or []) if isinstance(p, dict)]
-        if len(picks) > ready['slots']:
-            return {'ok': False, 'error': f'Your server keeps {ready["slots"]} '
-                                          'locations at most.'}
-        self._exporting = True
-        self._export_stop = threading.Event()
-        stop = self._export_stop
-
-        def emit(i, label, phase, detail=''):
-            self._emit('ExportProgress', {'i': i, 'total': len(picks),
-                                          'label': label, 'phase': phase,
-                                          'detail': detail})
-
-        def work():
-            rows = []
-            try:
-                client = self._tunnel_client()
-                client.start()
-                saved = None
-                try:
-                    saved = client.chain('exit-chain')
-                except RuntimeError:
-                    pass
-                try:
-                    for i, pick in enumerate(picks, 1):
-                        label = str(pick.get('label') or pick.get('country')
-                                    or f'Location {i}')[:60]
-                        name = f'Relay · {label}'
-                        if stop.is_set():
-                            rows.append({'k': i, 'name': name,
-                                         'error': 'cancelled'})
-                            continue
-                        emit(i, label, 'testing')
-                        country = pick.get('country')
-                        try:
-                            ordered = self._engine.candidates(
-                                None if country in (None, '', 'auto') else country,
-                                provider=pick.get('provider') or None,
-                                only=pick.get('only') or None,
-                                city=pick.get('city') or None)
-                            if not ordered:
-                                raise RuntimeError('no exits for this location')
-                            server, ip, user, password, rate = self._best_exit(
-                                client, ordered, 1 if pick.get('only') else 6,
-                                lambda s, i=i, label=label: emit(
-                                    i, label, 'testing',
-                                    f'testing upload via {s.file.split("_")[0]}'))
-                            client.set_slot(i, ip, user, password,
-                                            name=server.file)
-                        except Exception as e:
-                            text = str(e)
-                            if 'refused the API' in text or 'no exported' in text:
-                                raise
-                            if text == 'no-servers':
-                                text = 'no exits for this location'
-                            rows.append({'k': i, 'name': name,
-                                         'error': text[:160]})
-                            emit(i, label, 'failed', text[:160])
-                            continue
-                        kb = int(rate / 1024)
-                        # Bytes a second, as measured; the page words it.
-                        rows.append({'k': i, 'name': name,
-                                     'exit': f'{server.country} · '
-                                             f'{server.file.split("_")[0]} ({ip})',
-                                     'upload': int(rate)})
-                        emit(i, label, 'pinned',
-                             f'{kb} KB/s up' if kb else 'pinned')
-                finally:
-                    if saved:
-                        try:
-                            client.put_chain('exit-chain', saved)
-                        except RuntimeError:
-                            pass
-                emit(len(picks), '', 'saving', 'saving on the server')
-                client.persist()
-
-                st = self._settings
-                x = st['tunnelExport']
-                edges = client.edges() or []
-                made = export.links(
-                    st['tunnelDomain'], x['id'],
-                    [{'k': 0, 'name': 'Relay · server'}]
-                    + [{'k': r['k'], 'name': r['name']} for r in rows
-                       if not r.get('error')],
-                    edge=edges[0] if edges else None, ss=st.get('tunnelSs'),
-                    port=self._tunnel_port())
-                by_k = {r['k']: r for r in rows}
-                for row in made:
-                    extra = by_k.get(row['k']) or {}
-                    row.update({k: v for k, v in extra.items()
-                                if k in ('exit', 'upload')})
-                out = made + [r for r in rows if r.get('error')]
-                out.sort(key=lambda r: r['k'])
-                subscription = {'vless': export.subscription(made, 'vless'),
-                                'vmess': export.subscription(made, 'vmess')}
-                st['exportLast'] = {'at': int(time.time()), 'links': out,
-                                    'subscription': subscription}
-                save_settings(st)
-                self._emit('ExportDone', {'ok': True, 'links': out,
-                                          'subscription': subscription})
-            except Exception as e:
-                self._emit('ExportDone', {'ok': False, 'links': rows,
-                                          'error': str(e)[:200]})
-            finally:
-                self._exporting = False
 
         threading.Thread(target=work, daemon=True).start()
         return {'ok': True}
@@ -4279,25 +3608,6 @@ def ui_check(window):
             "document.getElementById('sweepSaid').textContent")
         said['sweepFolder'] = window.evaluate_js(
             "document.getElementById('sweepFolder').textContent")
-        # The tunnel pane is the one with a command in it, and a command that
-        # has been mangled is worth catching here rather than on the server.
-        window.evaluate_js(
-            "document.getElementById('prefTunnel').scrollIntoView({block:'start'})")
-        time.sleep(0.6)
-        said['tunnelShot'] = shot('settings-tunnel')
-        said['tunnelPill'] = window.evaluate_js(
-            "document.getElementById('tunnelPill').textContent")
-        said['tunnelCmd'] = window.evaluate_js(
-            "document.getElementById('tunnelCmd').textContent")
-        said['wayNote'] = window.evaluate_js(
-            "document.getElementById('wayNote').textContent")
-        # And the bottom of it, where the three buttons are. Three in a row
-        # is where a row stops fitting, and it fits or it does not at this
-        # width - which is a thing to see rather than to reason about.
-        window.evaluate_js(
-            "document.getElementById('prefTunnel').scrollIntoView({block:'end'})")
-        time.sleep(0.6)
-        said['tunnelRowShot'] = shot('settings-tunnel-row')
         window.evaluate_js(
             "document.getElementById('prefSweep').scrollIntoView({block:'start'})")
         time.sleep(0.6)

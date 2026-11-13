@@ -260,14 +260,6 @@
               <svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg>
               <span class="home-waylist__copy"><b>Provider</b><small>the provider's own servers; nothing to set up</small></span>
               <svg class="ico home-waylist__tick" aria-hidden="true"><use href="#i-check"/></svg></button>
-            <button class="seg__opt" type="button" role="menuitemradio" data-way="single" aria-pressed="false">
-              <svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg>
-              <span class="home-waylist__copy"><b>Your server</b><small>straight to your own server</small></span>
-              <svg class="ico home-waylist__tick" aria-hidden="true"><use href="#i-check"/></svg></button>
-            <button class="seg__opt" type="button" role="menuitemradio" data-way="multi" aria-pressed="false">
-              <svg class="ico" aria-hidden="true"><use href="#i-route"/></svg>
-              <span class="home-waylist__copy"><b>Server + exit</b><small>your server, out through a chosen country</small></span>
-              <svg class="ico home-waylist__tick" aria-hidden="true"><use href="#i-check"/></svg></button>
           </div>
           <span class="info__bubble" role="tooltip" id="wayWhy" hidden></span>
         </div>
@@ -544,13 +536,12 @@
       <div class="setstat">
         <p class="setstat__cell"><span>ACCOUNTS</span><b><i id="setAcctDot"></i><em id="setAcct">-</em></b></p>
         <p class="setstat__cell"><span>ROUTING</span><b><i id="setRouteDot"></i><em id="setRoute">-</em></b></p>
-        <p class="setstat__cell"><span>SERVER</span><b><i id="setServerDot"></i><em id="setServer">-</em></b></p>
       </div>
       <p class="setcap">CONNECTION</p>
       <div class="setgroup">
         <button class="menu__row" type="button" data-goto="accounts">
           <svg class="ico menu__ico menu__ico--teal" aria-hidden="true"><use href="#i-user"/></svg>
-          <span class="menu__copy"><span class="menu__name">Accounts</span><span class="menu__note">providers and your own server</span></span>
+          <span class="menu__copy"><span class="menu__name">Accounts</span><span class="menu__note">Surfshark and Windscribe</span></span>
           <span class="setrow__tag" id="setAcctTag"></span><svg class="ico menu__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
         </button>
         <button class="menu__row" type="button" data-goto="routing">
@@ -755,12 +746,6 @@
               </div>
             </div>
           </div>
-          <button class="srow srow--go prov__server" id="serverRow" type="button" hidden>
-            <span class="prov__badge prov__badge--own"><svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg></span>
-            <span class="srow__copy"><b>Your own server</b><small id="serverRowSub"></small></span>
-            <span class="pill" id="serverRowPill" data-state="on">ready</span>
-            <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
-          </button>
           <button class="prov__add" id="provAdd" type="button">
             <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
             <span>Add account</span>
@@ -776,70 +761,6 @@
 
 
 
-    </section>
-
-    <section class="screen" data-screen="server" data-title="Your own server" hidden>
-
-    <!-- 4 - the server of your own. Its own pane rather than a line, because
-         unlike everything above it this one cannot be answered by choosing:
-         there is a machine to set up first, and a pane that says so is
-         cheaper than a switch that silently does nothing.
-
-         It is two jobs done in two places - one on a server over SSH, one in
-         this window - and as a single column of prose and fields there was
-         nothing to say which half you were looking at. So each half is boxed,
-         captioned with where it happens, and keeps its own (i) for the part
-         that only matters the first time. -->
-    <section class="pane scard" id="prefTunnel" style="--i:3">
-      <div class="srow">
-        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-key"/></svg>
-        <span class="srow__copy"><b>Paste the key</b><small>relay://… from the installer fills everything</small></span>
-        <span class="pill" id="tunnelPill" data-state="off">not set</span>
-      </div>
-      <div class="sfield">
-        <span class="field__pair">
-              <input class="field__in mono" id="tunnelKey" type="password"
-                     placeholder="relay://…" autocomplete="off" spellcheck="false">
-              <button class="field__peek" id="tunnelKeyPeek" type="button"
-                      aria-pressed="false" aria-label="Show the key">
-                <svg class="ico" aria-hidden="true"><use href="#i-eye"/></svg>
-              </button>
-            </span>
-      </div>
-      <div class="sacts">
-        <button class="btn btn--quiet btn--auto btn--teal" id="tunnelKeyUse" type="button">Use key</button>
-        <button class="btn btn--quiet btn--auto" id="tunnelKeyTest" type="button">Test</button>
-      </div>
-      <div class="sextra">
-        <!-- Only once the server has said it speaks Shadowsocks. -->
-          <div class="via" id="tunnelViaBox" hidden>
-            <span class="field__cap" id="tunnelViaCap">Way in</span>
-            <div class="seg" id="tunnelVia" data-via="ws" role="group"
-                 aria-labelledby="tunnelViaCap">
-              <i class="seg__slide" aria-hidden="true"></i>
-              <button class="seg__opt" type="button" data-via="ss"
-                      aria-pressed="false">Shadowsocks</button>
-              <button class="seg__opt" type="button" data-via="ws"
-                      aria-pressed="true">WebSocket</button>
-            </div>
-          </div>
-        <p class="note" id="tunnelKeySaid"></p>
-        <p class="note" id="tunnelSaid"></p>
-      </div>
-      <button class="srow srow--go" id="tunnelSetupOpen" type="button">
-        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-tower"/></svg>
-        <span class="srow__copy"><b>Set one up</b><small>address, passwords, the install line</small></span>
-        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
-      </button>
-      <!-- The server above, handed to a phone: a screen of its own, visited
-           each time a device is set up. Taken off by the page on a backend
-           that does not describe it. -->
-      <button class="srow srow--go" type="button" id="shareRow" data-goto="share" hidden>
-        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-phone"/></svg>
-        <span class="srow__copy"><b>Configs for phones</b><small>VLESS / VMess links and QR codes</small></span>
-        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
-      </button>
-    </section>
     </section>
 
     <section class="screen" data-screen="addprov" data-title="Add account" hidden>
@@ -858,112 +779,9 @@
         <span class="pill" id="addProvWindscribe">none</span>
         <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
       </button>
-      <button class="srow srow--go" type="button" data-pick="server">
-        <span class="prov__badge prov__badge--own"><svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg></span>
-        <span class="srow__copy"><b>Your own server</b><small>paste its key, or set one up</small></span>
-        <span class="pill" id="addProvServer">not set</span>
-        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
-      </button>
     </section>
     <p class="help" data-help-at="addProvCap">Each provider can hold more than one account. If
       the one in use is turned away, Relay connects with the next.</p>
-    </section>
-
-    <section class="screen" data-screen="setup" data-title="Set one up" hidden>
-
-    <p class="setcap">SET UP YOUR SERVER</p>
-    <section class="pane pane--setup" id="tunnelSetup">
-
-        <div class="step">
-          <p class="step__cap">
-            <svg class="ico" aria-hidden="true"><use href="#i-socket"/></svg>
-            <span>Your server</span>
-          </p>
-          <p class="pane__why">Its <b>IP address</b> is enough &mdash; no domain,
-            no DNS. A domain works too, behind Cloudflare or not. The two
-            passwords are made by this window when you copy the install
-            command, so leave them empty unless you already have them.</p>
-          <label class="field">
-            <span class="field__cap">Server IP or domain</span>
-            <input class="field__in mono" id="tunnelDomain" type="text"
-                   placeholder="203.0.113.7" autocomplete="off"
-                   autocapitalize="off" spellcheck="false">
-          </label>
-          <label class="field">
-            <span class="field__cap">Tunnel password</span>
-            <span class="field__pair">
-              <input class="field__in mono" id="tunnelPass" type="password" placeholder="made for you"
-                     autocomplete="off" spellcheck="false">
-              <button class="field__peek" id="tunnelPeek" type="button"
-                      aria-pressed="false" aria-label="Show the password">
-                <svg class="ico" aria-hidden="true"><use href="#i-eye"/></svg>
-              </button>
-            </span>
-          </label>
-          <label class="field">
-            <span class="field__cap">API password</span>
-            <span class="field__pair">
-              <input class="field__in mono" id="tunnelApi" type="password" placeholder="made for you"
-                     autocomplete="off" spellcheck="false">
-              <button class="field__peek" id="tunnelApiPeek" type="button"
-                      aria-pressed="false" aria-label="Show the password">
-                <svg class="ico" aria-hidden="true"><use href="#i-eye"/></svg>
-              </button>
-            </span>
-          </label>
-        </div>
-
-        <div class="step">
-          <p class="step__cap">
-            <svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg>
-            <span>On the server, as root</span>
-          </p>
-          <p class="pane__why">Paste <b>Install</b> into an SSH session. It is
-            one line carrying the whole installer and this window's passwords,
-            and it sets up everything &mdash; run it again any time to repair
-            or update. No provider account goes in it: <b>server + exit</b>
-            sends the location you pick, with that provider's own account,
-            each time it connects.</p>
-          <div class="pane__row pane__row--code">
-            <code class="path path--flush mono" id="tunnelCmd">install-server.sh &lt;server&gt; --password … --api-password …</code>
-            <button class="btn btn--quiet btn--auto" id="tunnelCopy" type="button">Copy</button>
-          </div>
-          <div class="pane__row pane__row--code">
-            <code class="path path--flush mono">status: what is running on the server</code>
-            <button class="btn btn--quiet btn--auto" id="tunnelCopyStatus" type="button">Copy</button>
-          </div>
-          <div class="pane__row pane__row--code">
-            <code class="path path--flush mono">uninstall: take the tunnel off again</code>
-            <button class="btn btn--quiet btn--auto" id="tunnelCopyUninstall" type="button">Copy</button>
-          </div>
-          <p class="note" id="tunnelCmdNote">Then press Test below.</p>
-        </div>
-
-        <div class="step">
-          <p class="step__cap">
-            <svg class="ico" aria-hidden="true"><use href="#i-socket"/></svg>
-            <span>Back in this window</span>
-          </p>
-          <div class="pane__row pane__row--acts">
-            <button class="btn btn--quiet btn--auto" id="tunnelSave" type="button">Save</button>
-            <button class="btn btn--quiet btn--auto" id="tunnelTest" type="button">Test</button>
-          </div>
-          <p class="note" id="tunnelSaidHere"></p>
-          <p class="note note--dim" id="tunnelWayIn" hidden></p>
-          <!-- The third button is for the failure that reads like a broken
-               server and is not. The domain is reached through a CDN, and the
-               addresses it hands out get filtered here; any other address of
-               theirs that carries the domain does the job instead. Test looks
-               for one on its own when that is what went wrong - this is for
-               forcing it, which is why it now sits under the two that are
-               pressed every time rather than beside them, saying when to
-               press it instead of naming an operation. -->
-          <button class="btn btn--bare" id="tunnelScan" type="button">
-            <svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>
-            <span>Test says it cannot be reached? Find another way in</span>
-          </button>
-        </div>
-    </section>
     </section>
 
     <section class="screen" data-screen="routing" hidden>
@@ -1185,98 +1003,6 @@
     </section>
     </section>
 
-    <section class="screen" data-screen="share" data-title="Other devices" hidden>
-
-    <!-- Your server, for something that is not this window. Two panes,
-         because it is two moments: the asking - which places, then the wait
-         while each one's exits are timed from the server - and what came
-         back, which stays to be scanned until it is made again. -->
-    <section class="pane" id="prefShare" style="--i:0">
-      <div class="pane__head">
-        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg></span>
-        <h3 class="pane__title" id="shareTitle">Share with other devices</h3>
-        <span class="pill" id="sharePill" data-state="off">not ready</span>
-      </div>
-      <p class="pane__why">An iPhone, or anything with a V2Ray app &mdash;
-        <b>Shadowrocket</b>, <b>Streisand</b>, <b>V2Box</b>, <b>Hiddify</b>,
-        <b>sing-box</b> &mdash; can use your server without Relay on it. The
-        first config comes out at the server itself. Each place you add takes
-        one of the server's numbered slots: the server times that place's
-        exits, keeps the one that uploads best from where it stands, and the
-        slot goes out through it from then on.</p>
-      <p class="note" id="shareWhy" hidden></p>
-      <div id="shareBody" hidden>
-        <div class="split">
-          <div class="split__part">
-            <p class="split__cap" id="shareCap">Where they come out
-              <span class="share__count" id="shareCount"></span></p>
-            <ul class="chips split__chips" id="shareChips"
-                aria-labelledby="shareCap"></ul>
-            <div class="split__acts">
-              <button class="btn btn--quiet btn--auto" id="shareAdd" type="button"
-                      aria-haspopup="dialog" aria-expanded="false"
-                      aria-controls="sharePop">
-                <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
-                <span>Add a place&hellip;</span>
-              </button>
-            </div>
-            <div class="runpop" id="sharePop" role="dialog"
-                 aria-label="Places to add" hidden>
-              <label class="runpop__find">
-                <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
-                <input id="shareFind" type="text" placeholder="Country or city"
-                       autocomplete="off" autocapitalize="off" spellcheck="false"
-                       aria-label="Filter the places">
-              </label>
-              <p class="runpop__none" id="shareFull" role="status" hidden></p>
-              <ul class="runpop__list" id="shareList" aria-label="Places"></ul>
-              <p class="runpop__none" id="shareNone" hidden></p>
-            </div>
-            <p class="note" id="shareLimit" aria-live="polite"></p>
-          </div>
-        </div>
-        <div class="pane__row split__go">
-          <button class="btn btn--quiet btn--auto" id="shareMake" type="button">Make configs</button>
-          <button class="btn btn--quiet btn--auto" id="shareStop" type="button" hidden>Cancel</button>
-          <p class="note" id="shareSaid" role="status" aria-live="polite"></p>
-        </div>
-        <ol class="runs" id="shareRuns" aria-label="Progress" hidden></ol>
-      </div>
-    </section>
-
-    <section class="pane pane--major" id="shareOut" style="--i:1" hidden>
-      <div class="pane__head">
-        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-key"/></svg></span>
-        <h3 class="pane__title">The configs</h3>
-        <span class="pill pill--quiet" id="shareAt"></span>
-      </div>
-      <p class="note is-bad">These links carry access to your server &mdash;
-        share them like a password.</p>
-      <div class="share__top">
-        <div class="seg" id="shareKind" data-proto="vless" role="group"
-             aria-label="Which kind of link, for every config">
-          <i class="seg__slide" aria-hidden="true"></i>
-          <button class="seg__opt" type="button" data-proto="vless"
-                  aria-pressed="true">VLESS</button>
-          <button class="seg__opt" type="button" data-proto="vmess"
-                  aria-pressed="false">VMess</button>
-        </div>
-        <span class="share__copies">
-          <button class="btn btn--quiet btn--auto" id="shareCopyAll" type="button">
-            <svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>Copy all</span>
-          </button>
-          <button class="btn btn--quiet btn--auto" id="shareCopySub" type="button">
-            <svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg>
-            <span>Copy subscription</span>
-          </button>
-        </span>
-      </div>
-      <ul class="qrs" id="shareCards" aria-label="One config per slot"></ul>
-    </section>
-
-    </section>
-
     <section class="screen" data-screen="servers" hidden>
 
 
@@ -1438,20 +1164,11 @@
         <div class="fold__body">
           <!-- The route is the first choice because it changes what the rest
                of the pane means. A time taken by dialling an exit from this
-               line is a time for a leg nothing uses once the tunnel is in -
-               and the two disagree in practice, not in theory. -->
+               line. -->
           <ul class="scope" id="sweepRoute">
             <li><button class="scope__row" type="button" data-route="provider" aria-pressed="true">
               <span class="scope__name">Straight at the exit</span>
               <span class="scope__why">from this line · needs administrator</span>
-              <span class="scope__count">&mdash;</span></button></li>
-            <li><button class="scope__row" type="button" data-route="server+exit" aria-pressed="false">
-              <span class="scope__name">Through your server, out at the exit</span>
-              <span class="scope__why">the way your traffic goes now</span>
-              <span class="scope__count">&mdash;</span></button></li>
-            <li><button class="scope__row" type="button" data-route="server" aria-pressed="false">
-              <span class="scope__name">Your server itself</span>
-              <span class="scope__why">one address</span>
               <span class="scope__count">&mdash;</span></button></li>
           </ul>
           <p class="help" id="routeSaid" data-help-label="About this route"></p>
@@ -1787,8 +1504,8 @@
       <div class="intro__art"><span class="intro__badge"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg></span></div>
       <h2 class="first__title">The first exit that answers</h2>
       <p class="first__say">Relay asks dozens of your provider's exits at once and
-        connects through whichever answers first. Pick a country, or let it race
-        them all.</p>
+        connects through whichever answers first. Pick a country; Germany until you
+        do.</p>
     </section>
     <section class="intro__slide" data-tint="#61efbf">
       <div class="intro__art"><span class="intro__badge"><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg></span></div>
@@ -1796,13 +1513,6 @@
       <p class="first__say">This line's resolver answers with forged addresses. Relay
         looks every server up over DNS-over-HTTPS and keeps the address that is
         really it.</p>
-    </section>
-    <section class="intro__slide" data-tint="#3dd4ee">
-      <div class="intro__art"><span class="intro__badge"><svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg></span></div>
-      <h2 class="first__title">Or your own server</h2>
-      <p class="first__say">Have a server of your own behind Cloudflare? Relay speaks
-        its tunnel directly - quicker and steadier, with uploads that do not
-        stall.</p>
     </section>
     <section class="intro__slide" data-tint="#ff8fb8">
       <div class="intro__art"><span class="intro__badge"><svg class="ico" aria-hidden="true"><use href="#i-star"/></svg></span></div>
@@ -1843,16 +1553,6 @@
         <button class="btn first__go" type="button" data-provider="windscribe">Windscribe</button>
       </div>
     </div>
-    <button class="choice choice--row" id="welcomeServer" type="button">
-      <span class="choice__head">
-        <span class="choice__glyph"><svg class="ico" aria-hidden="true"><use href="#i-tower"/></svg></span>
-        <span class="choice__copy">
-          <span class="choice__name">My own server</span>
-          <span class="choice__note">A server of yours behind Cloudflare. Set its domain
-            and password.</span>
-        </span>
-      </span>
-    </button>
   </div>
 </dialog>
 

@@ -1678,43 +1678,30 @@ const WAY_SAID = {
   surfshark: 'Surfshark’s own proxy. Nothing to set up, and every '
     + 'country below is available. Uploads are the catch — on this line '
     + 'they crawl or stall outright.',
-  single: 'Your own server, reached through a CDN. The quickest and steadiest '
-    + 'of the three. No country to choose: the server is where it is.',
-  multi: 'Your server, handing the last leg to a Surfshark exit. Sites see '
-    + 'that country’s address, and uploads keep your server’s speed.',
 };
 
-const WAY_NEEDS_TUNNEL = 'Set the domain and passwords under Settings → '
-  + 'Your own tunnel first.';
 
-/* Which ways out can work right now. A provider needs an account and its
-   servers, your server needs the tunnel set up, and server + exit needs
-   both - so in practice the strip is either all three or nothing to choose. */
+/* Which ways out can work right now: a provider needs an account and its
+   servers. */
 function waysOpen() {
+  // One way out for now - the provider's own servers. The chip draws itself
+  // again once there is a second to choose between.
   const provider = !!state.hasCredentials && (state.serverCount || 0) > 0;
-  const tunnel = !!state.tunnelReady
-    || !!(state.tunnel && state.tunnel.domain && state.tunnel.hasPassword);
-  return ['surfshark', 'single', 'multi'].filter((w) =>
-    w === 'surfshark' ? provider : w === 'single' ? tunnel : tunnel && provider);
+  return provider ? ['surfshark'] : [];
 }
 
 function paintWay() {
-  const way = state.way || 'surfshark';
-  const ready = way === 'surfshark' || (state.tunnel && state.tunnel.domain);
+  const way = 'surfshark';
+  state.way = way;
+  const ready = true;
 
-  // Only once the window knows both halves - before info() lands, nothing
-  // here can tell a tunnel that is not set up from one not yet asked about.
-  if (state.serverCount !== undefined && state.tunnelReady !== undefined) {
+  if (state.serverCount !== undefined) {
     const open = waysOpen();
     for (const b of $('way').querySelectorAll('.seg__opt')) {
       b.hidden = !open.includes(b.dataset.way);
     }
     // One way left is nothing to choose, so the button is not drawn at all.
     $('wayChip').hidden = open.length < 2;
-    if (open.length && !open.includes(way)) {
-      chooseWay(open[0]);
-      return;
-    }
   }
 
   $('way').dataset.way = way;
@@ -1726,242 +1713,23 @@ function paintWay() {
   document.querySelector('.stack').dataset.way = way;
 
   $('wayWhy').textContent = WAY_SAID[way];
-  $('wayChipLabel').textContent = ({ surfshark: 'Provider', single: 'Your server', multi: 'Server + exit' })[way];
+  $('wayChipLabel').textContent = 'Provider';
   freshen($('wayChipLabel'), way);
-  $('wayChip').querySelector('use').setAttribute('href',
-    ({ surfshark: '#i-layers', single: '#i-tower', multi: '#i-route' })[way]);
+  $('wayChip').querySelector('use').setAttribute('href', '#i-layers');
   $('wayChip').classList.toggle('is-bad', !ready);
   const note = $('wayNote');
-  said(note, ready ? '' : WAY_NEEDS_TUNNEL, ready ? '' : 'bad');
+  said(note, '');
   note.classList.remove('is-swapping');
   void note.offsetWidth;                       // restart it, do not queue it
   note.classList.add('is-swapping');
 }
 
 async function chooseWay(way) {
+  // One way for now: nothing to save.
   if (way === state.way) return;
-  // Moved before the round trip, so the strip answers the tap rather than
-  // the disk. Nothing is carried yet, so there is nothing to put back if
-  // the write fails - and it says so if it does.
   state.way = way;
   paintWay();
-  const r = await window.pywebview.api.setMode(way);
-  if (!r || !r.ok) said($('wayNote'), 'That could not be saved.', 'bad');
 }
-
-/* --------------------------------------------------------- your own tunnel */
-
-function paintTunnel(plan) {
-  if (plan) state.tunnel = plan;
-  const t = state.tunnel || {};
-  const pill = $('tunnelPill');
-  let label = 'not set';
-  let mark = 'off';
-  if (!t.hasClient) { label = 'no client'; mark = 'off'; }
-  else if (!t.domain) { label = 'not set'; mark = 'off'; }
-  else if (t.running) { label = 'running'; mark = 'on'; }
-  else { label = 'ready'; mark = 'on'; }
-  pill.textContent = label;
-  pill.dataset.state = mark;
-  // Listed with the accounts once there is a server to list.
-  $('serverRow').hidden = !t.domain;
-  $('serverRowSub').textContent = t.domain || '';
-  $('serverRowPill').textContent = label;
-  $('serverRowPill').dataset.state = mark;
-
-  if (document.activeElement !== $('tunnelDomain')) {
-    $('tunnelDomain').value = t.domain || '';
-  }
-  // Set, but never shown. The page is given whether there is one, not what
-  // it is, so the placeholder is the only thing that can say so.
-  $('tunnelPass').placeholder = t.hasPassword ? 'saved' : 'made for you';
-  $('tunnelApi').placeholder = t.hasApiPassword ? 'saved' : 'made for you';
-  paintVia(t);
-  paintWayIn(t.edges, t);
-  // An address is not behind Cloudflare, and Shadowsocks goes straight to
-  // the address either way: in both there is no other way in to find.
-  $('tunnelScan').hidden = !!t.isAddress || t.transport === 'ss';
-}
-
-/* Which address the client is dialling, which is normally nobody's business
-   and is the whole story on the day it stops working. Hidden until there is
-   one, so the pane does not grow a line saying nothing. */
-function paintWayIn(edges, t) {
-  const line = $('tunnelWayIn');
-  if (t && t.transport === 'ss') {
-    line.textContent = `Straight to ${t.domain}:${t.ssPort || ''} over Shadowsocks`
-      + (t.ssPort ? `, and :${t.ssPort + 1} for server + exit.` : '.');
-    line.hidden = false;
-    return;
-  }
-  // A server by address: the certificate kept the first time it was met is
-  // the one it has to show from then on, and this is how to check it.
-  if (t && t.isAddress) {
-    line.textContent = t.pin ? `Certificate sha256 ${t.pin.slice(0, 16)}…, kept from the first Test.`
-      : 'Its certificate is kept the first time Test reaches it.';
-    line.hidden = false;
-    return;
-  }
-  if (!edges || !edges.length) { line.hidden = true; return; }
-  const spare = edges.length - 1;
-  line.textContent = `Dialling ${edges[0]}`
-    + (spare ? `, with ${spare} more to fall back to.` : '.');
-  line.hidden = false;
-}
-
-async function saveTunnel() {
-  const btn = $('tunnelSave');
-  busy(btn, true);
-  said($('tunnelSaid'), 'Saving…', 'work');
-  const plan = await window.pywebview.api.saveTunnel(
-    $('tunnelDomain').value.trim(), $('tunnelPass').value, $('tunnelApi').value);
-  busy(btn, false);
-  // Out of the DOM as soon as they are on disk, for the same reason the
-  // sign-in fields are.
-  $('tunnelPass').value = '';
-  $('tunnelApi').value = '';
-  paintTunnel(plan);
-  paintWay();
-  said($('tunnelSaid'), plan.domain ? 'Saved.' : 'Cleared.', 'good');
-}
-
-async function testTunnel() {
-  const btn = $('tunnelTest');
-  busy(btn, true);
-  // The pane's own word for where it stands, and for these few seconds it
-  // does not know. Holding up "running" or "ready" while the thing that
-  // decides which of those is true is still in the air is the one moment
-  // that pill is allowed to be honestly blank instead.
-  const pill = $('tunnelPill');
-  pill.dataset.state = 'work';
-  pill.textContent = 'asking';
-  said($('tunnelSaid'), 'Starting the client and asking the server…', 'work');
-  const r = await window.pywebview.api.testTunnel();
-  busy(btn, false);
-  if (!r.ok) {
-    // Two failures worth telling apart: nothing to run, and nothing to
-    // reach. The first is a missing file, the second is a wrong answer.
-    const why = r.error === 'no-client'
-      ? 'No tunnel client found. gost belongs beside the app, or in tunnel/.'
-      : r.error === 'not-set-up' ? 'Fill the domain in first.' : r.error;
-    said($('tunnelSaid'), why, 'bad');
-    paintTunnel({ ...(state.tunnel || {}), running: false });
-    return;
-  }
-  // What came out the far end is the answer; the exit the server is set to
-  // is the detail. Said in that order, and the restart is mentioned rather
-  // than hidden - it explains why the button took a few seconds longer.
-  const woke = r.restarted ? 'Restarted a stale session. ' : '';
-  // A repair is worth a sentence of its own. It is the one outcome where
-  // the thing that was wrong is not the thing the user was told about.
-  const moved = r.repaired && r.repaired.length
-    ? `The way in had been filtered; moved to ${r.repaired[0]}. ` : '';
-  said($('tunnelSaid'),
-       `${woke}${moved}Carrying traffic — it comes out at ${r.seen || 'the far end'}`
-       + `${r.exit ? `, through ${r.exit}` : ''}.`, 'good');
-  paintTunnel({ ...(state.tunnel || {}), running: true, edges: r.edges });
-  paintWay();
-}
-
-async function rescanEdges() {
-  const btn = $('tunnelScan');
-  busy(btn, true);
-  said($('tunnelSaid'),
-       'Asking every Cloudflare address that might carry it…', 'work');
-  const r = await window.pywebview.api.rescanEdges();
-  busy(btn, false);
-  if (!r.ok) {
-    const why = r.error === 'no-client'
-      ? 'No tunnel client found. gost belongs beside the app, or in tunnel/.'
-      : r.error === 'not-set-up' ? 'Fill the domain in first.' : r.error;
-    said($('tunnelSaid'), why, 'bad');
-    return;
-  }
-  // The count is the part worth showing. One address answering out of fifty
-  // and forty answering out of fifty are both "it works", and they are not
-  // the same weather.
-  said($('tunnelSaid'),
-       `${r.answered} of ${r.tried} addresses answered. Dialling ${r.edges[0]}`
-       + `${r.running ? ', and the client is back up on it.' : '.'}`, 'good');
-  paintTunnel({ ...(state.tunnel || {}), running: r.running, edges: r.edges });
-}
-
-function peek(fieldId, buttonId) {
-  const field = $(fieldId);
-  const showing = field.type === 'text';
-  field.type = showing ? 'password' : 'text';
-  $(buttonId).querySelector('use')
-    .setAttribute('href', showing ? '#i-eye' : '#i-eye-off');
-  $(buttonId).setAttribute('aria-pressed', String(!showing));
-  $(buttonId).setAttribute('aria-label',
-    showing ? 'Show the password' : 'Hide the password');
-}
-
-/* ----------------------------------------------------- the key, and the way in */
-
-/* Shadowsocks or the WebSocket, for a server whose key offered both. */
-function paintVia(t) {
-  $('tunnelViaBox').hidden = !t.hasSs;
-  const seg = $('tunnelVia');
-  seg.dataset.via = t.transport === 'ss' ? 'ss' : 'ws';
-  for (const b of seg.querySelectorAll('.seg__opt')) {
-    b.setAttribute('aria-pressed', String(b.dataset.via === seg.dataset.via));
-  }
-}
-
-async function useTunnelKey() {
-  const btn = $('tunnelKeyUse');
-  const text = $('tunnelKey').value.trim();
-  if (!text) {
-    said($('tunnelKeySaid'), 'Paste the relay:// line first.', 'bad');
-    return;
-  }
-  busy(btn, true);
-  let r = null;
-  try { r = await window.pywebview.api.importKey(text); } catch (err) { r = null; }
-  busy(btn, false);
-  if (!r || !r.ok) {
-    said($('tunnelKeySaid'), (r && r.error) || 'That key could not be used.', 'bad');
-    return;
-  }
-  // Out of the page the moment it is on disk: it holds three passwords.
-  $('tunnelKey').value = '';
-  paintTunnel(r);
-  paintWay();
-  sharePane.refresh();
-  said($('tunnelKeySaid'),
-       `Set up for ${r.domain}${r.transport === 'ss' ? ', over Shadowsocks' : ''}. `
-       + 'Press Test below to check it carries.', 'good');
-}
-
-for (const b of $('tunnelVia').querySelectorAll('.seg__opt')) {
-  b.addEventListener('click', async () => {
-    const want = b.dataset.via;
-    const seg = $('tunnelVia');
-    if (seg.dataset.via === want || seg.dataset.busy === '1') return;
-    const was = seg.dataset.via;
-    seg.dataset.busy = '1';
-    paintVia({ hasSs: true, transport: want });
-    let r = null;
-    try { r = await window.pywebview.api.setTunnelTransport(want); } catch (err) { r = null; }
-    seg.dataset.busy = '0';
-    if (!r || !r.ok) {
-      paintVia({ hasSs: true, transport: was });
-      said($('tunnelKeySaid'), (r && r.error) || 'That could not be changed.', 'bad');
-      return;
-    }
-    paintTunnel(r);
-    said($('tunnelKeySaid'), want === 'ss'
-      ? 'Straight to the server over Shadowsocks.'
-      : 'Through the WebSocket, as before.', 'good');
-  });
-}
-
-$('tunnelKeyPeek').addEventListener('click', () => peek('tunnelKey', 'tunnelKeyPeek'));
-$('tunnelKeyUse').addEventListener('click', useTunnelKey);
-$('tunnelKey').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { e.preventDefault(); useTunnelKey(); }
-});
 
 /* ------------------------------------------------- how Windows is routed */
 
@@ -2659,671 +2427,6 @@ const lanPane = (() => {
   };
 })();
 
-/* ------------------------------------------------------- other devices */
-
-/* The server keeps a few numbered slots. Slot 0 comes out at the server
-   itself and is always made; every place added here takes one of the others,
-   and the backend times that place's exits from the server and pins the slot
-   to the one that uploads best from where the server stands. A pick goes to
-   the backend in the same pieces connect() takes a code apart into. */
-const sharePane = (() => {
-  const menuRow = $('shareRow');
-  const out = $('shareOut');
-  const body = $('shareBody');
-  const whyLine = $('shareWhy');
-  const chipList = $('shareChips');
-  const addBtn = $('shareAdd');
-  const find = $('shareFind');
-  const list = $('shareList');
-  const none = $('shareNone');
-  const limit = $('shareLimit');
-  const fullLine = $('shareFull');
-  const make = $('shareMake');
-  const stop = $('shareStop');
-  const told = $('shareSaid');
-  const runs = $('shareRuns');
-  const cards = $('shareCards');
-  const kindSeg = $('shareKind');
-  const pop = dropList($('sharePop'), addBtn, find);
-
-  // Byte mode keeps the low eight bits of each character, which is wrong
-  // the day a name has a letter outside Latin-1 in it.
-  if (window.qrcode && qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs['UTF-8']) {
-    qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
-  }
-
-  const NOT_READY = 'This needs your own server, set up under Connection → Your own tunnel.';
-  const KINDS = { vless: 'VLESS', vmess: 'VMess', ss: 'SS' };
-  const PHASE_SAID = {
-    waiting: 'waiting its turn',
-    testing: 'timing its exits from the server…',
-    pinned: 'pinned',
-    failed: 'no exit there answered',
-    stopped: 'not reached',
-  };
-  const QR_SIDE = 200;
-  const QR_MAX = 240;
-  const QUIET = 4;
-
-  const ex = { ready: false, slots: 0, why: '', host: '' };
-  let known = false;
-  let picks = [];
-  let offered = new Map();
-  let working = false;
-  let stopping = false;
-  const held = { make: false, stop: false };
-  let result = null;     // {at, links, subscription}
-  let kind = 'vless';
-  const byCard = new WeakMap();
-
-  function take(info) {
-    if (!info || !info.export) {
-      if (!known) menuRow.hidden = true;
-      return;
-    }
-    known = true;
-    menuRow.hidden = false;
-    adopt(info.export);
-  }
-
-  function adopt(e) {
-    ex.ready = !!e.ready;
-    ex.slots = Math.max(0, Number(e.slots) || 0);
-    ex.why = String(e.why || '');
-    if (e.host) ex.host = String(e.host);
-    if (picks.length > ex.slots) picks = picks.slice(0, ex.slots);
-    paint();
-  }
-
-  /* Asked each time the screen opens: the last set of links is the
-     server's business and only this screen wants it. */
-  async function opened() {
-    if (!known) return;
-    let r = null;
-    try { r = await window.pywebview.api.exportState(); } catch (err) { r = null; }
-    if (!r) return;
-    adopt(r);
-    const last = r.last;
-    if (!working && last && Array.isArray(last.links)
-        && (!result || (Number(last.at) || 0) > (result.at || 0))) {
-      result = { at: Number(last.at) || 0, links: last.links,
-                 subscription: last.subscription || null };
-      drawResult();
-      paint();
-    }
-    paintAt();
-  }
-
-  function paintAt() {
-    $('shareAt').textContent = result && result.at ? `made ${whenAgo(result.at)}` : '';
-  }
-
-  function paint() {
-    whyLine.hidden = ex.ready;
-    whyLine.textContent = ex.ready ? '' : (ex.why || NOT_READY);
-    body.hidden = !ex.ready;
-    out.hidden = !ex.ready || !result;
-    paintPill();
-    if (!ex.ready) { pop.hide(false); return; }
-    paintChips();
-    $('shareCount').textContent = ex.slots ? `${picks.length} of ${ex.slots}` : '';
-    addBtn.hidden = ex.slots === 0;
-    addBtn.disabled = working;
-    stop.hidden = !working;
-    for (const x of chipList.querySelectorAll('.chip__x')) x.disabled = working;
-    said(limit, ex.slots === 0
-      ? 'This server keeps no slots for other places, so only the server '
-        + 'itself can be shared. Running the installer again adds them.' : '');
-    const full = ex.slots > 0 && picks.length >= ex.slots;
-    fullLine.hidden = !full;
-    fullLine.textContent = full
-      ? `All ${ex.slots} slot${ex.slots === 1 ? ' is' : 's are'} taken. `
-        + 'Take a place off to add another.' : '';
-  }
-
-  function paintPill() {
-    const pill = $('sharePill');
-    let text = 'ready';
-    let mark = '';
-    if (!ex.ready) { text = 'not ready'; mark = 'off'; }
-    else if (working) { text = 'making'; mark = 'work'; }
-    else if (result) {
-      const n = result.links.filter((l) => !l.error).length;
-      text = `${n} config${n === 1 ? '' : 's'}`;
-      mark = 'on';
-    }
-    pill.dataset.state = mark;
-    pill.textContent = text;
-  }
-
-  function pickOf(c, city, via) {
-    const code = (city ? `${c.code}/${city.code}` : c.code) + (via ? `:${via}` : '');
-    const where = city ? `${city.name}, ${c.name}` : c.name;
-    return {
-      code,
-      country: c.code,
-      city: city ? city.code : null,
-      provider: via || null,
-      only: null,
-      label: via ? `${where} · ${PROVIDER_NAMES[via] || via}` : where,
-    };
-  }
-
-  /* The server itself is always made and cannot be taken off - so it is a
-     fact in the row rather than an entry with a cross on it. */
-  function serverChip() {
-    const li = document.createElement('li');
-    li.dataset.fixed = '1';
-    const c = document.createElement('span');
-    c.className = 'chip chip--fixed';
-    c.title = 'Slot 0 comes out at the server itself, and is always made.';
-    const name = document.createElement('span');
-    name.className = 'chip__name';
-    name.textContent = 'The server itself';
-    const host = document.createElement('span');
-    host.className = 'chip__count mono';
-    c.append(name, host);
-    li.append(c);
-    return li;
-  }
-
-  function paintChips() {
-    let first = chipList.firstElementChild;
-    if (!first || first.dataset.fixed !== '1') {
-      first = serverChip();
-      chipList.prepend(first);
-    }
-    first.querySelector('.chip__count').textContent = ex.host || '';
-    const have = new Map([...chipList.children].filter((li) => li !== first)
-      .map((li) => [li.dataset.value, li]));
-    const keep = new Set(picks.map((p) => p.code));
-    for (const [v, li] of have) if (!keep.has(v)) li.remove();
-    let at = first.nextElementSibling;
-    for (const p of picks) {
-      const li = have.get(p.code) || removableChip(p.code, p.label);
-      if (li === at) at = at.nextElementSibling;
-      else chipList.insertBefore(li, at);
-    }
-  }
-
-  function edited() {
-    paint();
-    if (pop.isOpen()) marks();
-  }
-
-  function toggle(code) {
-    if (working) return;
-    if (picks.some((p) => p.code === code)) {
-      picks = picks.filter((p) => p.code !== code);
-      edited();
-      return;
-    }
-    const p = offered.get(code);
-    if (!p) return;
-    if (picks.length >= ex.slots) { lit(fullLine); return; }
-    picks.push(p);
-    edited();
-  }
-
-  chipList.addEventListener('click', (e) => {
-    const x = e.target.closest('.chip__x');
-    if (!x || working) return;
-    const li = x.closest('li');
-    const near = li.nextElementSibling;
-    picks = picks.filter((p) => p.code !== li.dataset.value);
-    edited();
-    ((near && near.isConnected && near.querySelector('.chip__x')) || addBtn)
-      .focus({ preventScroll: true });
-  });
-
-  /* A place's row, and when two providers reach it, one small button for
-     each provider's share of it alone. */
-  function placeRow(c, city) {
-    const base = pickOf(c, city, null);
-    offered.set(base.code, base);
-    const li = document.createElement('li');
-    li.className = 'sharepop__row' + (city ? ' sharepop__row--city' : '');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'runpop__opt';
-    b.dataset.code = base.code;
-    const flag = document.createElement('span');
-    flag.className = 'sharepop__flag';
-    flag.setAttribute('aria-hidden', 'true');
-    if (!city) flag.style.backgroundImage = flagUrl(c.code);
-    const name = document.createElement('span');
-    name.className = 'runpop__name';
-    name.textContent = city ? city.name : c.name;
-    const meta = document.createElement('span');
-    meta.className = 'sharepop__meta';
-    const n = city ? city.count : c.count;
-    const cities = (c.cityList || []).length;
-    meta.textContent = (!city && cities > 1 ? `${cities} cities · ` : '')
-      + `${n || 0} relay${n === 1 ? '' : 's'}`;
-    b.append(flag, name, meta, icon('#i-check', 'ico runpop__check'));
-    li.append(b);
-    const by = (city || c).by || {};
-    const who = Object.keys(by).filter((k) => by[k] > 0).sort();
-    if (who.length > 1) {
-      for (const via of who) {
-        const p = pickOf(c, city, via);
-        offered.set(p.code, p);
-        const w = document.createElement('button');
-        w.type = 'button';
-        w.className = 'sharepop__via';
-        w.dataset.code = p.code;
-        w.title = `${p.label}: only ${PROVIDER_NAMES[via] || via}'s exits`;
-        w.setAttribute('aria-label', w.title);
-        w.append(providerMark(via, 'ico'));
-        li.append(w);
-      }
-    }
-    return li;
-  }
-
-  /* Alphabetical: this list is for finding a place by name. A filter that
-     names a city keeps its country above it. */
-  function drawPlaces() {
-    const q = find.value.trim().toLowerCase();
-    const has = (s) => String(s || '').toLowerCase().includes(q);
-    offered = new Map();
-    const rows = [];
-    const all = state.countries.slice().sort((a, b) => a.name.localeCompare(b.name));
-    for (const c of all) {
-      const cityList = (c.cityList || []).length > 1 ? c.cityList : [];
-      const whole = !q || has(c.name) || has(c.code) || [].concat(c.alias || []).some(has);
-      const cities = whole ? cityList : cityList.filter((x) => has(x.name) || has(x.nick));
-      if (!whole && !cities.length) continue;
-      rows.push(placeRow(c, null));
-      for (const city of cities) rows.push(placeRow(c, city));
-    }
-    list.replaceChildren(...rows);
-    marks();
-    none.hidden = rows.length > 0;
-    none.textContent = state.countries.length
-      ? `No place matches “${find.value.trim()}”.`
-      : 'The exit list is empty. Add an account under Accounts first.';
-  }
-
-  function marks() {
-    const mine = new Set(picks.map((p) => p.code));
-    for (const b of list.querySelectorAll('[data-code]')) {
-      b.setAttribute('aria-pressed', String(mine.has(b.dataset.code)));
-    }
-  }
-
-  addBtn.addEventListener('click', () => {
-    if (pop.isOpen()) { pop.hide(true); return; }
-    if (working || !ex.ready) return;
-    find.value = '';
-    drawPlaces();
-    pop.show();
-  });
-  find.addEventListener('input', drawPlaces);
-  find.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const first = list.querySelector('.runpop__opt');
-    if (first && first.getAttribute('aria-pressed') !== 'true') toggle(first.dataset.code);
-  });
-  list.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-code]');
-    if (b) toggle(b.dataset.code);
-  });
-
-  /* -------------------------------------------------------- the run */
-
-  function runRow(p) {
-    const rows = [...runs.children];
-    const byLabel = rows.find((li) => li.dataset.label === String(p.label || ''));
-    if (byLabel) return byLabel;
-    const i = Number(p.i) - 1;
-    return Number.isInteger(i) && i >= 0 && i < rows.length ? rows[i] : null;
-  }
-
-  function setRun(li, phase, detail) {
-    li.dataset.phase = phase;
-    li.querySelector('.run__detail').textContent = detail || PHASE_SAID[phase] || '';
-  }
-
-  function drawRuns(sent) {
-    runs.replaceChildren(...sent.map((p) => {
-      const li = document.createElement('li');
-      li.className = 'run';
-      li.dataset.label = p.label;
-      const mark = document.createElement('span');
-      mark.className = 'run__mark';
-      mark.setAttribute('aria-hidden', 'true');
-      mark.append(icon('#i-check', 'ico run__ok'), icon('#i-x', 'ico run__no'));
-      const name = document.createElement('span');
-      name.className = 'run__name';
-      name.textContent = p.label;
-      const detail = document.createElement('span');
-      detail.className = 'run__detail';
-      li.append(mark, name, detail);
-      setRun(li, 'waiting');
-      return li;
-    }));
-    runs.hidden = !sent.length;
-  }
-
-  function release() {
-    working = false;
-    stopping = false;
-    if (held.make) { held.make = false; busy(make, false); }
-    if (held.stop) { held.stop = false; busy(stop, false); }
-  }
-
-  /* The server itself is always in the set, so an empty list of places is
-     still something to make. */
-  async function commit() {
-    if (working || !ex.ready) return;
-    pop.hide(false);
-    const sent = picks.map(({ country, city, provider, only, label }) =>
-      ({ country, city, provider, only, label }));
-    working = true;
-    stopping = false;
-    held.make = true;
-    busy(make, true);
-    drawRuns(sent);
-    said(told, sent.length ? 'Timing each place from the server…'
-      : 'Asking the server for its own config…', 'work');
-    paint();
-    let r = null;
-    try { r = await window.pywebview.api.buildExport(sent); } catch (err) { r = null; }
-    if (r && r.ok !== false) return;   // ExportDone carries the rest
-    if (!working) return;
-    release();
-    runs.hidden = true;
-    said(told, (r && r.error) || 'The server could not be asked.', 'bad');
-    paint();
-  }
-
-  function progress(p) {
-    if (!p || !working) return;
-    if (p.phase === 'saving') {
-      said(told, p.detail || 'Writing the slots on the server…', 'work');
-      return;
-    }
-    const li = runRow(p);
-    if (!li) return;
-    setRun(li, p.phase in PHASE_SAID ? p.phase : 'testing', p.detail || '');
-    if (stopping) return;
-    const rows = [...runs.children];
-    const at = rows.indexOf(li) + 1;
-    said(told, p.phase === 'testing'
-      ? `Timing ${at} of ${rows.length}: ${p.label || li.dataset.label}…`
-      : `${at} of ${rows.length} done.`, 'work');
-  }
-
-  function done(d) {
-    const cut = stopping;
-    release();
-    for (const li of runs.children) {
-      if (li.dataset.phase === 'testing' || li.dataset.phase === 'waiting') setRun(li, 'stopped');
-    }
-    if (!d || !d.ok) {
-      said(told, (d && d.error) || (cut ? 'Stopped before anything was made.'
-        : 'Nothing was made.'), 'bad');
-      paint();
-      return;
-    }
-    const links = Array.isArray(d.links) ? d.links : [];
-    result = { at: Date.now() / 1000, links, subscription: d.subscription || null };
-    const madeN = links.filter((l) => !l.error).length;
-    const failed = links.length - madeN;
-    said(told, `${madeN} config${madeN === 1 ? '' : 's'} made`
-      + (failed ? `; ${failed} place${failed === 1 ? '' : 's'} found no exit that worked.`
-        : '.') + (cut ? ' Stopped early.' : ''), failed ? '' : 'good');
-    runs.hidden = true;
-    drawResult();
-    paint();
-    out.scrollIntoView({ block: 'start' });
-  }
-
-  make.addEventListener('click', commit);
-
-  stop.addEventListener('click', async () => {
-    if (!working || stopping) return;
-    stopping = true;
-    held.stop = true;
-    busy(stop, true);
-    said(told, 'Stopping once the place being timed is done…', 'work');
-    let r = null;
-    try { r = await window.pywebview.api.cancelExport(); } catch (err) { r = null; }
-    if (r && r.ok !== false) return;
-    if (!working) return;
-    stopping = false;
-    held.stop = false;
-    busy(stop, false);
-    said(told, (r && r.error) || 'It would not stop.', 'bad');
-  });
-
-  /* -------------------------------------------------------- results */
-
-  const kindsOf = (l) => ['vless', 'vmess', 'ss'].filter((k) => l[k]);
-
-  /* The standard subscription is the links one to a line, in base64. Built
-     here only when the backend did not send one. */
-  function b64(text) {
-    const bytes = new TextEncoder().encode(text);
-    let s = '';
-    for (let i = 0; i < bytes.length; i += 1) s += String.fromCharCode(bytes[i]);
-    return btoa(s);
-  }
-
-  function lines(k) {
-    return (result ? result.links : []).filter((l) => !l.error && l[k]).map((l) => l[k]);
-  }
-
-  /* Whole device pixels per module, shown at exactly that size and never
-     scaled by CSS: a module smeared across two pixels is one a phone camera
-     reads as grey. */
-  function drawQr(canvas, text) {
-    if (typeof window.qrcode !== 'function') return false;
-    let qr = null;
-    try {
-      qr = qrcode(0, 'M');
-      qr.addData(text, 'Byte');
-      qr.make();
-    } catch (err) {
-      return false;   // longer than a code can hold
-    }
-    const n = qr.getModuleCount();
-    const cells = n + QUIET * 2;
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    let unit = Math.max(1, Math.round((QR_SIDE * dpr) / cells));
-    if (unit > 1 && (unit * cells) / dpr > QR_MAX) unit -= 1;
-    const side = unit * cells;
-    canvas.width = side;
-    canvas.height = side;
-    canvas.style.width = `${side / dpr}px`;
-    canvas.style.height = `${side / dpr}px`;
-    const g = canvas.getContext('2d');
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, side, side);
-    g.fillStyle = '#000';
-    for (let r = 0; r < n; r += 1) {
-      for (let c = 0; c < n; c += 1) {
-        if (qr.isDark(r, c)) g.fillRect((c + QUIET) * unit, (r + QUIET) * unit, unit, unit);
-      }
-    }
-    return true;
-  }
-
-  function uploadSaid(up) {
-    if (up === undefined || up === null || up === '') return '';
-    if (typeof up === 'number') {
-      const [v, u] = splitBytes(up);
-      return `${v} ${u}/s up`;
-    }
-    const s = String(up);
-    return /\bup\b/i.test(s) ? s : `${s} up`;
-  }
-
-  function card(l) {
-    const li = document.createElement('li');
-    li.className = 'qr';
-    const k = Number(l.k) || 0;
-    byCard.set(li, l);
-
-    const head = document.createElement('div');
-    head.className = 'qr__head';
-    const name = document.createElement('span');
-    name.className = 'qr__name';
-    name.textContent = l.name || (k === 0 ? 'The server itself' : `Slot ${k}`);
-    const slot = document.createElement('span');
-    slot.className = 'qr__slot mono';
-    slot.textContent = `slot ${k}`;
-    head.append(name, slot);
-    li.append(head);
-
-    const meta = document.createElement('p');
-    meta.className = 'qr__meta';
-    if (k === 0) {
-      meta.textContent = `Comes out at your server${ex.host ? `, ${ex.host}` : ''}.`;
-    } else if (l.exit || l.upload !== undefined) {
-      const up = uploadSaid(l.upload);
-      meta.textContent = (l.exit ? `Comes out at ${l.exit}` : 'Pinned') + (up ? ` · ${up}` : '');
-    }
-    if (meta.textContent) li.append(meta);
-
-    if (l.error || !kindsOf(l).length) {
-      li.dataset.failed = '1';
-      const err = document.createElement('p');
-      err.className = 'note is-bad';
-      err.textContent = l.error || 'The server sent no link for this slot.';
-      li.append(err);
-      return li;
-    }
-
-    const kinds = kindsOf(l);
-    if (kinds.length > 1) {
-      const seg = document.createElement('div');
-      seg.className = 'seg qr__kind' + (kinds.length === 3 ? ' seg--three' : '');
-      seg.setAttribute('role', 'group');
-      seg.setAttribute('aria-label', `Which kind of link for ${name.textContent}`);
-      const slide = document.createElement('i');
-      slide.className = 'seg__slide';
-      slide.setAttribute('aria-hidden', 'true');
-      seg.append(slide);
-      for (const kk of kinds) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'seg__opt';
-        b.dataset.proto = kk;
-        b.textContent = KINDS[kk];
-        seg.append(b);
-      }
-      li.append(seg);
-    }
-
-    const box = document.createElement('div');
-    box.className = 'qr__code';
-    const canvas = document.createElement('canvas');
-    canvas.setAttribute('role', 'img');
-    box.append(canvas);
-    const nocode = document.createElement('p');
-    nocode.className = 'note note--dim qr__none';
-    nocode.hidden = true;
-    const link = document.createElement('code');
-    link.className = 'path mono qr__link';
-    const acts = document.createElement('div');
-    acts.className = 'pane__row';
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'btn btn--quiet btn--auto qr__copy';
-    copyBtn.textContent = 'Copy link';
-    acts.append(copyBtn);
-    li.append(box, nocode, link, acts);
-    setKind(li, kind);
-    return li;
-  }
-
-  function setKind(li, want) {
-    const l = byCard.get(li);
-    if (!l || li.dataset.failed === '1') return;
-    const kinds = kindsOf(l);
-    const k = kinds.includes(want) ? want : (kinds.includes('vless') ? 'vless' : kinds[0]);
-    li.dataset.proto = k;
-    const seg = li.querySelector('.qr__kind');
-    if (seg) {
-      seg.dataset.proto = k;
-      for (const b of seg.querySelectorAll('.seg__opt')) {
-        b.setAttribute('aria-pressed', String(b.dataset.proto === k));
-      }
-    }
-    const text = String(l[k]);
-    li.querySelector('.qr__link').textContent = text;
-    const canvas = li.querySelector('canvas');
-    const drew = drawQr(canvas, text);
-    li.querySelector('.qr__code').hidden = !drew;
-    canvas.setAttribute('aria-label', `QR code of the ${KINDS[k]} link`);
-    const nocode = li.querySelector('.qr__none');
-    nocode.hidden = drew;
-    nocode.textContent = drew ? '' : 'This one is too long for a code. Copy the link instead.';
-  }
-
-  function paintKind() {
-    kindSeg.dataset.proto = kind;
-    for (const b of kindSeg.querySelectorAll('.seg__opt')) {
-      b.setAttribute('aria-pressed', String(b.dataset.proto === kind));
-    }
-    $('shareCopySub').disabled = !lines(kind).length;
-    $('shareCopyAll').disabled = !lines(kind).length;
-  }
-
-  function drawResult() {
-    out.hidden = !ex.ready || !result;
-    if (!result) return;
-    paintAt();
-    const links = result.links.slice().sort((a, b) => (Number(a.k) || 0) - (Number(b.k) || 0));
-    cards.replaceChildren(...links.map(card));
-    paintKind();
-  }
-
-  cards.addEventListener('click', (e) => {
-    const li = e.target.closest('.qr');
-    if (!li) return;
-    const opt = e.target.closest('.seg__opt');
-    if (opt) {
-      if (opt.dataset.proto !== li.dataset.proto) setKind(li, opt.dataset.proto);
-      return;
-    }
-    const btn = e.target.closest('.qr__copy');
-    const l = byCard.get(li);
-    if (btn && l) copyText(btn, String(l[li.dataset.proto] || ''));
-  });
-
-  for (const b of kindSeg.querySelectorAll('.seg__opt')) {
-    b.addEventListener('click', () => {
-      kind = b.dataset.proto;
-      paintKind();
-      for (const li of cards.children) if (li.dataset.proto !== kind) setKind(li, kind);
-    });
-  }
-
-  $('shareCopyAll').addEventListener('click', (e) =>
-    copyText(e.currentTarget, lines(kind).join('\n')));
-  $('shareCopySub').addEventListener('click', (e) => {
-    const sent = result && result.subscription && result.subscription[kind];
-    const all = lines(kind);
-    copyText(e.currentTarget, sent || (all.length ? b64(all.join('\n')) : ''));
-  });
-
-  /* After a key is used: the server it shares may be a different one. */
-  async function refresh() {
-    let info = null;
-    try { info = await window.pywebview.api.info(); } catch (err) { info = null; }
-    if (info) take(info);
-  }
-
-  return { take, opened, hide: () => pop.hide(false), progress, done, refresh };
-})();
-
-window.onExportProgress = (p) => sharePane.progress(p);
-window.onExportDone = (d) => sharePane.done(d);
-
 /* ---------------------------------------------------------------- prefs */
 
 function paintPrefs(info) {
@@ -3344,7 +2447,6 @@ function paintPrefs(info) {
   $('folderCount').textContent =
     `${info.serverCount || 0} servers · ${state.countries.length} countries`;
   state.serverCount = info.serverCount || 0;
-  state.tunnelReady = !!info.tunnelReady;
   if (info.reachPerProvider) state.reachPer = info.reachPerProvider;
   paintReachPer();
   paintAbout(info);
@@ -3365,7 +2467,6 @@ function paintPrefs(info) {
     setHint(`${state.countries.length} countries ready.`);
   }
 
-  if (info.mode) state.way = info.mode;
   paintWay();
   paintSetStatus(info);
   if (info.routeWith) state.routeWith = info.routeWith;
@@ -3374,15 +2475,6 @@ function paintPrefs(info) {
   splitPane.take(info);
   paintRouteWith();
   lanPane.take(info);
-  sharePane.take(info);
-  // Asked for separately: it looks for the client on disk and pokes the
-  // port, which is more than info() should be doing on every repaint. The
-  // strip is painted again when it lands - until then nothing here knows
-  // whether there is a tunnel, and it would say there is not.
-  window.pywebview.api.tunnelPlan().then((plan) => {
-    paintTunnel(plan);
-    paintWay();
-  });
   // #authUser, #authPass and #authSaid were the credentials pane, and they
   // went the same way #authPill did when the accounts roster replaced it.
   // Filling them in stayed behind, and $('authUser').value threw on every
@@ -3397,13 +2489,11 @@ function paintPrefs(info) {
   // single username, which is the whole reason the pane was replaced.
 }
 
-/* The settings home's top row: how many providers can connect, how
-   Windows is routed, and whether your own server is set up. And the small
-   counts on the rows under it. */
+/* The settings home's top row: how many providers can connect and how
+   Windows is routed. And the small counts on the rows under it. */
 function paintSetStatus(info) {
   const per = (info && info.providerState) || {};
   const ready = Object.keys(per).filter((k) => per[k].usable).length;
-  const server = !!(info && info.tunnelReady);
   const tun = (info && info.routeWith) === 'tun';
   const routed = state.systemProxy;
   const put = (id, text, on) => {
@@ -3412,8 +2502,7 @@ function paintSetStatus(info) {
   };
   put('setAcct', ready ? `${ready} ready` : 'none', ready > 0);
   put('setRoute', routed ? (tun ? 'Tunnel' : 'Proxy') : 'Off', routed);
-  put('setServer', server ? 'Ready' : 'Not set', server);
-  $('setAcctTag').textContent = String(ready + (server ? 1 : 0));
+  $('setAcctTag').textContent = String(ready);
   $('setPortTag').textContent = String(info && info.port || state.port || '');
   $('setServersTag').textContent = String((info && info.serverCount) || 0);
 }
@@ -4061,25 +3150,11 @@ const ROUTE_WHY = {
     + 'took on the front of its name, and drops it again. That is the number '
     + 'the list is ordered by, and the only way to know it. Your connection '
     + 'goes down and up once per server, so reckon in minutes.',
-  'server+exit': 'Points your server at each exit in turn and measures from '
-    + 'the far side of the tunnel — which is the leg your traffic takes now, '
-    + 'and it does not agree with the other one. Nothing disconnects and '
-    + 'nothing is elevated, so this runs in the background.',
-  'server': 'Asks what your own server serves, with no exit in front of it. '
-    + 'One address and one row: the quickest way to tell a site refusing your '
-    + 'server from a site refusing the exits.',
 };
 
 const ROUTE_SAYS = {
-  'provider': 'Times the OpenVPN handshake from here. The honest number for '
-    + 'a connection you make yourself, and the wrong one for traffic that '
-    + 'leaves through your server.',
-  'server+exit': 'Sets each exit on your server in turn and measures from '
-    + 'the far side of the tunnel. One at a time, because the server holds a '
-    + 'single exit chain.',
-  'server': 'Asks what your own server serves, without any exit in front of '
-    + 'it. The quickest answer to whether a site is refusing the server '
-    + 'rather than the exits.',
+  'provider': 'Times the OpenVPN handshake from here: the honest number for '
+    + 'a connection made from this line.',
 };
 
 function drawRoute(plan) {
@@ -4252,7 +3327,7 @@ async function bootSteps() {
   // intro rather than after it. Opened afterwards, it arrived a beat late:
   // the intro takes a moment to fade and the main screen it uncovered was
   // on screen for that moment, Connect button and all.
-  const welcome = !info.hasCredentials && !info.tunnelReady;
+  const welcome = !info.hasCredentials;
   if (welcome) openWelcome();
   if (!info.introSeen) await runIntro();
   ready();
@@ -4260,12 +3335,10 @@ async function bootSteps() {
   if (!info.hasCredentials) {
     setStatus('NOT SET UP', 'fail', 'No sign-in details yet', '');
     // Guidance, not a failure: it goes in the notes, not to Windows.
-    setHint('Add an account, or your own server, and this can connect.', false);
+    setHint('Add an account and this can connect.', false);
     render();
     // Nothing to connect with: the welcome above asks how it will
-    // connect, rather than opening Settings on a page of options. A copy
-    // with its own server set up already has an answer and carries on to
-    // the main screen.
+    // connect, rather than opening Settings on a page of options.
     paintUse(info);
     acctRefresh().catch(() => {});
     if (welcome) return;
@@ -4378,7 +3451,7 @@ $('orbMotion').addEventListener('click', async (e) => {
   await window.pywebview.api.setOrbMotion(b.dataset.motion);
 });
 /* Settings, Accounts: a provider's row opens its own page; the last
-   row adds one; your own server's setup folds behind "Set one up". */
+   row adds one. */
 for (const card of document.querySelectorAll('.prov')) {
   const head = card.querySelector('.prov__head');
   head.setAttribute('role', 'button');
@@ -4397,11 +3470,6 @@ for (const card of document.querySelectorAll('.prov')) {
 $('provAdd').addEventListener('click', () => showScreen('addprov'));
 for (const b of document.querySelectorAll('#addProv [data-pick]')) {
   b.addEventListener('click', () => {
-    if (b.dataset.pick === 'server') {
-      showScreen('server');
-      $('tunnelKey').focus();
-      return;
-    }
     showScreen(b.dataset.pick);
     acctSetProvider(b.dataset.pick);
     acctShowForm(true);
@@ -4424,8 +3492,6 @@ function paintFailover(f) {
       .setAttribute('aria-checked', String(f[key] !== false));
   }
 }
-$('tunnelSetupOpen').addEventListener('click', () => showScreen('setup'));
-$('serverRow').addEventListener('click', () => showScreen('server'));
 $('acctDlgBack').addEventListener('click', () => acctShowForm(false));
 
 /* About: where this copy is, and the way to open each place. */
@@ -4526,14 +3592,6 @@ const iranPage = (() => {
     async opened() { await load(); paint(); },
   };
 })();
-// Test on the card is the setup screen's Test; its answer is said in both.
-$('tunnelKeyTest').addEventListener('click', () => $('tunnelTest').click());
-new MutationObserver(() => {
-  const from = $('tunnelSaid');
-  const to = $('tunnelSaidHere');
-  to.textContent = from.textContent;
-  to.className = from.className.replace('tunnelSaid', '');
-}).observe($('tunnelSaid'), { childList: true, characterData: true, subtree: true, attributes: true });
 
 /* Split tunnel: Programs and Sites are rows that open to their lists, and
    say under their names what is in them. */
@@ -4695,34 +3753,6 @@ $('way').addEventListener('click', (e) => {
   if (opt && !opt.disabled) chooseWay(opt.dataset.way);
 });
 
-$('tunnelSave').addEventListener('click', saveTunnel);
-$('tunnelTest').addEventListener('click', testTunnel);
-$('tunnelScan').addEventListener('click', rescanEdges);
-$('tunnelPeek').addEventListener('click', () => peek('tunnelPass', 'tunnelPeek'));
-$('tunnelApiPeek').addEventListener('click', () => peek('tunnelApi', 'tunnelApiPeek'));
-$('tunnelApi').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') saveTunnel();
-});
-$('tunnelCopy').addEventListener('click', async (e) => {
-  // What is shown is the readable version; what goes to the clipboard is the
-  // whole installer in one line, because nothing hosts it and the script has
-  // to reach the server somehow.
-  const r = await window.pywebview.api.installCommand($('tunnelDomain').value.trim());
-  if (!r || !r.ok) { said($('tunnelSaid'), (r && r.error) || 'nothing to copy', 'bad'); return; }
-  await copyText(e.currentTarget, r.command);
-  // The passwords may have just been made, and the address saved with them.
-  paintTunnel(await window.pywebview.api.tunnelPlan());
-  said($('tunnelSaid'), 'Copied — paste it into SSH as root, then press Test.', 'good');
-});
-for (const [id, key, what] of [['tunnelCopyStatus', 'status', 'status'],
-                               ['tunnelCopyUninstall', 'uninstall', 'uninstall']]) {
-  $(id).addEventListener('click', async (e) => {
-    const r = await window.pywebview.api.installCommand($('tunnelDomain').value.trim());
-    if (!r || !r.ok) { said($('tunnelSaid'), (r && r.error) || 'nothing to copy', 'bad'); return; }
-    await copyText(e.currentTarget, r[key]);
-    said($('tunnelSaid'), `Copied the ${what} command.`, 'good');
-  });
-}
 
 /* The picker is a Windows dialog and it is its own feedback while it is up.
    What these are for is the part after it closes - reading a folder of two
@@ -6139,9 +5169,7 @@ function showScreen(slug) {
   $('prefsBody').scrollTop = 0;
   state.screen = found ? slug : null;
   splitPane.hide();
-  sharePane.hide();
   lanPane.screen(state.screen);
-  if (state.screen === 'share') sharePane.opened();
   if (state.screen === 'iran') iranPage.opened();
   if (state.screen === 'addprov') paintAddProv();
   // The floor belongs to the top level and nowhere else. Behind a screen
@@ -6165,7 +5193,7 @@ function showSettingsMenu() {
 
 /* One level up. A screen reached from inside another goes back to that one
    rather than to the menu: Other devices is opened from Connection. */
-const SCREEN_PARENT = { share: 'server', setup: 'server', server: 'accounts', surfshark: 'accounts', windscribe: 'accounts',
+const SCREEN_PARENT = { surfshark: 'accounts', windscribe: 'accounts',
   addprov: 'accounts', apps: 'routing', sites: 'routing', iran: 'routing' };
 function paintAddProv() {
   for (const key of ['surfshark', 'windscribe']) {
@@ -6174,15 +5202,11 @@ function paintAddProv() {
     pill.textContent = n ? `${n} account${n === 1 ? '' : 's'}` : 'none';
     pill.dataset.state = n ? 'on' : 'off';
   }
-  const own = $('addProvServer');
-  own.textContent = state.tunnelReady ? 'set up' : 'not set';
-  own.dataset.state = state.tunnelReady ? 'on' : 'off';
 }
 function backOne() {
   showScreen(SCREEN_PARENT[state.screen] || null);
 }
 
-$('shareRow').addEventListener('click', () => showScreen('share'));
 
 $('prefsMenu').addEventListener('click', (e) => {
   const row = e.target.closest('.menu__row');
@@ -7611,12 +6635,6 @@ for (const b of $('welcomeDlg').querySelectorAll('[data-provider]')) {
   });
 }
 
-$('welcomeServer').addEventListener('click', () => {
-  shut($('welcomeDlg'));
-  $('prefs').showModal();
-  showScreen('accounts');
-  refreshPrefs();
-});
 
 /* The setup: an account's servers fetched and then pinned, with each step
    shown as it happens. What the Android app does on its own after a sign-in

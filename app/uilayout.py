@@ -219,22 +219,15 @@ def _prefs_working(p):
     longer produce.
     """
     p.click('#settings', 1.0)
-    p.click('.menu__row[data-goto="accounts"]', 0.5)
-    p.do("document.getElementById('prefsBody').scrollTop = 720", 0.2)
-    p.do("busy(document.getElementById('tunnelTest'), true);"
-         "said(document.getElementById('tunnelSaid'),"
-         "     'Starting the client and asking the server…', 'work');"
-         "var pill = document.getElementById('tunnelPill');"
-         "pill.dataset.state = 'work'; pill.textContent = 'asking'", 0.5)
+    p.click('.menu__row[data-goto="servers"]', 0.5)
+    p.do("busy(document.getElementById('pinGo'), true);"
+         "said(document.getElementById('pinSaid'),"
+         "     'Looking the names up over DoH…', 'work')", 0.5)
 
 
 def _shut_prefs_working(p):
-    p.do("busy(document.getElementById('tunnelTest'), false);"
-         "said(document.getElementById('tunnelSaid'), '');"
-         # Put the pill back from where it came, rather than from a guess:
-         # paintTunnel on an empty object would leave it reading "no client"
-         # for every state after this one.
-         "if (state.tunnel) paintTunnel(state.tunnel);"
+    p.do("busy(document.getElementById('pinGo'), false);"
+         "said(document.getElementById('pinSaid'), '');"
          "showScreen(null);"
          "document.getElementById('prefs').close()")
 

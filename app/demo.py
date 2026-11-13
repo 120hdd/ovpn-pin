@@ -147,8 +147,8 @@ def _install_engine(engine, px):
     E = engine.Engine
     original_disconnect = E.disconnect
 
-    def _spawn(self, ip, host, auth_file=None, tunnel=None):
-        self._demo_next = {'ip': ip or tunnel, 'name': host or 'your server'}
+    def _spawn(self, ip, host, auth_file=None):
+        self._demo_next = {'ip': ip, 'name': host}
         return FakeChild(), os.path.join(paths.STATE_DIR, 'demo.out')
 
     def _wait_listening(self, child, out_path, seconds=20):
@@ -360,37 +360,15 @@ def _install_pin(pin, sweep):
 # ------------------------------------------------------------- the api
 
 def install_api(Api, accounts):
-    """The few Api methods that reach a server of their own."""
-
-    def testTunnel(self):
-        time.sleep(1.2)
-        return {'ok': True, 'demo': True, **(self.tunnelPlan() or {})}
+    """The few Api methods that would touch Windows or the outside."""
 
     def fixLanShareFirewall(self):
         return {'ok': True}
 
-    def _through_tunnel(self, country, mode, provider=None, only=None, city=None):
-        progress = lambda p: self._emit('Progress', p)
-        if mode == 'tunnel':
-            progress({'phase': 'starting'})
-            child, out = self._engine._spawn(None, None, tunnel='203.0.113.7')
-            self._engine._wait_listening(child, out)
-            self._engine.child = child
-            self._engine._engage(progress, keep=None, watch=child.pid)
-            self._engine.exit_info = {'ip': '203.0.113.7', 'host': 'your server',
-                                      'country': 'de', 'city': 'Frankfurt',
-                                      'provider': 'tunnel', 'answered': 0.4,
-                                      'pid': child.pid, 'since': time.time()}
-            return self._engine.status()
-        return self._engine.connect(country, progress, provider=provider,
-                                    only=only, city=city)
-
     def demoAccounts(self):
         return {'ok': True, 'accounts': ACCOUNTS}
 
-    Api.testTunnel = testTunnel
     Api.fixLanShareFirewall = fixLanShareFirewall
-    Api._through_tunnel = _through_tunnel
     Api.demoAccounts = demoAccounts
 
 

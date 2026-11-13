@@ -7838,3 +7838,4 @@ canvas.blob__body {
 #picker #list .row--city::before, #picker #list .row--city::after,
 #picker #list .row--city:not(.is-last) + .exits::before { display: none; }
 #picker #list .exits { padding-left: 12px; }
+#prefs .setstat { grid-template-columns: repeat(2, minmax(0, 1fr)); }

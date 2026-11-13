@@ -31,7 +31,6 @@ def test_frozen_data_outside_install():
         (install / '.state' / 'proxy.state').write_text('stale process')
         (install / '.state' / 'system-proxy-before.json').write_text('stale proxy')
         (install / '.ovpn-auth').write_text('service credentials')
-        (install / 'gost.exe').write_bytes(b'client')
         (install / 'Resolve-OvpnRemote.ps1').write_text('script')
 
         data = local / 'Relay'
@@ -63,13 +62,10 @@ def test_frozen_data_outside_install():
         assert Path(paths.DATA_DIR) == data
         assert Path(paths.AUTH_FILE) == data / '.ovpn-auth'
         assert Path(paths.SCRIPTS_DIR) == install
-        assert Path(paths.gost_exe()) == install / 'gost.exe'
         class ProxyPaths:
             pass
         proxy_paths = ProxyPaths()
         paths.point_proxy_module_at_data(proxy_paths)
-        assert Path(proxy_paths.TUNNEL_SETTINGS) == data / '.state' / 'tunnel.json'
-        assert Path(proxy_paths.TUNNEL_STATE) == data / '.state' / 'tunnel'
         paths.prepare_data()
         assert (data / 'servers' / 'starter.ovpn').read_text() == 'user version'
         assert (data / 'servers' / 'new.ovpn').read_text() == 'new'

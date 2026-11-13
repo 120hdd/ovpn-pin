@@ -1370,7 +1370,7 @@ class Engine:
         otherwise the loopback and nothing else."""
         return paths.LAN_HOST if self.lan_share else paths.LOOPBACK_HOST
 
-    def _spawn(self, ip, host, auth_file=None, tunnel=None):
+    def _spawn(self, ip, host, auth_file=None):
         """The proxy runs as its own process, exactly as `--detach` starts
         it. Keeping it out of this one means a wedged connection cannot take
         the window down with it, and the window closing does not have to be
@@ -1383,7 +1383,7 @@ class Engine:
         out_path = os.path.join(paths.STATE_DIR, f'proxy-{self.port}.out')
         os.makedirs(paths.STATE_DIR, exist_ok=True)
         argv = paths.worker_argv(ip, host, self.port,
-                                 auth_file or self.auth_file, tunnel,
+                                 auth_file or self.auth_file,
                                  listen=self.listen_host())
         flags = 0x08 | 0x200 if os.name == 'nt' else 0   # DETACHED, NEW_GROUP
         with open(out_path, 'w', encoding='utf-8') as out:
@@ -1452,31 +1452,6 @@ class Engine:
             # holding the word "connected" back for it made every connect a
             # second slower than it had to be. The caller confirms
             # afterwards and fills the address in when it arrives.
-            return self.status()
-
-    def connect_tunnel(self, address, label, progress):
-        """Come up on a tunnel whose local end is already listening.
-
-        The half of connect() that chooses an exit has nothing to do here:
-        the tunnel is already abroad, and which address the far end leaves by
-        is its business, not ours. What is left is the same in both - spawn
-        the worker, wait for it to listen, point the machine at it - so the
-        window, the meter and the host list cannot tell the difference.
-        """
-        with self.lock:
-            self.disconnect(quiet=True)
-            progress({'phase': 'starting', 'country': label, 'city': ''})
-
-            child, out_path = self._spawn(None, None, tunnel=address)
-            self._wait_listening(child, out_path)
-            self.child = child
-
-            self._engage(progress, watch=child.pid)
-
-            self.exit_info = {'ip': address, 'host': '', 'country': label,
-                              'city': '', 'answered': 0.0,
-                              'pid': child.pid, 'since': time.time(),
-                              'tunnel': True}
             return self.status()
 
     def disconnect(self, quiet=False):
@@ -1564,7 +1539,7 @@ class Engine:
                 progress({'phase': 'adapter'})
             self.tun.start(self.port, keep=[keep] if keep else [],
                            watch=watch, own=[sys.executable],
-                           carriers=[paths.gost_exe()],
+                           carriers=[],
                            split_rules=split.rules(self.split))
         else:
             if progress:
@@ -1703,15 +1678,12 @@ class Engine:
 
             info = self.exit_info or {'ip': rec['ip'], 'host': rec['name']}
             self.disconnect(quiet=True)
-            if info.get('tunnel'):
-                child, out_path = self._spawn(None, None, tunnel=info['ip'])
-            else:
-                # A Windscribe exit opens with its own credential; the one
-                # that was raced for decides, as it did the first time.
-                auth = (windscribe.AUTH_FILE
-                        if info.get('provider') == accounts.WINDSCRIBE
-                        else None)
-                child, out_path = self._spawn(info['ip'], info['host'], auth)
+            # A Windscribe exit opens with its own credential; the one that
+            # was raced for decides, as it did the first time.
+            auth = (windscribe.AUTH_FILE
+                    if info.get('provider') == accounts.WINDSCRIBE
+                    else None)
+            child, out_path = self._spawn(info['ip'], info['host'], auth)
             self._wait_listening(child, out_path)
             self.child = child
             self._engage(keep=None if info.get('tunnel') else info.get('ip'),
