@@ -270,7 +270,7 @@ def run_selftest():
         # numbers are not the app's numbers sends whoever reads it the wrong
         # way, which is worse than not printing them.
         if (saved.get('source') or
-                ('folder:x' if saved.get('folderIsSite') else 'all')) == 'all':
+                ('folder:x' if saved.get('folderIsSite') else 'all')) in ('all', 'starred'):
             for name in paths.SERVER_DIRS:
                 path = os.path.join(paths.DATA_DIR, name)
                 if os.path.isdir(path) and path not in e.folders:
