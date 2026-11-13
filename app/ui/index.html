@@ -1267,53 +1267,29 @@
 
     <section class="screen" data-screen="servers" hidden>
 
-    <p class="setcap">WHERE THEY ARE</p>
-    <section class="pane pane--strip" style="--i:4">
-      <div class="pane__head">
-        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg></span>
-        <h3 class="pane__title">Server folder</h3>
-        <span class="pill pill--quiet" id="folderCount"></span>
-      </div>
-      <p class="path mono" id="folderPath">&mdash;</p>
-      <div class="pane__row">
-        <button class="btn btn--quiet btn--auto" id="chooseFolder" type="button">Choose folder&hellip;</button>
-        <button class="btn btn--quiet btn--auto" id="resetFolder" type="button">Use default</button>
-      </div>
-    </section>
+
 
 
 
     <!-- 5 · a folder in, a folder out, and the one decision in between.
          Shaped as the route it describes rather than as another form: three
          nodes on a line, which is what the operation is. -->
-    <section class="pane pane--pipe" id="prefPin" style="--i:5">
-      <div class="pane__head">
-        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg></span>
-        <h3 class="pane__title">Pin them to real addresses</h3>
+    <p class="setcap">PINNING</p>
+    <section class="pane scard sv" id="prefPin">
+      <div class="srow">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-pin"/></svg>
+        <span class="srow__copy"><b id="pinTitle">Pin to real addresses</b><small>looked up over DoH, written into each file</small></span>
         <span class="pill pill--quiet" id="pinCount"></span>
       </div>
-      <p class="pane__why">A config you download points at a <b>hostname</b>,
+      <p class="help" data-help-at="pinTitle">A config you download points at a <b>hostname</b>,
         and on a censored line that is the weak link: the resolver answers
         with an address on your own network, OpenVPN dials it, and nothing
         ever leaves the building. This asks over DoH instead, throws away the
         forged answers and writes the address into the file. A hostname with
         four addresses gives you four files.</p>
+      <div class="sblock" id="pinRouteStep">
+        <p class="sblock__cap">Look the names up</p>
 
-      <ol class="flow">
-        <li class="flow__step">
-          <span class="flow__cap">From</span>
-          <div class="pane__source">
-            <p class="path path--flush mono" id="pinFolder">—</p>
-            <button class="btn btn--quiet btn--auto" id="pinPick" type="button">Change…</button>
-          </div>
-        </li>
-
-        <li class="flow__step" id="pinRouteStep">
-          <span class="flow__cap">Over</span>
-          <div class="flow__body">
-            <!-- Two answers, and the app always gives one of them. Left to
-                 itself the resolver tries direct and then goes hunting for a
-                 proxy, which is a third answer to a question asked as two. -->
             <div class="seg" id="pinRoute" data-route="proxy">
               <i class="seg__slide" aria-hidden="true"></i>
               <button class="seg__opt" type="button" data-route="proxy"
@@ -1328,17 +1304,7 @@
                      autocomplete="off" spellcheck="false" aria-label="Proxy port">
             </label>
             <p class="note" id="pinRouteSaid"></p>
-          </div>
-        </li>
-
-        <li class="flow__step">
-          <span class="flow__cap">Into</span>
-          <div class="pane__source">
-            <p class="path path--flush mono" id="pinOut">—</p>
-            <button class="btn btn--quiet btn--auto" id="pinOutPick" type="button">Change…</button>
-          </div>
-        </li>
-      </ol>
+      </div>
 
       <div class="pane__go">
         <div class="btn-shell">
@@ -1375,12 +1341,12 @@
 
       <!-- A footnote to the button rather than a section of its own: it
            changes what the run costs, not what it produces. -->
-      <div class="pane__aside">
-        <p class="pane__aside__label"><span id="pinTestCap">Check each address once it is written</span></p>
+      <div class="pane__aside srow">
+        <span class="srow__copy"><b id="pinTestCap">Check each address once it is written</b></span>
         <p class="help" data-help-at="pinTestCap">Knock on each address once it is
           written, so a dead one is marked here rather than found later. UDP
           cannot be knocked on and says so.</p>
-        <button class="toggle toggle--sm" id="pinTest" type="button"
+        <button class="toggle" id="pinTest" type="button"
                 role="switch" aria-checked="true"><span></span></button>
       </div>
 
@@ -1392,21 +1358,21 @@
 
     <!-- 5½ · the light one. One exit per country, timed by how quickly its
          proxy answers - what the list's Fastest first is made of. -->
-    <section class="pane" id="prefQuick" style="--i:6">
-      <div class="pane__head">
-        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg></span>
-        <h3 class="pane__title">Testing exits</h3>
+    <p class="setcap">TESTING</p>
+    <section class="pane scard sv" id="prefQuick">
+      <div class="srow">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-bolt"/></svg>
+        <span class="srow__copy"><b id="quickTitle">Testing exits</b><small>what the bolt on a country does</small></span>
       </div>
-      <p class="pane__why">The bolt on a country tests its exits. Each one it
+      <p class="help" data-help-at="quickTitle">The bolt on a country tests its exits. Each one it
         asks is a login with that provider's account, and too many of those
         at once from one address is what gets an account locked. This is how
         many exits of one provider are asked at the same time; providers
         still run side by side.</p>
-      <div class="pane__body">
-        <div class="quick__row">
-          <span class="quick__cap"><span id="reachPerCap">At once, per provider</span>
-            <span class="quick__sub help" data-help-at="reachPerCap">Fewer is gentler on the account, more is quicker.</span></span>
-          <span class="stepper">
+      <div class="srow">
+        <span class="srow__copy"><b id="reachPerCap">At once, per provider</b></span>
+        <span class="help" data-help-at="reachPerCap">Fewer is gentler on the account, more is quicker.</span>
+        <span class="stepper">
             <input class="field__in mono" id="reachPer" type="number"
                    min="1" max="24" step="1" inputmode="numeric"
                    aria-label="How many exits of one provider are tested at once">
@@ -1421,32 +1387,21 @@
               </button>
             </span>
           </span>
-        </div>
-        <p class="note" id="reachPerSaid"></p>
       </div>
+      <p class="note snote" id="reachPerSaid"></p>
     </section>
 
     <!-- 6 · the heavy one -->
-    <section class="pane pane--major" id="prefSweep" style="--i:6">
-      <div class="pane__head">
-        <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-gauge"/></svg></span>
-        <h3 class="pane__title">Time the servers properly</h3>
+    <p class="setcap">TIMING</p>
+    <section class="pane scard sv" id="prefSweep">
+      <div class="srow">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-gauge"/></svg>
+        <span class="srow__copy"><b id="sweepTitle">Time the servers properly</b><small>orders the list by real handshakes</small></span>
       </div>
-      <!-- Rewritten per route below. What the test does is not the same
-           sentence for all three, and a paragraph describing OpenVPN above a
-           run that never touches it is worse than no paragraph. -->
-      <p class="pane__why" id="sweepWhy">Connects to each one for real, writes how long its
+      <p class="help" id="sweepWhy" data-help-at="sweepTitle">Connects to each one for real, writes how long its
         handshake took on the front of its name, and drops it again. That is the
         number the list is ordered by, and the only way to know it. Your
         connection goes down and up once per server, so reckon in minutes.</p>
-      <!-- The folder and the way to change it, together. It says which
-           servers are about to be measured, so the verb that changes it
-           belongs beside it and not down beside Start, which is about the
-           run rather than about the subject of it. -->
-      <div class="pane__source">
-        <p class="path path--flush mono" id="sweepFolder">—</p>
-        <button class="btn btn--quiet btn--auto" id="sweepPick" type="button">Another folder…</button>
-      </div>
 
       <!-- Four decisions, and until now four open lists stacked on top of
            each other: three routes, four groupings, a row of companies and a
@@ -1617,7 +1572,19 @@
       <ol class="tally" id="sweepTally" hidden></ol>
     </section>
 
-    </section>
+
+    <!-- Folders are not chosen in the app any more (About shows where they
+         are). The old controls stay, hidden, for the code that still
+         enables and disables them. -->
+    <div class="gone" hidden>
+      <button id="chooseFolder" type="button"></button>
+      <button id="resetFolder" type="button"></button>
+      <button id="pinPick" type="button"></button>
+      <button id="pinOutPick" type="button"></button>
+      <button id="sweepPick" type="button"></button>
+      <p id="sweepFolder"></p>
+    </div>
+        </section>
 
     <!-- The tray menu's switches, here as well: a setting only reachable by
          right-clicking an icon in the corner of the taskbar is one most
@@ -1728,6 +1695,21 @@
         <span class="srow__copy"><b>Listening on</b></span>
         <span class="mono srow__val" id="aboutPort">127.0.0.1:8877</span>
       </div>
+      <button class="srow srow--go" type="button" data-place="servers">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-folder"/></svg>
+        <span class="srow__copy"><b>Servers <span class="srow__count" id="folderCount"></span></b><small id="folderPath">&mdash;</small></span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
+      <button class="srow srow--go" type="button" data-place="waiting">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-folder"/></svg>
+        <span class="srow__copy"><b>Waiting to be pinned</b><small id="pinFolder">&mdash;</small></span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
+      <button class="srow srow--go" type="button" data-place="pinned">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-folder"/></svg>
+        <span class="srow__copy"><b>Pinned</b><small id="pinOut">&mdash;</small></span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
       <button class="srow srow--go" type="button" data-place="app">
         <svg class="ico srow__ico" aria-hidden="true"><use href="#i-folder"/></svg>
         <span class="srow__copy"><b>App folder</b><small id="aboutApp"></small></span>

@@ -2453,8 +2453,11 @@ class Api:
     def openPlace(self, which):
         """Open the app folder, the data folder, or show the log in its
         folder - the About screen's rows."""
+        waiting, pinned = self._pin_folders()
         places = {'app': paths.APP_DIR, 'data': paths.DATA_DIR,
-                  'log': os.path.join(paths.STATE_DIR, 'proxy.log')}
+                  'log': os.path.join(paths.STATE_DIR, 'proxy.log'),
+                  'servers': self._engine.folder,
+                  'waiting': waiting, 'pinned': pinned}
         path = places.get(which)
         if not path:
             return {'ok': False, 'error': 'Nothing by that name.'}
@@ -2464,6 +2467,8 @@ class Api:
                     return {'ok': False, 'error': 'No log yet - it starts with the first connection.'}
                 subprocess.Popen(['explorer', '/select,', path])
             else:
+                if not os.path.isdir(path):
+                    return {'ok': False, 'error': f'{path} does not exist yet.'}
                 os.startfile(path)
         except OSError as e:
             return {'ok': False, 'error': str(e)}
