@@ -238,9 +238,38 @@ def put(provider, label, username, password=None, session=None,
         found['session'] = session
     if proxy is not None:
         found['proxy'] = [_seal(proxy[0]), _seal(proxy[1])]
-    state['active'][provider] = found['id']
+    # A provider holds more than one account now. The first becomes the one
+    # in use; another one added later waits as a spare, to be switched to by
+    # hand or tried when the one in use is turned away. Correcting the one in
+    # use (same username, or its id) keeps it in use.
+    current = state['active'].get(provider)
+    if not current or not any(a['id'] == current for a in state['accounts']):
+        state['active'][provider] = found['id']
     save(state)
     return found
+
+
+def is_active(account):
+    return load()['active'].get(account['provider']) == account['id']
+
+
+def spares(provider, skip=()):
+    """This provider's accounts other than the one in use, that could be
+    switched to without typing anything: in the order they were added."""
+    state = load()
+    current = state['active'].get(provider)
+    out = []
+    for a in state['accounts']:
+        if a['provider'] != provider or a['id'] == current or a['id'] in skip:
+            continue
+        if provider == WINDSCRIBE:
+            proxy = a.get('proxy') or [None, None]
+            if not (proxy[0] and proxy[1]):
+                continue
+        elif not a.get('password'):
+            continue
+        out.append(a)
+    return out
 
 
 def secrets(account_id):

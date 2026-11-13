@@ -1300,6 +1300,9 @@ class Engine:
         # the one thing that could never work. The reason was in hand and
         # discarded one line later.
         refused = 0
+        # Which providers did the refusing, so the caller can try another
+        # account of that provider rather than of every provider.
+        self.refused_by = {}
         progress({'phase': 'probing', 'asked': 0, 'total': asked})
 
         def probe(s):
@@ -1311,6 +1314,7 @@ class Engine:
         ex = cf.ThreadPoolExecutor(max_workers=width)
         try:
             futures = [ex.submit(probe, s) for s in ordered]
+            whose = {f: s.provider for f, s in zip(futures, ordered)}
             for fut in cf.as_completed(futures):
                 done += 1
                 if done % 4 == 0 or done == asked:
@@ -1321,6 +1325,8 @@ class Engine:
                 except Exception as e:
                     if REFUSED in str(e):
                         refused += 1
+                        who = whose.get(fut)
+                        self.refused_by[who] = self.refused_by.get(who, 0) + 1
                 if winners or self.cancelled.is_set():
                     break
         finally:

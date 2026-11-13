@@ -768,15 +768,19 @@ const STAGES = {
   starting: 'Opening the connection',
   routing: 'Pointing Windows at it',
   verifying: 'Checking it really works',
+  account: 'Trying the next account',
 };
 
 window.onProgress = (p) => {
+  if (p.phase === 'account') state.acctMoved = true;
   const detail = (p.phase === 'probing' && p.total)
-    ? `${p.asked || 0} of ${p.total} asked` : '';
+    ? `${p.asked || 0} of ${p.total} asked`
+    : p.phase === 'account' ? (p.label || '') : '';
   setStatus('CONNECTING', 'busy', STAGES[p.phase] || 'Working', detail);
 };
 
 window.onConnected = (status) => {
+  if (state.acctMoved) { state.acctMoved = false; acctRefresh(); }
   state.mode = 'on';
   // The status carries the port it is really on, and after a move that is
   // the newer of the two answers - this one comes from the engine, while
@@ -841,6 +845,7 @@ function paintClock() {
 setInterval(paintClock, 1000);
 
 window.onFailed = (err) => {
+  if (state.acctMoved) { state.acctMoved = false; acctRefresh(); }
   state.mode = 'fail';
   setIp($('exitIp'), '—', false);
   $('exitPlace').textContent = 'not connected';
@@ -2139,12 +2144,15 @@ const splitPane = (() => {
     iran: !!(s && s.iran),
     apps: Array.isArray(s && s.apps) ? s.apps.map(String) : [],
     domains: Array.isArray(s && s.domains) ? s.domains.map(String) : [],
+    iranOff: Array.isArray(s && s.iranOff) ? s.iranOff.map(String) : [],
   });
-  const copy = (s) => ({ ...s, apps: s.apps.slice(), domains: s.domains.slice() });
+  const copy = (s) => ({ ...s, apps: s.apps.slice(), domains: s.domains.slice(),
+                         iranOff: s.iranOff.slice() });
   // Order-blind: taking a chip off and putting it back is not a change.
   const key = (list) => list.map((v) => v.toLowerCase()).sort().join('\n');
   const same = (a, b) => !!a && !!b && a.mode === b.mode && a.iran === b.iran
-    && key(a.apps) === key(b.apps) && key(a.domains) === key(b.domains);
+    && key(a.apps) === key(b.apps) && key(a.domains) === key(b.domains)
+    && key(a.iranOff || []) === key(b.iranOff || []);
   const listOf = (kind) => (kind === 'program' ? apps : sites);
   const valuesOf = (kind) => (kind === 'program' ? draft.apps : draft.domains);
   const rowFor = (list, value) => [...list.children].find((li) => li.dataset.value === value);
@@ -2199,6 +2207,8 @@ const splitPane = (() => {
       : (l.domains || l.ranges)
         ? `${n(l.domains)} domains and ${n(l.ranges)} address ranges`
         : 'The lists are missing from this copy, so this has nothing to match';
+    const out = draft && draft.iranOff.length;
+    if (out) $('splitIranSaid').textContent += ` · ${out} taken out`;
   }
 
   /* Through the proxy setting the only traffic Relay ever sees is what a
@@ -2469,7 +2479,16 @@ const splitPane = (() => {
 
   apply.addEventListener('click', commit);
 
-  return { take, paint, note, hide: () => pop.hide(false) };
+  function flipIran(v) {
+    if (!draft) return;
+    const at = draft.iranOff.indexOf(v);
+    if (at < 0) draft.iranOff.push(v);
+    else draft.iranOff.splice(at, 1);
+    edited();
+  }
+
+  return { take, paint, note, hide: () => pop.hide(false),
+           iranOff: () => (draft ? draft.iranOff : []), flipIran };
 })();
 
 /* ------------------------------------------------------- share on Wi-Fi */
@@ -3310,7 +3329,8 @@ function paintPrefs(info) {
   state.tunnelReady = !!info.tunnelReady;
   if (info.reachPerProvider) state.reachPer = info.reachPerProvider;
   paintReachPer();
-  $('aboutPaths').textContent = info.about || '';
+  paintAbout(info);
+  paintFailover(info.failover);
 
   // Whether anything can connect at all. What is signed in as what is the
   // roster's business now, and it paints itself - but the rest of the window
@@ -4352,11 +4372,128 @@ for (const card of document.querySelectorAll('.prov')) {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
   });
 }
-$('provAdd').addEventListener('click', () => {
-  acctSetProvider(['surfshark', 'windscribe'].find((k) => !acctTaken(k)) || 'surfshark');
-  acctShowForm(true);
-});
+$('provAdd').addEventListener('click', () => showScreen('addprov'));
+for (const b of document.querySelectorAll('#addProv [data-pick]')) {
+  b.addEventListener('click', () => showScreen(b.dataset.pick));
+}
+// Try the next account when the one in use is turned away, per provider.
+for (const key of ['surfshark', 'windscribe']) {
+  const sw = $('fail' + key[0].toUpperCase() + key.slice(1));
+  sw.addEventListener('click', async () => {
+    const on = sw.getAttribute('aria-checked') !== 'true';
+    sw.setAttribute('aria-checked', String(on));
+    const r = await window.pywebview.api.setFailover(key, on);
+    if (r && r.failover) paintFailover(r.failover);
+  });
+}
+function paintFailover(f) {
+  if (!f) return;
+  for (const key of ['surfshark', 'windscribe']) {
+    $('fail' + key[0].toUpperCase() + key.slice(1))
+      .setAttribute('aria-checked', String(f[key] !== false));
+  }
+}
 $('tunnelSetupOpen').addEventListener('click', () => showScreen('setup'));
+$('acctDlgBack').addEventListener('click', () => acctShowForm(false));
+
+/* About: where this copy is, and the way to open each place. */
+function paintAbout(info) {
+  $('aboutVersion').textContent = `version ${info.version || 'dev'}`;
+  $('aboutPort').textContent = `127.0.0.1:${info.port || state.port || ''}`;
+  const pl = info.places || {};
+  $('aboutApp').textContent = pl.app || '';
+  $('aboutData').textContent = pl.data || '';
+}
+for (const row of document.querySelectorAll('#aboutCard [data-place]')) {
+  row.addEventListener('click', async () => {
+    const r = await window.pywebview.api.openPlace(row.dataset.place);
+    said($('aboutSaid'), r && !r.ok ? r.error : '', r && !r.ok ? 'bad' : '');
+  });
+}
+
+/* Routing: Programs and Sites are pages of their own, and the Iranian sites
+   row opens the whole list - except where the switch on it is pressed. */
+for (const row of document.querySelectorAll('#prefSplit [data-open]')) {
+  row.addEventListener('click', () => showScreen(row.dataset.open));
+}
+document.querySelector('#prefSplit .split__iran').addEventListener('click', (e) => {
+  if (e.target.closest('.toggle')) return;
+  showScreen('iran');
+});
+
+const iranPage = (() => {
+  const CAP = 300;
+  let lists = null;
+  let tab = 'domains';
+  const list = $('iranList');
+  async function load() {
+    if (lists) return;
+    const r = await window.pywebview.api.splitIranList();
+    lists = r && r.ok ? r : { domains: [], ranges: [] };
+  }
+  function paint() {
+    if (!lists) return;
+    const off = new Set(splitPane.iranOff());
+    const q = $('iranFind').value.trim().toLowerCase();
+    const all = lists[tab] || [];
+    const hits = q ? all.filter((v) => v.toLowerCase().includes(q)) : all;
+    const seg = $('iranTab');
+    seg.dataset.tab = tab;
+    for (const b of seg.querySelectorAll('.seg__opt')) {
+      const n = (lists[b.dataset.tab] || []).length.toLocaleString('en-US');
+      b.textContent = `${b.dataset.tab === 'domains' ? 'Domains' : 'Ranges'} · ${n}`;
+      b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
+    }
+    list.textContent = '';
+    for (const v of hits.slice(0, CAP)) {
+      const li = document.createElement('li');
+      li.className = 'srow ilist__row';
+      li.dataset.value = v;
+      const out = off.has(v);
+      li.dataset.off = out ? '1' : '0';
+      const copy = document.createElement('span');
+      copy.className = 'srow__copy';
+      const b = document.createElement('b');
+      b.className = 'mono';
+      b.textContent = v;
+      copy.append(b);
+      if (out) {
+        const sm = document.createElement('small');
+        sm.textContent = 'taken out · goes through Relay';
+        copy.append(sm);
+      }
+      const act = document.createElement('button');
+      act.type = 'button';
+      if (out) {
+        act.className = 'mini';
+        act.textContent = 'Put back';
+      } else {
+        act.className = 'xbtn';
+        act.setAttribute('aria-label', `Take ${v} out`);
+        act.append(icon('#i-x', 'ico'));
+      }
+      act.addEventListener('click', () => { splitPane.flipIran(v); paint(); });
+      li.append(copy, act);
+      list.append(li);
+    }
+    const n = off.size;
+    const more = hits.length > CAP ? `Showing ${CAP} of ${hits.length.toLocaleString('en-US')} - search to narrow. ` : '';
+    const none = !hits.length ? 'Nothing matches. ' : '';
+    $('iranSaid').textContent = none + more + (n
+      ? `${n} taken out · press Apply on Routing to put it in force.`
+      : 'Take a line out and it goes through Relay like any other site.');
+  }
+  $('iranFind').addEventListener('input', paint);
+  $('iranTab').addEventListener('click', (e) => {
+    const b = e.target.closest('.seg__opt');
+    if (!b) return;
+    tab = b.dataset.tab;
+    paint();
+  });
+  return {
+    async opened() { await load(); paint(); },
+  };
+})();
 // Test on the card is the setup screen's Test; its answer is said in both.
 $('tunnelKeyTest').addEventListener('click', () => $('tunnelTest').click());
 new MutationObserver(() => {
@@ -4368,13 +4505,6 @@ new MutationObserver(() => {
 
 /* Split tunnel: Programs and Sites are rows that open to their lists, and
    say under their names what is in them. */
-for (const row of document.querySelectorAll('#prefSplit [data-fold]')) {
-  row.addEventListener('click', () => {
-    const body = row.nextElementSibling;
-    body.hidden = !body.hidden;
-    row.setAttribute('aria-expanded', String(!body.hidden));
-  });
-}
 function paintSplitSubs() {
   const n = (id) => [...$(id).children].filter((li) => li.dataset.value).length;
   const apps = n('splitApps');
@@ -5405,7 +5535,7 @@ function acctPaint() {
     // What is true of it, in the order it matters: whether it is the one in
     // use, then whether it can be used without typing anything again.
     sub.textContent = [
-      row.active ? 'in use' : null,
+      row.active ? null : 'spare',
       row.username && row.username !== row.label ? row.username : null,
       row.provider === 'windscribe' && row.signedIn ? 'signed in' : null,
       row.hasPassword ? 'password remembered' : null,
@@ -5414,37 +5544,35 @@ function acctPaint() {
 
     const act = document.createElement('span');
     act.className = 'acct__act';
-    if (!row.active) {
+    if (row.active) {
+      const inUse = document.createElement('span');
+      inUse.className = 'pill acct__inuse';
+      inUse.dataset.state = 'on';
+      inUse.textContent = 'in use';
+      act.appendChild(inUse);
+    } else {
       const use = document.createElement('button');
-      use.className = 'btn btn--quiet btn--auto';
+      use.className = 'mini';
       use.type = 'button';
       use.textContent = 'Use';
       use.addEventListener('click', () => acctUse(row.id, use));
       act.appendChild(use);
     }
-    // Fetch and pin this account's servers from right here, as the Android
-    // app's account cards do - not two screens away.
-    const pinIt = document.createElement('button');
-    pinIt.className = 'acct__icon';
-    pinIt.type = 'button';
-    pinIt.title = 'Get this provider\'s servers and pin them';
-    pinIt.setAttribute('aria-label', pinIt.title);
-    pinIt.append(icon('#i-pin', 'ico ico--sm'));
-    pinIt.addEventListener('click', () => prepareServers(row.provider));
-    act.appendChild(pinIt);
     // Remove asks once more, in place: the first press arms it, the second
     // removes, and leaving it alone for a few seconds disarms it.
     const drop = document.createElement('button');
-    drop.className = 'btn btn--quiet btn--auto acct__drop';
+    drop.className = 'xbtn acct__drop';
     drop.type = 'button';
-    drop.textContent = 'Remove';
+    drop.setAttribute('aria-label', `Remove ${row.label}`);
+    drop.append(icon('#i-x', 'ico'));
     drop.addEventListener('click', () => {
       if (drop.dataset.sure !== '1') {
         drop.dataset.sure = '1';
         drop.textContent = 'Remove?';
         setTimeout(() => {
           drop.dataset.sure = '0';
-          drop.textContent = 'Remove';
+          drop.textContent = '';
+          drop.append(icon('#i-x', 'ico'));
         }, 3000);
         return;
       }
@@ -5459,8 +5587,11 @@ function acctPaint() {
   for (const card of document.querySelectorAll('.prov')) {
     const key = card.dataset.provider;
     card.dataset.account = acctTaken(key) ? '1' : '0';
+    card.querySelector('.prov__addword').textContent = acctTaken(key)
+      ? 'Add another account' : 'Add an account';
     provWho(key);
   }
+  if (state.screen === 'addprov') paintAddProv();
 
   // The pill counts what is usable, not what is listed - a roster entry with
   // nothing behind it is not an account this app can connect with.
@@ -5520,17 +5651,11 @@ function acctShowForm(on) {
   $('acctTwo').value = '';
   $('acctLabel').value = '';
   said($('acctNewSaid'), '');
-  // One account per provider: a provider that has its account already
-  // gets the sentence saying so instead of the form.
   acctSetProvider(acct.provider);
-  const taken = acctTaken(acct.provider);
-  $('acctFull').hidden = !taken;
-  $('acctForm').hidden = taken;
   if (!dlg.open) dlg.showModal();
-  if (!taken) $('acctUser').focus();
+  $('acctUser').focus();
 }
 
-/* One account per provider. */
 /* The account in use, before the provider row's own line. */
 function provWho(key) {
   const count = $('use' + key[0].toUpperCase() + key.slice(1) + 'N');
@@ -5587,11 +5712,6 @@ $('acctSave').addEventListener('click', async () => {
   const user = $('acctUser').value.trim();
   const pass = $('acctPass').value;
   const label = $('acctLabel').value.trim();
-  if (acctTaken(acct.provider)) {
-    said($('acctNewSaid'), `${PROVIDER_NAMES[acct.provider]} already has its account. `
-      + 'Remove it first to add a different one.', 'bad');
-    return;
-  }
   if (!user) { said($('acctNewSaid'), 'Enter the username.', 'bad'); return; }
   if (!pass) { said($('acctNewSaid'), 'Enter the password.', 'bad'); return; }
 
@@ -5612,7 +5732,7 @@ $('acctSave').addEventListener('click', async () => {
     if (!r.ok) { said($('acctNewSaid'), r.error, 'bad'); return; }
     $('acctPass').value = '';
     acctShowForm(false);
-    said($('acctSaid'), `Saved and in use: ${r.label}.`, 'good');
+    said($('acctSaid'), r.spare ? `Added as a spare: ${r.label}.` : `Saved and in use: ${r.label}.`, 'good');
     await acctRefresh();
     await refreshPrefs();
     // An account is not yet something to connect with: get its servers and
@@ -5886,6 +6006,8 @@ function showScreen(slug) {
   sharePane.hide();
   lanPane.screen(state.screen);
   if (state.screen === 'share') sharePane.opened();
+  if (state.screen === 'iran') iranPage.opened();
+  if (state.screen === 'addprov') paintAddProv();
   // The floor belongs to the top level and nowhere else. Behind a screen
   // full of panes it would be texture under furniture; behind four rows and
   // a lot of nothing it is the reason the nothing has a bottom to it.
@@ -5906,7 +6028,16 @@ function showSettingsMenu() {
 
 /* One level up. A screen reached from inside another goes back to that one
    rather than to the menu: Other devices is opened from Connection. */
-const SCREEN_PARENT = { share: 'accounts', setup: 'accounts', surfshark: 'accounts', windscribe: 'accounts' };
+const SCREEN_PARENT = { share: 'accounts', setup: 'accounts', surfshark: 'accounts', windscribe: 'accounts',
+  addprov: 'accounts', apps: 'routing', sites: 'routing', iran: 'routing' };
+function paintAddProv() {
+  for (const key of ['surfshark', 'windscribe']) {
+    const n = acct.rows.filter((r) => r.provider === key).length;
+    const pill = $('addProv' + key[0].toUpperCase() + key.slice(1));
+    pill.textContent = n ? `${n} account${n === 1 ? '' : 's'}` : 'none';
+    pill.dataset.state = n ? 'on' : 'off';
+  }
+}
 function backOne() {
   showScreen(SCREEN_PARENT[state.screen] || null);
 }

@@ -714,7 +714,10 @@ class Api:
                 'username': self._engine.username(),
                 'version': app_version(),
                 'about': (f'{APP_NAME} {app_version()}  -  port {self._engine.port}'
-                          f'\n{paths.APP_DIR}')}
+                          f'\n{paths.APP_DIR}'),
+                'places': {'app': paths.APP_DIR, 'data': paths.DATA_DIR,
+                           'log': os.path.join(paths.STATE_DIR, 'proxy.log')},
+                'failover': self._failover()}
 
     def info(self):
         """Everything the settings sheet needs, re-read rather than cached -
@@ -1294,11 +1297,14 @@ class Api:
 
         if provider == accounts.SURFSHARK:
             account = accounts.put(provider, label, username, password=password)
-            problem = self._write_active(account)
-            if problem:
-                return {'ok': False, 'error': problem}
+            in_use = accounts.is_active(account)
+            if in_use:
+                problem = self._write_active(account)
+                if problem:
+                    return {'ok': False, 'error': problem}
             self._sync_providers()
-            return {'ok': True, 'id': account['id'], 'label': account['label']}
+            return {'ok': True, 'id': account['id'], 'label': account['label'],
+                    'spare': not in_use}
 
         # Windscribe: the puzzle stands between here and an account, so this
         # only fetches it. The account is written when the login lands.
@@ -1384,7 +1390,12 @@ class Api:
             session=who['session_auth_hash'], proxy=proxy)
         self._ws_pending = None
 
-        problem = self._write_active(account) if proxy else trouble
+        if not proxy:
+            problem = trouble
+        elif accounts.is_active(account):
+            problem = self._write_active(account)
+        else:
+            problem = None
         self._sync_providers()
         return {'ok': True, 'username': who['username'],
                 'credentials': bool(proxy) and not problem,
@@ -2422,6 +2433,66 @@ class Api:
         shown = bool(self._tray and self._tray.notify(text, title or f'{APP_NAME}: something went wrong'))
         return {'ok': True, 'shown': shown}
 
+    def openPlace(self, which):
+        """Open the app folder, the data folder, or show the log in its
+        folder - the About screen's rows."""
+        places = {'app': paths.APP_DIR, 'data': paths.DATA_DIR,
+                  'log': os.path.join(paths.STATE_DIR, 'proxy.log')}
+        path = places.get(which)
+        if not path:
+            return {'ok': False, 'error': 'Nothing by that name.'}
+        try:
+            if which == 'log':
+                if not os.path.isfile(path):
+                    return {'ok': False, 'error': 'No log yet - it starts with the first connection.'}
+                subprocess.Popen(['explorer', '/select,', path])
+            else:
+                os.startfile(path)
+        except OSError as e:
+            return {'ok': False, 'error': str(e)}
+        return {'ok': True}
+
+    def splitIranList(self):
+        """The Iran preset as it is written, for the list that can take
+        lines out of it."""
+        d, r = split.iran_lists()
+        return {'ok': True, 'domains': d, 'ranges': r}
+
+    def _failover(self):
+        got = self._settings.get('failover')
+        got = got if isinstance(got, dict) else {}
+        return {p: bool(got.get(p, True)) for p in accounts.PROVIDERS}
+
+    def setFailover(self, provider, on=True):
+        """Whether a provider's next account is tried when the one in use
+        is turned away."""
+        if provider not in accounts.PROVIDERS:
+            return {'ok': False, 'error': 'No such provider.'}
+        got = self._failover()
+        got[provider] = bool(on)
+        self._settings['failover'] = got
+        save_settings(self._settings)
+        return {'ok': True, 'failover': got}
+
+    def _next_account(self, error, tried):
+        """After a connect failed because the account was turned away: put
+        another account of the provider that refused in use, and say which.
+        None when there is nothing else to try."""
+        if 'credentials-refused' not in str(error):
+            return None
+        refused = getattr(self._engine, 'refused_by', None) or {}
+        order = sorted(refused, key=lambda p: -refused[p])
+        wants = self._failover()
+        for provider in order:
+            if provider not in accounts.PROVIDERS or not wants.get(provider):
+                continue
+            for spare in accounts.spares(provider, skip=tried):
+                tried.add(spare['id'])
+                accounts.activate(spare['id'])
+                if self._write_active(spare) is None:
+                    return spare
+        return None
+
     def setOrbMotion(self, kind='still'):
         """How the orb on the home screen moves; still, with a light passing
         over it, unless chosen otherwise."""
@@ -2897,15 +2968,33 @@ class Api:
         # says which country, and is the same question either way.
         mode = self._settings.get('mode', 'surfshark')
 
+        def attempt():
+            if mode == 'surfshark':
+                return self._engine.connect(
+                    where, lambda p: self._emit('Progress', p),
+                    provider=want, only=only, city=city)
+            return self._through_tunnel(where, mode, provider=want,
+                                        only=only, city=city)
+
         def work():
             try:
-                if mode == 'surfshark':
-                    result = self._engine.connect(
-                        where, lambda p: self._emit('Progress', p),
-                        provider=want, only=only, city=city)
-                else:
-                    result = self._through_tunnel(where, mode, provider=want,
-                                                  only=only, city=city)
+                # The accounts in use now are the ones already tried; a
+                # refusal puts the next one of that provider in use and asks
+                # again, until one is let in or none are left.
+                tried = {a['id'] for a in (accounts.active(p)
+                                           for p in accounts.PROVIDERS) if a}
+                while True:
+                    try:
+                        result = attempt()
+                        break
+                    except Exception as e:
+                        spare = self._next_account(e, tried)
+                        if not spare:
+                            raise
+                        self._emit('Progress', {
+                            'phase': 'account',
+                            'label': spare.get('label') or spare.get('username') or '',
+                            'provider': spare['provider']})
                 self._since = time.time()
                 self._retray('on')
                 if isinstance(result, dict):

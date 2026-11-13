@@ -72,10 +72,11 @@ def test_clean_keeps_what_it_can_and_says_what_it_could_not():
         'apps': ['Telegram', 'telegram.exe'],
         'domains': ['https://Aparat.com/v', 'aparat.com', 'no such thing', '1.2.3.4/8']})
     assert cleaned == {'mode': 'bypass', 'iran': False, 'apps': ['telegram.exe'],
-                       'domains': ['aparat.com', '1.0.0.0/8']}, cleaned
+                       'domains': ['aparat.com', '1.0.0.0/8'], 'iranOff': []}, cleaned
     assert rejected == ['no such thing'], rejected
     assert split.clean({'mode': 'sometimes'})[0]['mode'] == 'off'
-    assert split.clean(None)[0] == {'mode': 'off', 'iran': True, 'apps': [], 'domains': []}
+    assert split.clean(None)[0] == {'mode': 'off', 'iran': True, 'apps': [], 'domains': [],
+                                    'iranOff': []}
 
 
 def test_nothing_to_decide_is_off():

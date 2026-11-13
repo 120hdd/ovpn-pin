@@ -65,6 +65,8 @@
   <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4" /> <path d="M4 21a8 8 0 0 1 16 0" /></symbol>
   <symbol id="i-palette" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1" /><circle cx="17.5" cy="10.5" r="1" /><circle cx="8.5" cy="7.5" r="1" /><circle cx="6.5" cy="12.5" r="1" /><path d="M12 2a10 10 0 0 0 0 20 2 2 0 0 0 2-2 2 2 0 0 1 2-2h2a4 4 0 0 0 4-4 10 10 0 0 0-10-10" /></symbol>
   <symbol id="i-window" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18" /></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4M21 7H9M7 21l-4-4 4-4M3 17h12" /></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5" /></symbol>
   <symbol id="i-mappin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.99-5.54 10.19-7.4 11.79a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0" /> <circle cx="12" cy="10" r="3" /></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /> <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></symbol>
   <symbol id="i-socket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8v1" /> <path d="M14 8v1" /> <path d="M18 8v1" /> <path d="M6 8v1" /> <path d="M19 17a2 2 0 0 0-1.765 1.059l-.47.882A2 2 0 0 1 15 20H9a2 2 0 0 1-1.765-1.059l-.47-.882A2 2 0 0 0 5 17H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z" /></symbol>
@@ -635,8 +637,16 @@
                 <div class="prov__accts" data-for="surfshark"></div>
                 <button class="prov__act" type="button" data-step="signin">
                   <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
-                  <span class="prov__actcopy"><b>Add an account</b></span>
+                  <span class="prov__actcopy"><b class="prov__addword">Add an account</b></span>
                 </button>
+              </div>
+              <div class="prov__group prov__fail">
+                <div class="srow">
+                  <svg class="ico srow__ico" aria-hidden="true"><use href="#i-swap"/></svg>
+                  <span class="srow__copy"><b id="failSurfsharkName">Try the next account</b><small>when this one is turned away</small></span>
+                  <button class="toggle" id="failSurfshark" type="button" role="switch" aria-checked="true"
+                          aria-labelledby="failSurfsharkName" data-provider="surfshark"><span></span></button>
+                </div>
               </div>
               <p class="prov__cap">SERVERS</p>
               <div class="prov__group">
@@ -689,7 +699,7 @@
                 <div class="prov__accts" data-for="windscribe"></div>
                 <button class="prov__act" type="button" data-step="signin">
                   <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
-                  <span class="prov__actcopy"><b>Add an account</b></span>
+                  <span class="prov__actcopy"><b class="prov__addword">Add an account</b></span>
                 </button>
                 <!-- Windscribe only: the credential behind a session goes
                      stale, and this fetches another without a puzzle. -->
@@ -698,6 +708,14 @@
                   <svg class="ico" aria-hidden="true"><use href="#i-key"/></svg>
                   <span class="prov__actcopy"><b>Refresh the credential</b><small>a fresh one, without the puzzle</small></span>
                 </button>
+              </div>
+              <div class="prov__group prov__fail">
+                <div class="srow">
+                  <svg class="ico srow__ico" aria-hidden="true"><use href="#i-swap"/></svg>
+                  <span class="srow__copy"><b id="failWindscribeName">Try the next account</b><small>when this one is turned away</small></span>
+                  <button class="toggle" id="failWindscribe" type="button" role="switch" aria-checked="true"
+                          aria-labelledby="failWindscribeName" data-provider="windscribe"><span></span></button>
+                </div>
               </div>
               <p class="prov__cap">SERVERS</p>
               <div class="prov__group">
@@ -800,6 +818,27 @@
     </section>
 
 
+    </section>
+
+    <section class="screen" data-screen="addprov" data-title="Add a provider" hidden>
+
+    <p class="setcap">CHOOSE A PROVIDER</p>
+    <section class="pane scard" id="addProv">
+      <button class="srow srow--go" type="button" data-pick="surfshark">
+        <span class="prov__badge prov__badge--ss"><svg class="prov__mark" aria-hidden="true"><use href="#i-ss"/></svg></span>
+        <span class="srow__copy"><b>Surfshark</b><small>service login from the manual-setup page</small></span>
+        <span class="pill" id="addProvSurfshark">none</span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
+      <button class="srow srow--go" type="button" data-pick="windscribe">
+        <span class="prov__badge prov__badge--ws"><svg class="prov__mark" aria-hidden="true"><use href="#i-ws"/></svg></span>
+        <span class="srow__copy"><b>Windscribe</b><small>your login, then a short puzzle once</small></span>
+        <span class="pill" id="addProvWindscribe">none</span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
+    </section>
+    <p class="snote snote--out">Each provider can hold more than one account. If
+      the one in use is turned away, Relay connects with the next.</p>
     </section>
 
     <section class="screen" data-screen="setup" data-title="Set one up" hidden>
@@ -957,26 +996,51 @@
                   role="switch" aria-checked="false"
                   aria-labelledby="splitIranName"
                   aria-describedby="splitIranSaid"><span></span></button>
+          <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
         </div>
         <div class="split__part">
-          <button class="srow srow--go" type="button" data-fold aria-expanded="false">
+          <button class="srow srow--go" type="button" data-open="apps">
             <svg class="ico srow__ico" aria-hidden="true"><use href="#i-window"/></svg>
             <span class="srow__copy"><b id="splitAppsCap">Programs</b><small id="splitAppsSub"></small></span>
             <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
           </button>
-          <div class="split__body" hidden>
-            <ul class="chips split__chips" id="splitApps"
+          
+        </div>
+        <div class="split__part">
+          <button class="srow srow--go" type="button" data-open="sites">
+            <svg class="ico srow__ico" aria-hidden="true"><use href="#i-mappin"/></svg>
+            <span class="srow__copy"><b id="splitSitesCap">Sites</b><small id="splitSitesSub"></small></span>
+            <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+          </button>
+          
+        </div>
+      </div>
+      <p class="note is-bad snote" id="splitEmpty" hidden>Nothing is listed, so
+        everything still goes through Relay.</p>
+      <div class="sacts split__go">
+        <button class="btn btn--quiet btn--auto btn--teal" id="splitApply" type="button"
+                disabled>Apply</button>
+        <p class="note" id="splitApplied" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    </section>
+
+    <section class="screen" data-screen="apps" data-title="Programs" hidden>
+
+    <section class="pane scard listcard" id="appsPage">
+      <ul class="chips split__chips" id="splitApps"
                 aria-labelledby="splitAppsCap"></ul>
             <div class="split__acts">
-              <button class="btn btn--quiet btn--auto" id="splitPick" type="button">
-                <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
-                <span>Add program&hellip;</span>
+              <button class="srow srow--go srow--add" id="splitPick" type="button">
+                <svg class="ico srow__ico" aria-hidden="true"><use href="#i-plus"/></svg>
+                <span class="srow__copy"><b>Add a program&hellip;</b></span>
               </button>
-              <button class="btn btn--quiet btn--auto" id="splitRunning" type="button"
+              <button class="srow srow--go srow--add" id="splitRunning" type="button"
                       aria-haspopup="dialog" aria-expanded="false"
                       aria-controls="splitRun">
-                <svg class="ico" aria-hidden="true"><use href="#i-activity"/></svg>
-                <span>Running now</span>
+                <svg class="ico srow__ico" aria-hidden="true"><use href="#i-search"/></svg>
+                <span class="srow__copy"><b>Pick from what is running</b></span>
               </button>
             </div>
             <div class="runpop" id="splitRun" role="dialog"
@@ -991,17 +1055,14 @@
                 aria-label="Running programs"></ul>
             <p class="runpop__none" id="splitRunNone" hidden></p>
           </div>
-            <p class="note note--dim" id="splitAppsNote"></p>
-          </div>
-        </div>
-        <div class="split__part">
-          <button class="srow srow--go" type="button" data-fold aria-expanded="false">
-            <svg class="ico srow__ico" aria-hidden="true"><use href="#i-mappin"/></svg>
-            <span class="srow__copy"><b id="splitSitesCap">Sites</b><small id="splitSitesSub"></small></span>
-            <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
-          </button>
-          <div class="split__body" hidden>
-            <ul class="chips split__chips" id="splitSites"
+    </section>
+    <p class="snote snote--out" id="splitAppsNote"></p>
+    </section>
+
+    <section class="screen" data-screen="sites" data-title="Sites" hidden>
+
+    <section class="pane scard listcard" id="sitesPage">
+      <ul class="chips split__chips" id="splitSites"
                 aria-labelledby="splitSitesCap"></ul>
             <div class="field__pair split__add">
               <input class="field__in mono" id="splitSite" type="text"
@@ -1014,18 +1075,25 @@
             <p class="note note--dim"><span class="mono">digikala.com</span>
               means the site and every subdomain of it. Addresses and ranges
               such as <span class="mono">5.160.0.0/16</span> work too.</p>
-          </div>
-        </div>
-      </div>
-      <p class="note is-bad snote" id="splitEmpty" hidden>Nothing is listed, so
-        everything still goes through Relay.</p>
-      <div class="sacts split__go">
-        <button class="btn btn--quiet btn--auto btn--teal" id="splitApply" type="button"
-                disabled>Apply</button>
-        <p class="note" id="splitApplied" role="status" aria-live="polite"></p>
-      </div>
+    </section>
     </section>
 
+    <section class="screen" data-screen="iran" data-title="Iranian sites" hidden>
+
+    <label class="sfind">
+      <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="iranFind" type="text" placeholder="Search" autocomplete="off"
+             autocapitalize="off" spellcheck="false" aria-label="Search the Iranian sites list">
+    </label>
+    <div class="seg" id="iranTab" data-tab="domains" role="group" aria-label="Which list">
+      <i class="seg__slide" aria-hidden="true"></i>
+      <button class="seg__opt" type="button" data-tab="domains" aria-pressed="true">Domains</button>
+      <button class="seg__opt" type="button" data-tab="ranges" aria-pressed="false">Ranges</button>
+    </div>
+    <section class="pane scard listcard" id="iranPage">
+      <ul class="ilist" id="iranList"></ul>
+    </section>
+    <p class="snote snote--out" id="iranSaid"></p>
     </section>
 
     <section class="screen" data-screen="proxy" hidden>
@@ -1650,11 +1718,38 @@
 
     <section class="screen" data-screen="about-this-copy" hidden>
 
-    <!-- 7 · a footnote, and shaped like one -->
-    <section class="pane pane--foot" style="--i:7">
-      <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg></span>
-      <p class="path path--bare mono" id="aboutPaths">—</p>
+    <section class="pane abouthero">
+      <svg class="abouthero__logo" viewBox="0 0 256 256" aria-hidden="true">
+        <circle class="bar__disc" cx="128" cy="128" r="56"/>
+        <path class="bar__ring" d="M226.48 110.64 A100 100 0 1 1 145.36 29.52"/>
+        <circle class="bar__bead" cx="221.3" cy="34.7" r="16"/>
+      </svg>
+      <b class="abouthero__name">Relay</b>
+      <small class="abouthero__ver" id="aboutVersion">version</small>
     </section>
+    <p class="setcap">THIS COPY</p>
+    <section class="pane scard" id="aboutCard">
+      <div class="srow">
+        <span class="srow__copy"><b>Listening on</b></span>
+        <span class="mono srow__val" id="aboutPort">127.0.0.1:8877</span>
+      </div>
+      <button class="srow srow--go" type="button" data-place="app">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-folder"/></svg>
+        <span class="srow__copy"><b>App folder</b><small id="aboutApp"></small></span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
+      <button class="srow srow--go" type="button" data-place="data">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-folder"/></svg>
+        <span class="srow__copy"><b>Data folder</b><small id="aboutData"></small></span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
+      <button class="srow srow--go" type="button" data-place="log">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-file"/></svg>
+        <span class="srow__copy"><b>The log</b><small>proxy.log · what the connection did</small></span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
+    </section>
+    <p class="snote snote--out" id="aboutSaid"></p>
     </section>
 
   </div>
@@ -1828,6 +1923,9 @@
 
 <dialog class="sheet sheet--add" id="acctDlg">
   <header class="sheet__top">
+    <button class="icon icon--back" id="acctDlgBack" type="button" aria-label="Back">
+      <svg class="ico" aria-hidden="true"><use href="#i-chev-down"/></svg>
+    </button>
     <span class="sheet__heading">
       <span class="sheet__kicker">ACCOUNTS</span>
       <span class="sheet__title" id="acctDlgTitle">Add an account</span>
@@ -1853,10 +1951,6 @@
     </span>
   </div>
 
-  <!-- This provider has its account already: nothing to add until it is
-       removed. -->
-  <p class="addacct__full" id="acctFull" hidden>Each provider takes one account. Remove
-    this one's in Accounts to add a different one.</p>
 
   <div class="addacct__form" id="acctForm">
   <label class="field">

@@ -170,7 +170,12 @@ def clean(settings):
     mode = settings.get('mode')
     split = {'mode': mode if mode in MODES else 'off',
              'iran': bool(settings.get('iran', True)),
-             'apps': [], 'domains': []}
+             'apps': [], 'domains': [], 'iranOff': []}
+    # Lines of the Iran preset taken out of it, as they are written there.
+    for value in settings.get('iranOff') or []:
+        value = str(value).strip()[:120]
+        if value and value not in split['iranOff']:
+            split['iranOff'].append(value)
     rejected = []
     for value in settings.get('apps') or []:
         try:
@@ -203,7 +208,8 @@ def rules(split):
     entries = list(split['domains'])
     if split['iran']:
         d, r = iran_lists()
-        entries = d + r + entries
+        off = set(split['iranOff'])
+        entries = [e for e in d + r if e not in off] + entries
     for entry in entries:
         try:
             norm = normalize(entry)

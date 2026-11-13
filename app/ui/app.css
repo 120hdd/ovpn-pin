@@ -7170,3 +7170,117 @@ canvas.blob__body {
 #prefs #prefSplit .split__name { font-size: 13.5px; }
 #prefs .scard + .setcap { margin-top: 14px; }
 #prefs .screen > .setcap:first-of-type:not(:first-child) { margin-top: 14px; }
+
+/* ==== settings, third pass: provider picker, spares, lists, about ==== */
+#prefs .mini, #prefs .xbtn {
+  flex: none; display: inline-grid; place-items: center; height: 26px; border: 0; border-radius: 7px;
+  background: var(--set-card2); color: var(--text); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
+}
+#prefs .mini { padding: 0 10px; }
+#prefs .xbtn { width: 26px; padding: 0; color: var(--text-muted); }
+#prefs .xbtn .ico { width: 13px; height: 13px; }
+#prefs .xbtn:hover, #prefs .mini:hover { background: rgb(var(--wash) / 0.12); }
+#prefs .acct__drop[data-sure='1'] { width: auto; padding: 0 9px; color: #ff8a8a; }
+#prefs .snote--out { padding: 10px 2px 0; }
+
+/* the picker */
+#prefs .prov__badge--ss { background: #0a3a3c; }
+#prefs .prov__badge--ws { background: #16263c; }
+#prefs .prov__badge--ss .prov__mark { width: 25px; height: 25px; color: #36d4cc; }
+#prefs .prov__badge--ws .prov__mark { width: 30px; height: 30px; color: #fff; }
+#prefs #addProv .pill[data-state='on'] { color: var(--set-teal); }
+
+/* a provider's accounts: a face, a name, in use or Use, and an x */
+#prefs .acct__row { gap: 12px; padding: 10px 12px; }
+#prefs .acct__row + .acct__row { border-top: 1px solid var(--set-line); }
+#prefs .acct__tag { width: 30px; height: 30px; }
+#prefs .acct__act { gap: 6px; }
+#prefs .prov__fail { margin-top: 8px; }
+#prefs .screen[data-prov] .prov > .prov__fail { display: block; }
+
+/* routing: the Iran row opens its list */
+#prefs #prefSplit .split__iran { cursor: pointer; }
+#prefs #prefSplit .split__iran:hover { background: var(--set-card2); }
+
+/* the list pages */
+#prefs .listcard .chips { display: block; margin: 0; padding: 0; }
+#prefs .listcard .chips li { display: flex; }
+#prefs .listcard .chips li + li, #prefs .listcard .chips:not(:empty) ~ .split__acts { border-top: 1px solid var(--set-line); }
+#prefs .listcard .chip {
+  flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0;
+  padding: 12px; border: 0; border-radius: 0; background: none; color: var(--text);
+}
+#prefs .listcard .chip__name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#prefs .listcard .chip__x {
+  flex: none; width: 26px; height: 26px; display: grid; place-items: center;
+  border-radius: 7px; background: var(--set-card2); color: var(--text-muted);
+}
+#prefs .listcard .chip__x .ico { width: 13px; height: 13px; }
+#prefs #sitesPage .chip__name { font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace; font-size: 12px; }
+#prefs .listcard .split__acts { display: block; margin: 0; }
+#prefs .srow--add b { color: var(--set-teal); }
+#prefs .srow--add + .srow--add { border-top: 1px solid var(--set-line); }
+#prefs #appsPage .runpop { margin: 0 12px 12px; }
+#prefs #sitesPage .split__add { display: flex; gap: 8px; padding: 12px; }
+#prefs #sitesPage .chips:not(:empty) + .split__add { border-top: 1px solid var(--set-line); }
+#prefs #sitesPage .split__add .field__in { flex: 1; }
+#prefs #sitesPage > .note { margin: 0; padding: 0 12px 12px; }
+#prefs #sitesPage > .note:empty { display: none; }
+#prefs .sfind {
+  display: flex; align-items: center; gap: 8px; height: 38px; margin: 2px 0 8px; padding: 0 12px;
+  border-radius: 10px; background: var(--set-card); color: var(--text-off);
+}
+#prefs .sfind .ico { flex: none; width: 15px; height: 15px; }
+#prefs .sfind input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 12.5px; }
+#prefs #iranTab { margin: 0 0 8px; }
+#prefs #iranTab[data-tab='ranges'] .seg__slide { transform: translateX(calc(100% + 2px)); }
+#prefs .ilist { list-style: none; margin: 0; padding: 0; }
+#prefs .ilist:empty { display: none; }
+#prefs .ilist__row { padding: 9px 12px; }
+#prefs .ilist__row + .ilist__row { border-top: 1px solid var(--set-line); }
+#prefs .ilist__row b.mono { font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace; font-size: 12px; font-weight: 600; }
+#prefs .ilist__row[data-off='1'] b { color: var(--text-off); text-decoration: line-through; }
+
+/* about */
+#prefs .abouthero { display: grid; justify-items: center; gap: 2px; padding: 22px 12px; text-align: center; }
+#prefs .abouthero__logo { width: 56px; height: 56px; margin-bottom: 8px; overflow: visible; }
+#prefs .abouthero__name { font-size: 18px; font-weight: 700; color: var(--text); }
+#prefs .abouthero__ver { font-size: 11px; color: var(--text-off); }
+#prefs .srow__val { flex: none; font-size: 12px; color: var(--text-muted); }
+
+/* ---- the add-account sheet, flat like the settings */
+#acctDlg {
+  --set-card: rgb(var(--wash) / 0.045);
+  --set-card2: rgb(var(--wash) / 0.075);
+  --set-teal: #4fdcbc;
+  --set-ink: #0b2a23;
+}
+#acctDlg, #acctDlg * { box-shadow: none !important; }
+#acctDlg .sheet__top { min-height: 56px; padding: 0 14px; gap: 10px; align-items: center; }
+#acctDlg .sheet__kicker { display: none; }
+#acctDlg .sheet__heading { justify-content: center; }
+#acctDlg .sheet__title { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: 0; }
+#acctDlg .icon--back, #acctDlg #acctDlgClose { width: 28px; height: 28px; min-width: 0; border-radius: 8px; color: var(--text-muted); }
+#acctDlg .icon--back { margin: 0; background: var(--set-card); }
+#acctDlg .icon--back .ico, #acctDlg #acctDlgClose .ico { width: 15px; height: 15px; }
+#acctDlg .addacct { padding: 0 14px 14px; margin: 0; }
+#acctDlg .addacct__hero { gap: 12px; padding: 14px 12px; border: 0; border-radius: 12px; background: var(--set-card); }
+#acctDlg .addacct__badge { width: 52px; height: 52px; border-radius: 14px; border: 0; background: #0a3a3c; }
+#acctDlg .addacct__mark { width: 35px; height: 35px; color: #36d4cc; }
+#acctDlg .addacct__hero[data-provider='windscribe'] .addacct__badge { background: #16263c; }
+#acctDlg .addacct__hero[data-provider='windscribe'] .addacct__mark { width: 42px; height: 42px; color: #fff; }
+#acctDlg .addacct__name { font-size: 16px; font-weight: 700; }
+#acctDlg .addacct__say { font-size: 11px; line-height: 15px; color: var(--text-off); }
+#acctDlg .addacct__form { margin-top: 8px; padding: 12px; border-radius: 12px; background: var(--set-card); }
+#acctDlg .field__cap { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-off); }
+#acctDlg .field__in { height: 36px; border: 1px solid transparent; border-radius: 9px; background: var(--set-card2); font-size: 12.5px; }
+#acctDlg .field__in:focus { border-color: var(--set-teal); }
+#acctDlg .field__peek { height: 36px; width: 36px; border: 0; border-radius: 9px; background: var(--set-card2); }
+#acctDlg .addacct__safe { margin-top: 12px; font-size: 11px; color: var(--text-off); }
+#acctDlg .addacct__go {
+  height: 34px; margin-top: 12px; border: 0; border-radius: 9px;
+  background: var(--set-teal); color: var(--set-ink); font-size: 12.5px; font-weight: 700;
+}
+#acctDlg .addacct__cancel { height: 34px; margin-top: 8px; border-radius: 9px; background: var(--set-card2); color: var(--text); font-size: 12.5px; font-weight: 700; }
+#acctDlg .addacct__cancel { width: 100%; }
+#prefs .listcard .split__chips, #prefs .listcard .split__add { margin: 0; }
