@@ -4903,6 +4903,24 @@ function acctPaint() {
       row.hasPassword ? 'password remembered' : null,
     ].filter(Boolean).join(' · ') || 'not set up';
     who.append(name, sub);
+    // What the servers last said about it, so a dead account shows here
+    // rather than at the next Connect. Only a refusal is worth a line of its
+    // own; "worked" goes in the tooltip.
+    const health = row.health || {};
+    if (health.state) {
+      const when = health.at ? whenAgo(health.at) : '';
+      if (health.state === 'refused') {
+        const bad = document.createElement('span');
+        bad.className = 'acct__health';
+        bad.dataset.state = 'refused';
+        bad.textContent = `Turned away by every server${when ? ` · ${when}` : ''}`;
+        bad.title = 'Check the service username and password on the '
+          + 'provider’s site; they change when you reset them there.';
+        who.append(bad);
+      } else {
+        el.title = `Worked${when ? ` ${when}` : ''}`;
+      }
+    }
 
     const act = document.createElement('span');
     act.className = 'acct__act';
@@ -5058,7 +5076,13 @@ function provWho(key) {
   const rows = acct.rows.filter((r) => r.provider === key);
   const row = rows.find((r) => r.active) || rows.find((r) => r.signedIn) || rows[0];
   const who = row && (row.label || row.username || '');
-  count.textContent = who ? `${who} · ${says}` : says;
+  // A dead account in use says so first, on the row people actually see -
+  // the per-account line is one page further in.
+  const dead = row && row.active && row.health && row.health.state === 'refused';
+  count.textContent = (dead ? 'Account turned away · ' : '')
+    + (who ? `${who} · ${says}` : says);
+  if (dead) count.dataset.health = 'refused';
+  else delete count.dataset.health;
 }
 
 function acctTaken(provider) {

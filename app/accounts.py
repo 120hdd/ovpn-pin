@@ -184,9 +184,33 @@ def listing():
             'hasPassword': bool(a.get('password')),
             'signedIn': _usable(a, is_active),
             'added': a.get('added'),
+            'health': a.get('health') or None,
         })
     out.sort(key=lambda a: (a['provider'], a['label'].lower()))
     return out
+
+
+def mark_health(account_id, verdict):
+    """What the servers last said about this account: 'refused' when every
+    one asked turned it away, 'ok' when one let it in. With the time, so the
+    card can say when.
+
+    Written only when the verdict changes or is a minute old, because a
+    connect lands here every time and the roster is a locked-down file.
+    """
+    if verdict not in ('refused', 'ok'):
+        return
+    state = load()
+    now = int(time.time())
+    for a in state['accounts']:
+        if a['id'] != account_id:
+            continue
+        was = a.get('health') or {}
+        if was.get('state') == verdict and now - (was.get('at') or 0) < 60:
+            return
+        a['health'] = {'state': verdict, 'at': now}
+        save(state)
+        return
 
 
 def find(account_id):

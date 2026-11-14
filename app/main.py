@@ -2613,6 +2613,28 @@ class Api:
         save_settings(self._settings)
         return {'ok': True, 'failover': got}
 
+    def _mark_active(self, provider, verdict):
+        """Put the servers' verdict on the account of that provider in use."""
+        try:
+            account = accounts.active(provider)
+            if account:
+                accounts.mark_health(account['id'], verdict)
+        except Exception:
+            pass
+
+    def _note_health(self, error):
+        """What a failed connect says about the accounts in use.
+
+        Refused everywhere is the account; refused here but taken elsewhere
+        is the account being fine. Anything else says nothing about it."""
+        said = str(error)
+        refused = getattr(self._engine, 'refused_by', None) or {}
+        verdict = ('refused' if said.startswith('credentials-refused')
+                   else 'ok' if said.startswith('place-refused') else None)
+        if verdict:
+            for provider in refused:
+                self._mark_active(provider, verdict)
+
     def _next_account(self, error, tried):
         """After a connect failed because the account was turned away: put
         another account of the provider that refused in use, and say which.
@@ -2726,6 +2748,7 @@ class Api:
                         result = attempt()
                         break
                     except Exception as e:
+                        self._note_health(e)
                         spare = self._next_account(e, tried)
                         if not spare:
                             raise
@@ -2734,6 +2757,8 @@ class Api:
                             'label': spare.get('label') or spare.get('username') or '',
                             'provider': spare['provider']})
                 self._since = time.time()
+                if isinstance(result, dict) and result.get('provider'):
+                    self._mark_active(result['provider'], 'ok')
                 self._retray('on')
                 if isinstance(result, dict):
                     result = dict(result, since=self._since)
