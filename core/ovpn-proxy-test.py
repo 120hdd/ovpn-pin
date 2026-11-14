@@ -41,7 +41,7 @@ bodies = []
 
 #--------------------------------------------------------------------- fakes
 
-def upstream_conn(conn, refuse_connect=False, dawdle=0):
+def upstream_conn(conn, refuse_connect=False, dawdle=0, stingy=None):
     """A proxy that authenticates every request, like every real one."""
     buf = b''
     while True:
@@ -66,6 +66,14 @@ def upstream_conn(conn, refuse_connect=False, dawdle=0):
                 continue
 
             if line.startswith('CONNECT'):
+                # An exit that took the account and then, for a while, turns
+                # CONNECTs away with 407 - what two Windscribe exits did.
+                if stingy and stingy['n'] > 0:
+                    stingy['n'] -= 1
+                    conn.sendall(b'HTTP/1.1 407 Proxy Authentication Required\r\n'
+                                 b'Content-Length: 0\r\n\r\n')
+                    conn.close()
+                    return
                 if refuse_connect:
                     conn.sendall(b'HTTP/1.1 403 Forbidden\r\n'
                                  b'Content-Length: 0\r\n\r\n')
@@ -142,7 +150,7 @@ def upstream_conn(conn, refuse_connect=False, dawdle=0):
     conn.close()
 
 
-def start_upstream(refuse_connect=False, dawdle=0):
+def start_upstream(refuse_connect=False, dawdle=0, stingy=None):
     s = socket.socket()
     s.bind(('127.0.0.1', 0))
     s.listen(8)
@@ -151,7 +159,7 @@ def start_upstream(refuse_connect=False, dawdle=0):
         while True:
             conn, _ = s.accept()
             threading.Thread(target=upstream_conn,
-                             args=(conn, refuse_connect, dawdle),
+                             args=(conn, refuse_connect, dawdle, stingy),
                              daemon=True).start()
     threading.Thread(target=loop, daemon=True).start()
     return s.getsockname()[1]
@@ -297,6 +305,29 @@ def test_connect_refused():
     time.sleep(0.3)
     check('the refusal is passed on rather than swallowed',
           first_line(c.recv(4096)), 'HTTP/1.1 403 Forbidden')
+    c.close()
+
+
+def test_connect_407():
+    print('\nCONNECT an exit turns away mid-session with 407')
+    port = start_proxy(start_upstream(stingy={'n': 1}))
+    c = socket.create_connection(('127.0.0.1', port), timeout=5)
+    c.settimeout(5)
+    c.sendall(b'CONNECT example.com:443 HTTP/1.1\r\n'
+              b'Host: example.com:443\r\n\r\n')
+    time.sleep(0.4)
+    check('one 407 is asked again, and the second answer goes through',
+          first_line(c.recv(4096)), 'HTTP/1.1 200 Connection established')
+    c.close()
+
+    port = start_proxy(start_upstream(stingy={'n': 9}))
+    c = socket.create_connection(('127.0.0.1', port), timeout=5)
+    c.settimeout(5)
+    c.sendall(b'CONNECT example.com:443 HTTP/1.1\r\n'
+              b'Host: example.com:443\r\n\r\n')
+    time.sleep(0.4)
+    check('a 407 that stays is a 502 to the browser, never a password prompt',
+          first_line(c.recv(4096)), 'HTTP/1.1 502 Bad Gateway')
     c.close()
 
 
@@ -585,7 +616,8 @@ def test_via():
 
 def main():
     for test in (test_keepalive, test_body, test_pipelining, test_connect,
-                 test_connect_refused, test_long_poll, test_dead_exit,
+                 test_connect_refused, test_connect_407, test_long_poll,
+                 test_dead_exit,
                  test_chunked, test_socks5, test_socks5_refused, test_meter,
                  test_ledger, test_via):
         test()

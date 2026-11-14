@@ -1905,6 +1905,13 @@ def open_tunnel(exit_, target, head=None):
     has reached the client yet, and a CONNECT that was never answered left no
     state behind to confuse. That is the same idempotent-retry rule keep-alive
     has always relied on.
+
+    And one more for a 407, on a new connection. This exit took the account
+    to be connected at all, so a refusal now is the exit having a moment
+    rather than the account being wrong: on 2026-11-12 two Windscribe exits
+    each turned away a handful of CONNECTs minutes into a session that went
+    on working. Asked again, the next one usually goes through - and a
+    refusal that is not a moment comes back the second time as well.
     """
     if head is None:
         # A tunnel's local end needs no credentials, and sending them to
@@ -1915,19 +1922,34 @@ def open_tunnel(exit_, target, head=None):
                 f'{credentials}\r\n').encode()
 
     upstream, warm = exit_.take()
-    for attempt in (1, 2):
+    again = True
+    while True:
         try:
             upstream.sendall(head)
             reply, spare = read_head(upstream, who='exit')
             if reply is None:
                 raise OSError('the exit closed the connection on CONNECT')
-            return upstream, reply, spare
         except (OSError, ssl.SSLError) as e:
             shut(upstream)
-            if attempt == 2 or not warm:
+            if not warm:
                 raise
             log('WARN', f'a connection held ready had died ({e}) - dialling')
             upstream, warm = exit_._dial(), False
+            continue
+        if again and status_of(reply) == '407':
+            again = False
+            shut(upstream)
+            log('WARN', f'the exit refused {target} with 407 mid-session'
+                        ' - asking once more on a new connection')
+            upstream, warm = exit_._dial(), False
+            continue
+        return upstream, reply, spare
+
+
+def status_of(reply):
+    """The status code of a response head, as text: '200', '407', or '?'."""
+    line = reply.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
+    return (line.split(' ') + ['?', '?'])[1]
 
 
 def serve_socks(client, exit_, quiet, note):
@@ -2029,9 +2051,27 @@ def serve_http(client, exit_, quiet, first, note):
                 pass
             client.close()
             return
+        said = reply.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
+        if status_of(reply) == '407':
+            # Never handed on as it is. A 407 to a browser is a request for
+            # the proxy's password, and it asks for one - a sign-in box for
+            # Relay, which has no password and would not know what to do
+            # with one. The exit refused twice; to the browser that is a
+            # gateway that failed, which is what it is.
+            log('FAIL', f'CONNECT {target}: the exit said {said}')
+            if not quiet:
+                print(f'  CONNECT  the exit said {said}',
+                      file=sys.stderr, flush=True)
+            try:
+                client.sendall(b'HTTP/1.1 502 Bad Gateway\r\n'
+                               b'Connection: close\r\n'
+                               b'Content-Length: 0\r\n\r\n')
+            except OSError:
+                pass
+            shut(client, upstream)
+            return
         try:
             client.sendall(reply + HEAD_END + spare)
-            said = reply.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
             if not (said.split(' ') + [''])[1].startswith('2'):
                 log('FAIL', f'CONNECT {target}: the exit said {said}')
                 if not quiet:
