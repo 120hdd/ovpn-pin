@@ -7640,6 +7640,8 @@ canvas.blob__body {
   font-style: normal; font-size: 10.5px; font-weight: 700; line-height: 16px; padding: 0 6px;
   border-radius: 999px; background: var(--card-c2); color: var(--text-off);
 }
+#picker .ltabs__ico { width: 14px; height: 14px; flex: none; margin-right: -1px; }
+#picker .ltabs__tab[aria-selected='true'] .ltabs__ico { color: var(--set-teal); }
 #picker .ltabs__tab:hover:not(:disabled) { color: var(--text-muted); }
 #picker .ltabs__tab[aria-selected='true'] { color: var(--text); }
 #picker .ltabs__tab[aria-selected='true'] i { background: rgba(79, 220, 188, 0.16); color: var(--set-teal); }
@@ -7843,7 +7845,8 @@ canvas.blob__body {
 /* ==== option A: one row of tools, the list right under, a city and its
    servers as one card ==== */
 #picker .reach { flex-wrap: nowrap; border-bottom: 0; gap: 8px; }
-#picker .ltabs { flex: 0 1 auto; min-width: 0; gap: 16px; }
+#picker .ltabs { flex: 0 1 auto; min-width: 0; gap: 12px; }
+#picker .ltabs__tab { gap: 5px; }
 #picker .ltabs__tab { flex: none; }
 #picker .ltabs__more { flex: none; margin-left: 2px; }
 #picker .lsort { flex: none; }

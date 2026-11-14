@@ -636,7 +636,13 @@ function drawList(query) {
       // "11 servers" breaks before the number, never inside it.
       const rest = [places, `${c.count} server${c.count === 1 ? '' : 's'}`]
         .filter(Boolean).map((s) => s.replace(/ /g, '\u00a0')).join(' \u00b7 ');
-      meta.append((meta.childNodes.length ? ' \u00b7 ' : '') + rest);
+      // Blocked, the line says that and nothing more: beside two provider
+      // marks there was no room for the counts, which ended up as "\u00b7 \u2026".
+      // They are still the row's tooltip.
+      const blocked = meta.firstChild && meta.firstChild.dataset
+        && meta.firstChild.dataset.level === 'high';
+      if (blocked) meta.title = rest.replace(/\u00a0/g, ' ');
+      else meta.append((meta.childNodes.length ? ' \u00b7 ' : '') + rest);
       // Who runs these exits and what they offer, on a line of their own:
       // the provider's mark, then 10G and P2P in their colours.
       const badges = document.createElement('span');
@@ -6706,10 +6712,10 @@ function paintSourceHead() {
     tab.disabled = !r;
     tab.setAttribute('aria-selected', String(tab.dataset.source === here));
   }
-  const TABS = ['all', 'pinned', 'starred'];
-  const extra = rows.some((x) => !TABS.includes(x.key));
-  $('sourcePick').hidden = !extra;
-  $('sourcePick').dataset.on = String(!TABS.includes(here));
+  // The three tabs are the whole choice now; the button that opened the
+  // other pools is gone from the head. A list left on one of those still
+  // leaves by any tab, none of which reads as selected.
+  $('sourcePick').hidden = true;
 }
 $('srcTabs').addEventListener('click', (e) => {
   const tab = e.target.closest('[data-source]');
