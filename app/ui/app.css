@@ -7711,14 +7711,17 @@ canvas.blob__body {
 #picker #list .group > .row .row__copy > .row__badges { order: 2; }
 #picker #list .group > .row .row__copy > .row__meta { order: 3; }
 /* the marks, any state, and the counts: one line */
-#picker #list .group > .row .row__copy { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 6px; row-gap: 2px; }
+/* the facts first, so "Blocked here" and the counts start in one column
+   whether one provider runs the country or two; the marks at the end of
+   the line, ending in one column too, one mark or two */
+#picker #list .group > .row .row__copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; row-gap: 2px; }
 #picker #list .group > .row .row__copy > .row__name { grid-column: 1 / -1; }
 #picker #list .group > .row .row__name[data-long] { font-size: 13px; letter-spacing: -0.01em; }
-#picker #list .group > .row .row__badges { grid-column: 1; grid-row: 2; display: flex; gap: 4px; margin: 0; min-height: 0; }
+#picker #list .group > .row .row__badges { grid-column: 2; grid-row: 2; display: flex; gap: 4px; margin: 0; min-height: 0; }
 #picker #list .group > .row .row__badges .row__tag { width: 14px; height: 14px; }
 #picker #list .group > .row .row__badges .row__tag .row__mark { width: 13px; height: 13px; }
 #picker #list .group > .row .row__meta {
-  grid-column: 2; grid-row: 2; display: block; margin: 0; font-size: 11.5px; line-height: 15px;
+  grid-column: 1; grid-row: 2; display: block; margin: 0; font-size: 11.5px; line-height: 15px;
   color: var(--text-off); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #picker #list .row__lead { font-weight: 700; margin-right: 6px; }
