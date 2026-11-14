@@ -158,6 +158,8 @@ function setStatus(word, kind, where, host) {
   s.textContent = word;
   s.dataset.state = kind;
   $('statusWhere').innerHTML = where || '&nbsp;';
+  $('statusWhere').removeAttribute('title');
+  delete $('statusWhere').dataset.why;
   $('statusHost').innerHTML = host || '&nbsp;';
   // Not keyed on the clock inside it, which ticks every second.
   freshen(document.querySelector('.home-meta'), `${kind}|${$('statusWhere').textContent.replace(/\d+:\d+(:\d+)?/g, '')}|${host || ''}`);
@@ -1008,11 +1010,24 @@ window.onFailed = (err) => {
   // A failure without its own sentence says what it was, rather than
   // "try once more" over a reason nobody gets to read.
   const why = (err.detail || '').trim();
-  setHint(say[err.kind]
-    || (why ? `Could not connect: ${why.slice(0, 160)}` : 'Could not connect. Try once more.'),
-  err.kind !== 'cancelled');
+  const msg = say[err.kind]
+    || (why ? `Could not connect: ${why.slice(0, 160)}` : 'Could not connect. Try once more.');
+  // The reason under the word, where the eye already is after pressing
+  // Connect - it used to go only behind the bell, and the screen said
+  // "Could not connect" over a sentence that said why. Its first sentence
+  // here, the whole of it on hover and a click away in the messages.
+  const first = (msg.match(/^.*?[.!?](?=\s|$)/) || [msg])[0];
+  const where = $('statusWhere');
+  where.textContent = first;
+  where.title = msg;
+  where.dataset.why = '1';
+  setHint(msg, err.kind !== 'cancelled');
   render();
 };
+
+$('statusWhere').addEventListener('click', () => {
+  if ($('statusWhere').dataset.why) notesPanel(true);
+});
 
 window.onDisconnected = (info) => {
   state.mode = 'off';

@@ -6381,6 +6381,11 @@ canvas.blob__body {
 }
 .home-meta p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-meta .status__where { flex: 0 1 auto; font-size: 11.5px; color: var(--text-muted); }
+.home-meta .status__where[data-why] {
+  cursor: pointer; white-space: normal; text-align: center; line-height: 15px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.home-meta .status__where[data-why]:hover { color: var(--text); }
 .home-meta .status__host { flex: 0 1 auto; font-size: 10.5px; color: var(--text-off); }
 
 /* ------------------------------------------------------------- the card */
