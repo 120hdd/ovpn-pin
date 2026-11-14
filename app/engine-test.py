@@ -256,10 +256,25 @@ def test_city_names_from_notes():
                   got.get('windscribe') == ('testopolis', 'Testopolis'), str(got))
             check('so the two are one city',
                   len(e.candidates('ar', city='testopolis')) == 2)
-            check('a pick saved under the old code still finds its servers',
-                  len(e.candidates('ar', city='xyz')) == 1)
+            check('a pick saved under the old code finds the whole city',
+                  len(e.candidates('ar', city='xyz')) == 2)
             check('and is told the key to move to',
                   e.renamed_cities().get(('ar', 'xyz')) == 'testopolis')
+            # 2026-11-14 16:53: Surfshark off while its account was being
+            # replaced, a pick saved under Surfshark's code - "no-servers",
+            # with Windscribe's half of the city sitting right there.
+            e.providers = {'windscribe'}
+            check("with that code's provider off, the other's half is found",
+                  len(e.candidates('ar', city='xyz')) == 1)
+            check('and the code is still read, with its provider off',
+                  e.renamed_cities().get(('ar', 'xyz')) == 'testopolis')
+            e.providers = {'surfshark'}
+            os.remove(os.path.join(tmp, sur))
+            check('a place only a switched-off provider has says so',
+                  e.why_none('ar', city='testopolis') == 'provider-off: windscribe',
+                  e.why_none('ar', city='testopolis'))
+            check('and a place nobody has is still no-servers',
+                  e.why_none('zz') == 'no-servers')
         finally:
             ss.META_PATH, ws.META_PATH = old
             engine._PLACES['stamp'] = None

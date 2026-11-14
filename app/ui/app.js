@@ -954,6 +954,17 @@ window.onFailed = (err) => {
       + 'are not the email you log in with, and they change when you reset '
       + 'them there.',
     'no-servers': 'No servers in that folder for that country.',
+    // The servers are there, but only a provider that is switched off (or
+    // has no account just now) runs them - so the fix is in Accounts, not
+    // in the list.
+    'provider-off': (() => {
+      const who = (err.detail || '').replace(/^provider-off:\s*/, '').split(',')
+        .filter(Boolean).map(p => PROVIDER_NAMES[p] || p);
+      const names = who.join(' and ') || 'Another provider';
+      return `Only ${names} has servers there, and it is switched off or has `
+        + 'no account. Turn it on in Settings → Accounts, or choose another '
+        + 'location.';
+    })(),
     'no-credentials': 'The username and password file is missing, so there is nothing to sign in with.',
     // Its own message, because the fix is a different one: these exits were
     // fetched from Windscribe and only its credential opens them, and that

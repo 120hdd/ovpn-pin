@@ -1009,6 +1009,10 @@ class Engine:
         # neighbours instead would be answering a question nobody asked.
         if only:
             return [s for s in self.servers() if s.file == only]
+        # A city picked under its provider's code - "ar/bua" - read as the
+        # city it is, so the other provider's servers there count too.
+        if city:
+            city = self.renamed_cities().get((country, city.lower()), city)
         pool = [s for s in self.servers()
                 if (country in (None, 'auto') or s.country == country)
                 and (provider is None or s.provider == provider)
@@ -1037,12 +1041,39 @@ class Engine:
         its code - what a pick saved under the code now has to say."""
         notes = windscribe.meta()
         out = {}
-        for s in self.servers():
+        # Every provider, not only the ones switched on: the pick has to be
+        # read right while its own provider is off, which is exactly when
+        # the other provider's half of the city is all there is.
+        for s in self.scan():
             code = (s.city or '').lower()
             key = self.city_of(s, notes)[0]
             if code and key != code:
                 out.setdefault((s.country, code), key)
         return out
+
+    def why_none(self, country, provider=None, only=None, city=None):
+        """Why a pick found nothing to race, as a failure kind.
+
+        "No servers in that folder" was the only answer, and on 2026-11-14
+        it was the wrong one three times in a row: the servers were all
+        there, but the one provider that had them was switched off while its
+        account was being replaced. That is a different fix - turn it back
+        on - and the window can only say so if it is told.
+        """
+        if self.providers is not None:
+            if city:
+                city = self.renamed_cities().get((country, city.lower()), city)
+            notes = windscribe.meta()
+            off = sorted({
+                s.provider for s in self.scan()
+                if s.provider not in self.providers
+                and (s.file == only if only else (
+                    (country in (None, 'auto') or s.country == country)
+                    and (provider is None or s.provider == provider)
+                    and (city is None or self.in_city(s, city, notes))))})
+            if off:
+                return 'provider-off: ' + ','.join(off)
+        return 'no-servers'
 
     def in_city(self, server, city, notes=None):
         """Whether this exit is in the city a pick names. By the city's key,
@@ -1460,7 +1491,7 @@ class Engine:
         """
         ordered = self.candidates(country, provider, only, city)
         if not ordered:
-            raise RuntimeError('no-servers')
+            raise RuntimeError(self.why_none(country, provider, only, city))
         ordered, creds = self.with_credentials(ordered)
 
         self.cancelled.clear()
