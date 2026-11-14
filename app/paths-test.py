@@ -87,6 +87,26 @@ def test_frozen_data_outside_install():
         assert (data / 'servers' / 'later.ovpn').read_text() == 'user later'
         assert (data / '.state' / 'accounts.json').read_text() == 'new user version'
 
+        # Removed by the person - the last account of a provider, a dead
+        # server set aside - stays removed: it was offered once already.
+        (data / '.ovpn-auth').unlink()
+        (data / 'servers' / 'new.ovpn').unlink()
+        # And a starter new in a later release still arrives.
+        (install / 'servers' / 'newer.ovpn').write_text('newer')
+        paths.prepare_data()
+        assert not (data / '.ovpn-auth').exists(), 'credential came back'
+        assert not (data / 'servers' / 'new.ovpn').exists(), 'server came back'
+        assert (data / 'servers' / 'newer.ovpn').read_text() == 'newer'
+
+        # An install from before the ledger: its data is there and its own
+        # removals have to stand, so nothing is copied that first time.
+        (data / '.state' / 'imported.json').unlink()
+        (data / 'servers' / 'newer.ovpn').unlink()
+        paths.prepare_data()
+        assert not (data / '.ovpn-auth').exists(), 'upgrade re-seeded'
+        assert not (data / 'servers' / 'newer.ovpn').exists(), 'upgrade re-seeded'
+        assert (data / '.state' / 'imported.json').exists()
+
 
 if __name__ == '__main__':
     test_frozen_data_outside_install()

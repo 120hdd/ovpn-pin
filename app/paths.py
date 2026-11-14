@@ -116,8 +116,37 @@ def prepare_data():
     if not FROZEN:
         return DATA_DIR
 
+    # Every name ever offered from the app folder, so each is offered once.
+    # "Copy what is missing" ran on every launch, and missing is also what a
+    # person makes a file by removing it: the last Surfshark account taken
+    # out deleted .ovpn-auth, and the next start put the build's copy back;
+    # a dead server set aside came back from the starters beside the exe.
+    # An install that already has its data but no ledger is an upgrade, and
+    # takes everything there now as already offered, copying nothing - its
+    # own removals stand, at the cost of starter names new in this release.
+    ledger_path = os.path.join(STATE_DIR, 'imported.json')
+    try:
+        with open(ledger_path, encoding='utf-8') as f:
+            offered = set(json.load(f))
+        upgrade = False
+    except (OSError, ValueError, TypeError):
+        offered = set()
+        upgrade = os.path.isfile(os.path.join(STATE_DIR, 'settings.json'))
+    before = set(offered)
+
     def copy_missing(source, target):
-        if not os.path.isfile(source) or os.path.exists(target):
+        if not os.path.isfile(source):
+            return False
+        key = os.path.relpath(target, DATA_DIR).replace(os.sep, '/')
+        if key in offered:
+            return False
+        offered.add(key)
+        if upgrade:
+            return False
+        return _copy_file(source, target)
+
+    def _copy_file(source, target):
+        if os.path.exists(target):
             return False
         parent = os.path.dirname(target)
         os.makedirs(parent, exist_ok=True)
@@ -240,6 +269,14 @@ def prepare_data():
                     rewrite_json(file, move_dropped)
     for name in ('servers', 'configs'):
         os.makedirs(os.path.join(DATA_DIR, name), exist_ok=True)
+    if offered != before:
+        try:
+            fd, tmp = tempfile.mkstemp(prefix='.imported-', dir=STATE_DIR)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                json.dump(sorted(offered), f)
+            os.replace(tmp, ledger_path)
+        except OSError:
+            pass
     return DATA_DIR
 
 
