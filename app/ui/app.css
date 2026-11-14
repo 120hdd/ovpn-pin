@@ -7883,6 +7883,20 @@ canvas.blob__body {
 #picker #list .exits .exit .exit__ping, #picker #list .exits .exit .exit__why { color: var(--text-off); }
 #picker #list .exits .exit[data-state='ok'] .exit__ping { color: var(--set-teal); }
 #picker #list .exits .exit .star { width: 30px; height: 30px; }
+/* why a server failed: the bubble opens beside the mark rather than under
+   it, and on the last row it grows upward, so the card's rounded bottom
+   does not cut it off. While it shows, the card lets it out anyway, in
+   case a long reason is taller than the rows above it. */
+#picker #list .exits .exit__why .info__bubble {
+  top: 50%; bottom: auto; right: calc(100% + 8px); left: auto;
+  transform: translateY(-11px); min-width: 0; max-width: 240px;
+}
+#picker #list .exits .exit:last-child .exit__why .info__bubble {
+  top: auto; bottom: 50%; transform: translateY(11px);
+}
+#picker #list .exits:has(.exit__why:hover), #picker #list .exits:has(.exit__why:focus) {
+  overflow: visible; position: relative; z-index: 6;
+}
 /* a city's time or "blocked" sits in the middle of its row, not on the name */
 #picker #list .row--city {
   grid-template-areas: "ic name ping rail" "ic meta ping rail";
