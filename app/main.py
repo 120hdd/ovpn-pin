@@ -497,6 +497,7 @@ class Api:
         self._apply_upstream()
         self._apply_sources()
         self._sync_providers()
+        self._rename_city_picks()
         # Before anything can be dialled with the wrong one.
         self._reconcile_credentials()
         # Spans the two halves of a Windscribe sign-in - the name and password
@@ -1724,6 +1725,46 @@ class Api:
                 out.add(s.file)
         return out
 
+    def _rename_city_picks(self):
+        """Picks and favourites saved under a city's code, moved to its key.
+
+        A city named only by its code used to be keyed by it too - "ar/bua"
+        - and held only the provider whose code that was. Now that it has its
+        name it is one city with both providers in it, keyed "buenosaires",
+        and a pick still saying "bua" would reach half of it and light no row
+        in the list.
+        """
+        try:
+            moved = self._engine.renamed_cities()
+        except Exception:
+            return
+
+        def rename(code):
+            if not isinstance(code, str) or code.startswith('file:'):
+                return code
+            where, colon, via = code.partition(':')
+            country, slash, city = where.partition('/')
+            key = moved.get((country, city.lower())) if slash else None
+            return f'{country}/{key}{colon}{via}' if key else code
+
+        changed = False
+        picked = self._settings.get('picked')
+        if rename(picked) != picked:
+            self._settings['picked'] = rename(picked)
+            changed = True
+        favs = self._settings.get('favourites')
+        if isinstance(favs, list):
+            new = []
+            for code in favs:
+                code = rename(code)
+                if code not in new:
+                    new.append(code)
+            if new != favs:
+                self._settings['favourites'] = new
+                changed = True
+        if changed:
+            save_settings(self._settings)
+
     def setProviders(self, providers=None):
         """Which providers to offer exits from.
 
@@ -2181,7 +2222,7 @@ class Api:
                 continue
             if via and s.provider != via:
                 continue
-            if city and self._engine.city_of(s, notes)[0] != city:
+            if city and not self._engine.in_city(s, city, notes):
                 continue
             out.append(s)
         return out
@@ -3096,8 +3137,7 @@ class Tray:
 
     # -- what the menu says ----------------------------------------------
 
-    @staticmethod
-    def _name(code):
+    def _name(self, code):
         """A picker code as a person would say it. The same four shapes the
         connect call takes: auto, "fr", "fr/par", "fr:windscribe", and
         "file:<config>" for one exit by name."""
@@ -3111,7 +3151,7 @@ class Tray:
         country, _, city = where.partition('/')
         name = countries.country_name(country)
         if city:
-            name = f'{countries.city_name(city)}, {name}'
+            name = f'{self.api._engine.city_label(country, city)}, {name}'
         if provider:
             name += f' ({accounts.LABELS.get(provider, provider.title())})'
         return name

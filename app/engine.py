@@ -28,11 +28,12 @@ import urllib.request
 
 import accounts
 import paths
+import surfshark
 import split
 import tun
 import windscribe
 from sweep import CREATE_NO_WINDOW, _ps_array, _ps_string
-from countries import aliases, canon, city_name, continent, country_name
+from countries import CITIES, aliases, canon, city_name, continent, country_name
 
 HERE = paths.APP_DIR
 ROOT = paths.DATA_DIR
@@ -130,6 +131,76 @@ def city_key(name):
     """
     return re.sub(r'[^a-z0-9]', '', (name or '').lower()) or 'x'
 
+
+_PLACES = {'stamp': None, 'names': {}}
+
+
+def place_names():
+    """What each provider calls a city code, from the notes its own list came
+    with: {('surfshark', 'ar-bua'): 'Buenos Aires', ...}.
+
+    The table in countries.py names the codes somebody thought to add, and a
+    code it lacked was shown as itself - Buenos Aires read "BUA" and sat in
+    the list apart from Windscribe's Buenos Aires, each holding half the
+    city. Seven cities were like that. Both providers already say the name:
+    Surfshark beside every host it lists, Windscribe beside every server -
+    so a server whose own note is missing can borrow the name from another
+    server in the same city.
+
+    Read again only when either file changes, because every row of the list
+    asks.
+    """
+    files = (('surfshark', surfshark.META_PATH),
+             ('windscribe', windscribe.META_PATH))
+    stamp = []
+    for _, path in files:
+        try:
+            stamp.append(os.path.getmtime(path))
+        except OSError:
+            stamp.append(None)
+    stamp = tuple(stamp)
+    if stamp == _PLACES['stamp']:
+        return _PLACES['names']
+    names = {}
+    for who, path in files:
+        try:
+            with open(path, encoding='utf-8') as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(got, dict):
+            continue
+        if who == 'surfshark':
+            got = got.get('servers')
+            if not isinstance(got, dict):
+                continue
+        for host, note in got.items():
+            if not isinstance(note, dict):
+                continue
+            place = note.get('place') or note.get('city')
+            head = str(host).split('.', 1)[0].lower()
+            if place and isinstance(place, str) and '-' in head:
+                names.setdefault((who, head), place.strip())
+    _PLACES['stamp'], _PLACES['names'] = stamp, names
+    return names
+
+
+def place_of(server, note=None):
+    """The name of the city one exit is in, from the best source there is.
+
+    Its own note first - Windscribe's name for that very server. Then the
+    table, whose names are the ones the two providers were lined up on. Then
+    whatever either provider's notes call that code on another server, and
+    only when nothing anywhere knows, the code itself.
+    """
+    if note and note.get('city'):
+        return note['city']
+    code = (server.city or '').lower()
+    if code in CITIES:
+        return CITIES[code]
+    head = windscribe.config_stem(server.file).split('.', 1)[0].lower()
+    got = place_names().get((server.provider, head))
+    return got or city_name(code)
 
 def port_holder(port, host='127.0.0.1'):
     """Whether anything already has that port, and our own record of it if
@@ -641,10 +712,10 @@ class Engine:
             # name and nickname out of the notes beside it - so a city still
             # groups correctly when the notes are missing, it just reads as
             # its code.
-            key = city_key(note.get('city') or city_name(s.city))
+            key = city_key(place_of(s, note))
             city = cities.setdefault((s.country, key), {
                 'code': key, 'country': s.country,
-                'name': note.get('city') or city_name(s.city),
+                'name': place_of(s, note),
                 'nick': note.get('nick') or '',
                 'count': 0, 'tested': 0, 'ok': 0, 'ping': None,
                 'load': note.get('load'), 'gbps': note.get('gbps'),
@@ -941,7 +1012,7 @@ class Engine:
         pool = [s for s in self.servers()
                 if (country in (None, 'auto') or s.country == country)
                 and (provider is None or s.provider == provider)
-                and (city is None or self.city_of(s)[0] == city)]
+                and (city is None or self.in_city(s, city))]
         pool.sort(key=lambda s: (s.seconds is None, s.seconds or 0))
         if country in (None, 'auto'):
             seen, out = set(), []
@@ -953,11 +1024,38 @@ class Engine:
             return out[:140]
         return pool[:80]
 
+    def city_label(self, country, city):
+        """A city as a person would say it, from a pick's "fr/paris"."""
+        notes = windscribe.meta()
+        for s in self.servers():
+            if s.country == country and self.in_city(s, city, notes):
+                return self.city_of(s, notes)[1]
+        return city_name(city)
+
+    def renamed_cities(self):
+        """{(country, provider's code): key} for every city whose key is not
+        its code - what a pick saved under the code now has to say."""
+        notes = windscribe.meta()
+        out = {}
+        for s in self.servers():
+            code = (s.city or '').lower()
+            key = self.city_of(s, notes)[0]
+            if code and key != code:
+                out.setdefault((s.country, code), key)
+        return out
+
+    def in_city(self, server, city, notes=None):
+        """Whether this exit is in the city a pick names. By the city's key,
+        and by the provider's own code too: a pick saved before a city got
+        its proper name says "ar/bua", and it still means Buenos Aires."""
+        return (self.city_of(server, notes)[0] == city
+                or (server.city or '').lower() == city)
+
     def city_of(self, server, notes=None):
         """The key and the display name of the city an exit is in."""
         notes = windscribe.meta() if notes is None else notes
         note = notes.get(windscribe.config_stem(server.file)) or {}
-        name = note.get('city') or city_name(server.city)
+        name = place_of(server, note)
         return city_key(name), name
 
     def exits(self, country, provider=None, city=None):
@@ -977,7 +1075,7 @@ class Engine:
                 continue
             if provider and s.provider != provider:
                 continue
-            if city and self.city_of(s, notes)[0] != city:
+            if city and not self.in_city(s, city, notes):
                 continue
             rec = found.get(s.file) or {}
             try:
@@ -986,7 +1084,7 @@ class Engine:
                 ip, host = None, None
             note = notes.get(windscribe.config_stem(s.file)) or {}
             out.append({'file': s.file, 'city': s.city,
-                        'cityName': note.get('city') or city_name(s.city),
+                        'cityName': place_of(s, note),
                         'nick': note.get('nick') or '',
                         'load': note.get('load'), 'gbps': note.get('gbps'),
                         'p2p': note.get('p2p'), 'provider': s.provider,

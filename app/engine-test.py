@@ -225,6 +225,46 @@ def test_two_folders():
               next(s for s in e.servers() if s.file == one).path.startswith(a))
 
 
+def test_city_names_from_notes():
+    section('a city the table does not know')
+    import json
+    import surfshark as ss
+    with tempfile.TemporaryDirectory() as tmp:
+        sur = 'ar-xyz.prod.surfshark.com_tcp_1.2.3.4.ovpn'
+        win = 'ar-qqq' + ws.MARK + 'ar-001.totallyacdn.com_1.2.3.5.ovpn'
+        for name in (sur, win):
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write('# h -> 1.2.3.4\nclient\nremote 1.2.3.4 443\n')
+        smeta = os.path.join(tmp, 'ss.json')
+        wmeta = os.path.join(tmp, 'ws.json')
+        with open(smeta, 'w', encoding='utf-8') as f:
+            json.dump({'servers': {'ar-xyz.prod.surfshark.com':
+                                   {'place': 'Testopolis'}}}, f)
+        # Windscribe names a different server in that city, not this one.
+        with open(wmeta, 'w', encoding='utf-8') as f:
+            json.dump({'ar-qqq' + ws.MARK + 'ar-009.totallyacdn.com':
+                       {'city': 'Testopolis'}}, f)
+        old = ss.META_PATH, ws.META_PATH
+        ss.META_PATH, ws.META_PATH = smeta, wmeta
+        engine._PLACES['stamp'] = None
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            got = {s.provider: e.city_of(s) for s in e.servers()}
+            check("Surfshark's own notes name its city",
+                  got.get('surfshark') == ('testopolis', 'Testopolis'), str(got))
+            check("Windscribe's name borrowed from a server in the same city",
+                  got.get('windscribe') == ('testopolis', 'Testopolis'), str(got))
+            check('so the two are one city',
+                  len(e.candidates('ar', city='testopolis')) == 2)
+            check('a pick saved under the old code still finds its servers',
+                  len(e.candidates('ar', city='xyz')) == 1)
+            check('and is told the key to move to',
+                  e.renamed_cities().get(('ar', 'xyz')) == 'testopolis')
+        finally:
+            ss.META_PATH, ws.META_PATH = old
+            engine._PLACES['stamp'] = None
+
+
 def main():
     print(__doc__.strip().splitlines()[0])
     test_alive()
@@ -232,6 +272,7 @@ def main():
     test_missing_credential_is_quiet()
     test_provider_routing()
     test_two_folders()
+    test_city_names_from_notes()
     print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
     for name in FAIL:
         print(f'  failed: {name}')
