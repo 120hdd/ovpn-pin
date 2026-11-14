@@ -574,6 +574,9 @@ function drawList(query) {
     const name = document.createElement('span');
     name.className = 'row__name';
     name.textContent = c.name;
+    // "Bosnia and Herzegovina" is 10px wider than the line in a 380px
+    // window; a size down fits it whole rather than cutting it with dots.
+    if (c.name.length > 20) name.dataset.long = '';
     const meta = document.createElement('span');
     meta.className = 'row__meta';
     // How many addresses a country has is what decides whether picking it
