@@ -19,6 +19,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -149,6 +150,40 @@ def port_holder(port, host='127.0.0.1'):
         return px.read_state(port) or {}
     finally:
         sock.close()
+
+
+def program_on(port):
+    """The full path of the program listening on this local port, or None.
+
+    For the adapter: a proxy of the person's own that the exits are reached
+    through has to go around the adapter, or its own way out - to its
+    server abroad - would be carried back into it and round again.
+    """
+    if os.name != 'nt':
+        return None
+    try:
+        pid = px._read_tcp_table().get(int(port))
+    except Exception:
+        return None
+    if not pid:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not h:
+            return None
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            n = wintypes.DWORD(1024)
+            if ctypes.windll.kernel32.QueryFullProcessImageNameW(
+                    h, 0, buf, ctypes.byref(n)):
+                return buf.value
+        finally:
+            ctypes.windll.kernel32.CloseHandle(h)
+    except Exception:
+        return None
+    return None
 
 
 class Server:
@@ -509,11 +544,27 @@ class Engine:
         # set this machine as its HTTP proxy. Off, the port is reachable
         # from this machine alone, which is what it always was.
         self.lan_share = bool(lan_share)
+        # A proxy of the person's own to reach the exits through, as
+        # (host, port), or None to dial them straight. Set by the window from
+        # the upstream-proxy settings; see the via property.
+        self._via = None
         self.tun = tun.Tun(px.alive)
         self.child = None
         self.exit_info = None
         self.lock = threading.Lock()
         self.cancelled = threading.Event()
+
+    @property
+    def via(self):
+        return self._via
+
+    @via.setter
+    def via(self, where):
+        """Kept on ovpn-proxy's module too, because the race and the
+        reachability test dial exits from this process with its Exit, and
+        those have to go the same way the worker will."""
+        self._via = tuple(where) if where else None
+        px.VIA = self._via
 
     # -- what there is to connect to --------------------------------------
 
@@ -992,9 +1043,24 @@ class Engine:
         that conversation had rather than the one the address has.
         """
         began = time.monotonic()
-        sock = socket.create_connection(
-            (ip, port), timeout=timeout,
-            source_address=(bind, 0) if bind else None)
+        if px.VIA:
+            # Through a proxy, its `200` comes back from the proxy itself
+            # before the exit has been reached, so the time to that says
+            # nothing. A TLS hello does go all the way, and its answer is
+            # the first thing that can only have come from the exit.
+            sock = px.dial(ip, port, timeout)
+            try:
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                sock = ctx.wrap_socket(sock)
+            except Exception:
+                sock.close()
+                raise
+        else:
+            sock = socket.create_connection(
+                (ip, port), timeout=timeout,
+                source_address=(bind, 0) if bind else None)
         took = time.monotonic() - began
         try:
             sock.close()
@@ -1392,7 +1458,7 @@ class Engine:
         os.makedirs(paths.STATE_DIR, exist_ok=True)
         argv = paths.worker_argv(ip, host, self.port,
                                  auth_file or self.auth_file,
-                                 listen=self.listen_host())
+                                 listen=self.listen_host(), via=self.via)
         flags = 0x08 | 0x200 if os.name == 'nt' else 0   # DETACHED, NEW_GROUP
         with open(out_path, 'w', encoding='utf-8') as out:
             return subprocess.Popen(
@@ -1545,9 +1611,12 @@ class Engine:
         if adapter:
             if progress:
                 progress({'phase': 'adapter'})
+            # The person's own proxy, when the exit is reached through it,
+            # carries the tunnel as much as gost does.
+            carrier = program_on(self.via[1]) if self.via else None
             self.tun.start(self.port, keep=[keep] if keep else [],
                            watch=watch, own=[sys.executable],
-                           carriers=[],
+                           carriers=[carrier] if carrier else [],
                            split_rules=split.rules(self.split))
         else:
             if progress:

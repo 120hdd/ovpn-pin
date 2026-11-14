@@ -50,6 +50,7 @@ import time
 import urllib.request
 
 import paths
+import upstream
 
 CLUSTERS_HOST = 'api.surfshark.com'
 CLUSTERS_PATH = '/v4/server/clusters'
@@ -108,11 +109,11 @@ def _routes():
     With no proxy configured the two are the same request, so only one is
     made rather than the same failure twice.
     """
-    return [True, False] if urllib.request.getproxies() else [False]
+    # And the way Settings names first, when it names one - see upstream.py.
+    return upstream.openers()
 
 
-def _read(url, headers, timeout, proxied):
-    opener = urllib.request.urlopen if proxied else _DIRECT.open
+def _read(url, headers, timeout, opener):
     request = urllib.request.Request(url, headers=headers)
     with opener(request, timeout=timeout) as response:
         return response.read()
@@ -133,9 +134,9 @@ def _doh(name, timeout):
     url = f'{DOH}?name={name}&type=A'
     headers = {'Accept': 'application/dns-json', 'User-Agent': UA}
     body = None
-    for proxied in _routes():
+    for _label, opener in _routes():
         try:
-            body = json.loads(_read(url, headers, timeout, proxied)
+            body = json.loads(_read(url, headers, timeout, opener)
                               .decode('utf-8', 'replace'))
             break
         except (OSError, ValueError, ssl.SSLError):
@@ -195,12 +196,12 @@ def _get_json(host, path, timeout):
     headers = {'Accept': 'application/json', 'User-Agent': UA}
     trouble = []
 
-    for proxied in _routes():
+    for label, opener in _routes():
         try:
-            return json.loads(_read(url, headers, timeout, proxied)
+            return json.loads(_read(url, headers, timeout, opener)
                               .decode('utf-8', 'replace'))
         except (OSError, ValueError, ssl.SSLError) as e:
-            trouble.append(f"{'via the proxy' if proxied else 'direct'}: {e}")
+            trouble.append(f'{label}: {e}')
 
     context = ssl.create_default_context()
     for address in _doh(host, timeout):

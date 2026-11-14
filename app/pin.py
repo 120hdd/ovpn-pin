@@ -62,7 +62,12 @@ def system_proxy():
         return None
     if not on or not server:
         return None
-    server = str(server).strip()
+    return parse_proxy_server(server)
+
+
+def parse_proxy_server(server):
+    """Windows' ProxyServer value as (host, port), or None."""
+    server = str(server or '').strip()
     if '=' in server:
         # "http=host:port;https=host:port" - the HTTPS one carries DoH.
         parts = dict(x.split('=', 1) for x in server.split(';') if '=' in x)

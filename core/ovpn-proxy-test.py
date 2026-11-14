@@ -508,11 +508,86 @@ def test_ledger():
     check('and goes when the proxy does', px.read_hosts(port), None)
 
 
+def test_via():
+    """--via: the exit is reached through somebody's own HTTP proxy.
+
+    A fake proxy that answers CONNECT and then echoes, and one that wants a
+    password. What is asserted is what the exit-facing code sees: a socket
+    already past the proxy's `200`, with nothing of the head left in it.
+    """
+    print('\nreaching the exit through a proxy of your own')
+    seen = []
+
+    def serve(answer):
+        srv = socket.socket()
+        srv.bind(('127.0.0.1', 0))
+        srv.listen(4)
+
+        def run():
+            while True:
+                try:
+                    conn, _ = srv.accept()
+                except OSError:
+                    return
+                head = b''
+                while b'\r\n\r\n' not in head:
+                    chunk = conn.recv(1)
+                    if not chunk:
+                        break
+                    head += chunk
+                seen.append(head.split(b'\r\n', 1)[0].decode())
+                conn.sendall(answer)
+                if answer.startswith(b'HTTP/1.1 200'):
+                    data = conn.recv(100)
+                    conn.sendall(b'echo:' + data)
+                conn.close()
+        threading.Thread(target=run, daemon=True).start()
+        return srv
+
+    good = serve(b'HTTP/1.1 200 Connection established\r\n\r\n')
+    shut = serve(b'HTTP/1.1 407 Proxy Authentication Required\r\n\r\n')
+    try:
+        px.VIA = good.getsockname()
+        sock = px.dial('203.0.113.7', 443, 5)
+        sock.sendall(b'hello')
+        check('it asks the proxy for the exit', seen[-1],
+              'CONNECT 203.0.113.7:443 HTTP/1.1')
+        check('and hands back the pipe past the 200', sock.recv(100),
+              b'echo:hello')
+        sock.close()
+
+        px.VIA = shut.getsockname()
+        try:
+            px.dial('203.0.113.7', 443, 5)
+            said = None
+        except OSError as e:
+            said = str(e)
+        check('a 407 says the proxy wants a password',
+              bool(said and 'wants a password' in said), True)
+
+        free = socket.socket()
+        free.bind(('127.0.0.1', 0))
+        nobody = free.getsockname()
+        free.close()
+        px.VIA = nobody
+        try:
+            px.dial('203.0.113.7', 443, 2)
+            said = None
+        except OSError as e:
+            said = str(e)
+        check('nothing listening says so',
+              bool(said and 'not answering' in said), True)
+    finally:
+        px.VIA = None
+        good.close()
+        shut.close()
+
+
 def main():
     for test in (test_keepalive, test_body, test_pipelining, test_connect,
                  test_connect_refused, test_long_poll, test_dead_exit,
                  test_chunked, test_socks5, test_socks5_refused, test_meter,
-                 test_ledger):
+                 test_ledger, test_via):
         test()
     print()
     if failed:

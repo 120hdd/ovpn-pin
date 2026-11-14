@@ -965,6 +965,11 @@ window.onFailed = (err) => {
     // Only from a port change: the old worker was stopped and the new one
     // never answered, so there is nothing up and the sheet has the detail.
     'moved-and-died': 'The port changed, but the connection did not come back up on it. Connect again.',
+    // Settings says to reach the servers through a proxy of your own, and
+    // that proxy is not taking connections - the servers were never asked.
+    'upstream-proxy': `Could not connect: ${(err.detail || '')
+      .replace(/^upstream-proxy:\s*/, '')}. Start it, or set the proxy to `
+      + 'lookups only in Proxy & sharing.',
   };
   // A failure without its own sentence says what it was, rather than
   // "try once more" over a reason nobody gets to read.
@@ -2794,7 +2799,7 @@ const PIN_DIRECT_SAID =
   + 'that was invented to send you nowhere.';
 const PIN_PROXY_SAID =
   'v2rayN, Nekoray, Clash and sing-box all listen on 10808 unless you moved '
-  + 'them. Only the DoH lookups go this way — nothing else does.';
+  + 'them, and serve HTTP on 10809.';
 
 function lockPin(locked) {
   for (const id of ['pinPick', 'pinOutPick', 'pinPort', 'pinMax', 'pinTest',
@@ -3012,6 +3017,7 @@ function paintPinPlan(plan) {
   }
   $('pinPortWrap').hidden = plan.route !== 'proxy';
   $('pinRoute').dataset.route = plan.route;
+  paintProxyUse(plan);
   // Never while it is being typed in: the answer to a keystroke arrives after
   // the next one, and a field that rewrites itself under the cursor cannot be
   // typed in at all.
@@ -3060,6 +3066,38 @@ function paintPinPlan(plan) {
          + `${plan.most} file${plan.most === 1 ? '' : 's'} out · about `
          + `${plan.minutes} minute${plan.minutes === 1 ? '' : 's'}.`);
   }
+}
+
+/* What the proxy above is for, and - on the pinning page, where the choice
+   no longer is - which way the lookups go. Direct has nothing to put
+   anything through, so the switch goes quiet rather than claiming a route. */
+function paintProxyUse(plan) {
+  const use = plan.use === 'all' ? 'all' : 'lookups';
+  const none = plan.route === 'direct'
+    || (plan.route === 'system' && !plan.systemProxy);
+  $('proxyUse').dataset.use = use;
+  for (const b of $('proxyUse').querySelectorAll('.seg__opt')) {
+    b.setAttribute('aria-pressed', String(b.dataset.use === use));
+    b.disabled = none;
+  }
+  $('proxyUseStep').dataset.off = String(none);
+  const where = plan.route === 'proxy' ? `127.0.0.1:${plan.port}`
+    : plan.systemProxy;
+  $('proxyUseNote').textContent = none ? 'no proxy to use'
+    : use === 'all' ? 'the servers too' : 'the app’s fetches';
+  said($('proxyUseSaid'), none || use !== 'all' ? ''
+    : `The VPN servers are reached through ${where} too, from the next `
+      + 'connection on.');
+  said($('pinVia'), plan.route === 'direct'
+    ? 'Names are looked up directly. Change it in Proxy & sharing.'
+    : plan.route === 'proxy'
+      ? `Names are looked up through 127.0.0.1:${plan.port}. Change it in `
+        + 'Proxy & sharing.'
+      : plan.systemProxy
+        ? `Names are looked up through Windows' proxy, ${plan.systemProxy}. `
+          + 'Change it in Proxy & sharing.'
+        : 'Windows has no proxy set, so names are looked up directly. '
+          + 'Change it in Proxy & sharing.');
 }
 
 async function refreshPin(check) {
@@ -3908,6 +3946,14 @@ $('pinRoute').addEventListener('click', async (e) => {
   $('pinRoute').dataset.route = opt.dataset.route;
   paintPinPlan(await window.pywebview.api.setPinRoute(opt.dataset.route));
   if (opt.dataset.route !== 'direct') checkPinProxy();
+});
+
+$('proxyUse').addEventListener('click', async (e) => {
+  const opt = e.target.closest('.seg__opt');
+  if (!opt || opt.disabled) return;
+  $('proxyUse').dataset.use = opt.dataset.use;
+  paintPinPlan(await window.pywebview.api.setPinRoute(
+    null, null, null, null, opt.dataset.use));
 });
 
 $('pinPort').addEventListener('input', commitPinPort);
@@ -5693,6 +5739,29 @@ function paintTesting() {
   }
 }
 
+
+/* The time an exit took, or a red mark with the reason behind it. One
+   builder for the list as drawn and for a row patched while a test runs, so
+   the two cannot disagree about what a failure looks like. */
+function exitCell(ok, ms, why) {
+  const cell = document.createElement('span');
+  if (ok !== false) {
+    cell.className = 'exit__ping';
+    cell.textContent = ok === true ? msSaid(ms) : 'not tested';
+    return cell;
+  }
+  cell.className = 'exit__why';
+  cell.tabIndex = 0;
+  cell.setAttribute('aria-label', failReason(why));
+  cell.append(icon('#i-alert', 'ico'));
+  const bubble = document.createElement('span');
+  bubble.className = 'info__bubble';
+  bubble.setAttribute('role', 'tooltip');
+  bubble.textContent = failReason(why);
+  cell.append(bubble);
+  return cell;
+}
+
 /* Each result as it lands, written straight onto the row it belongs to.
 
    Redrawing the list per result would be 125 rebuilds of ninety rows, and
@@ -5708,13 +5777,11 @@ function patchRow(file, rec) {
   if (ex) {
     ex.dataset.state = rec.ok === true ? 'ok'
       : rec.ok === false ? 'blocked' : 'untested';
-    const cell = ex.querySelector('.exit__ping');
-    if (cell) {
-      cell.textContent = rec.ok === false ? (rec.why || 'no answer')
-        : rec.ms !== null && rec.ms !== undefined ? msSaid(rec.ms)
-          : 'not tested';
-      cell.title = rec.why || '';
-    }
+    // Swapped for a fresh cell rather than its text patched: a failure is
+    // a red mark with the reason behind it, not the word in the time's
+    // place, and an exit that answers on a retest has to lose that mark.
+    const cell = ex.querySelector('.exit__ping, .exit__why');
+    if (cell) cell.replaceWith(exitCell(rec.ok, rec.ms, rec.why));
     const sign = ex.querySelector('.row__tag');
     if (sign) sign.dataset.state = ex.dataset.state;
   }
@@ -5954,22 +6021,7 @@ async function toggleExits(code, after) {
     meta.className = 'exit__meta';
     meta.textContent = x.ip;
 
-    let said_ = document.createElement('span');
-    said_.className = 'exit__ping';
-    said_.textContent = x.ok === true ? msSaid(x.ms) : x.ok === false ? '' : 'not tested';
-    if (x.ok === false) {
-      // A red mark where the time would be; the reason is behind it.
-      said_ = document.createElement('span');
-      said_.className = 'exit__why';
-      said_.tabIndex = 0;
-      said_.setAttribute('aria-label', failReason(x.why));
-      said_.append(icon('#i-alert', 'ico'));
-      const bubble = document.createElement('span');
-      bubble.className = 'info__bubble';
-      bubble.setAttribute('role', 'tooltip');
-      bubble.textContent = failReason(x.why);
-      said_.append(bubble);
-    }
+    const said_ = exitCell(x.ok, x.ms, x.why);
 
     void meta;   // the address is not shown in the quiet list
     row.append(sign, name, said_);

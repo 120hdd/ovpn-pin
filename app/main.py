@@ -447,11 +447,21 @@ import countries                                             # noqa: E402
 import uishot                                                # noqa: E402
 import vdesk                                                 # noqa: E402
 import surfshark                                             # noqa: E402
+import upstream                                              # noqa: E402
 if paths.DEMO:
     import demo                                              # noqa: E402
     demo.install()
 import windscribe                                            # noqa: E402
 from engine import Engine                                    # noqa: E402
+
+
+# Why the proxy the exits are reached through cannot be used, by
+# pin.proxy_answer's word for it.
+UPSTREAM_SAYS = {
+    'none': 'nothing is listening on the proxy set in Proxy & sharing',
+    'auth': 'the proxy set in Proxy & sharing wants a password',
+    'refused': 'the proxy set in Proxy & sharing will not open a connection',
+}
 
 
 class Api:
@@ -484,6 +494,7 @@ class Api:
         self._stop = threading.Event()
         self._sweep = sweep.Sweep()
         self._pin = pin.Pin()
+        self._apply_upstream()
         self._apply_sources()
         self._sync_providers()
         # Before anything can be dialled with the wrong one.
@@ -1949,6 +1960,40 @@ class Api:
 
     # -- pinning them to real addresses ------------------------------------
 
+    def _apply_upstream(self):
+        """Tell the fetchers which way Settings says to go out, and the
+        engine whether the exits are reached that way too - the bolt's test
+        has to ask them the way connecting will."""
+        upstream.choose(self._settings.get('pinRoute', 'system'),
+                        pin.clean_port(self._settings.get('pinPort')))
+        self._engine.via = self._upstream_via()
+
+    def _upstream_via(self):
+        """The proxy the exits are reached through, as (host, port), or None.
+
+        None unless Settings says the proxy is for the connection too, and
+        None for Direct. For System, whatever Windows is set to - except
+        while that is this app itself, from the connection before: dialling
+        the exit through our own worker is a loop, so the setting Windows
+        had before we moved it is the one meant.
+        """
+        if self._settings.get('proxyUse') != 'all':
+            return None
+        route = self._settings.get('pinRoute', 'system')
+        if route == 'proxy':
+            return ('127.0.0.1', pin.clean_port(self._settings.get('pinPort')))
+        if route != 'system':
+            return None
+        found = pin.system_proxy()
+        if (found and found[1] == self._engine.port
+                and found[0] in ('127.0.0.1', 'localhost', '::1')):
+            saved = self._sysproxy.stashed() or {}
+            legacy = saved.get('legacy') or {}
+            server = (legacy.get('ProxyServer')
+                      if legacy.get('ProxyEnable') else None)
+            found = pin.parse_proxy_server(server) if server else None
+        return found
+
     def _pin_choices(self):
         """The four choices, and what they are when nobody has made them.
 
@@ -1982,6 +2027,10 @@ class Api:
         # Not the resolver's business - it is either passed -NoTest or it is
         # not - but the page has a switch for it and has to draw it.
         plan['test'] = test
+        # What the proxy above is for: the lookups and fetches only, or the
+        # connection to the exit as well. Settings draws it beside the route.
+        plan['use'] = ('all' if self._settings.get('proxyUse') == 'all'
+                       else 'lookups')
         # Whether what comes out of a run is somewhere the app reads already.
         # It decides whether there is anything to offer afterwards: for the
         # default pinned/ the answer is no, the exits are in the list the
@@ -1990,7 +2039,8 @@ class Api:
         plan['outIsStandard'] = self._standard_source(plan.get('out'))
         return plan
 
-    def setPinRoute(self, route=None, port=None, maxIps=None, test=None):
+    def setPinRoute(self, route=None, port=None, maxIps=None, test=None,
+                    use=None):
         """Kept between runs. Each argument left out is left alone, for the
         same reason the sweep's choices are: the page sends one change at a
         time, and resending the others from an answer still in flight is how
@@ -2003,7 +2053,10 @@ class Api:
             self._settings['pinMaxIps'] = pin.clean_max_ips(maxIps)
         if test is not None:
             self._settings['pinTest'] = bool(test)
+        if use in ('lookups', 'all'):
+            self._settings['proxyUse'] = use
         save_settings(self._settings)
+        self._apply_upstream()
         return self.pinPlan(quick=True)
 
     def pinForProvider(self, provider):
@@ -2200,6 +2253,9 @@ class Api:
                 # The whole list is the gentle run: fewer at once, shorter
                 # waits, so a minute of it does not read as an attack.
                 kw = {'width': 6, 'timeout': 3.5} if quick else {}
+                # The way connecting would go, asked fresh for the same
+                # reason connect() asks it.
+                self._engine.via = self._upstream_via()
                 out = self._engine.test_reach(
                     lambda p: self._emit('Reach', p), only=only,
                     per_provider=engine.clean_per_provider(
@@ -2597,6 +2653,17 @@ class Api:
             want = None
 
         def attempt():
+            # Asked again on every connect rather than kept: "System" is
+            # whatever Windows says right now, and a proxy that was up an
+            # hour ago is not a promise.
+            self._engine.via = self._upstream_via()
+            if self._engine.via:
+                host, port = self._engine.via
+                answer = pin.proxy_answer(port, host)
+                if answer not in ('ok', 'slow'):
+                    raise RuntimeError(
+                        f'upstream-proxy: {UPSTREAM_SAYS[answer]} '
+                        f'({host}:{port})')
             return self._engine.connect(
                 where, lambda p: self._emit('Progress', p),
                 provider=want, only=only, city=city)
@@ -4071,7 +4138,7 @@ def ui_check(window):
             ".every(e => (e.dataset.code || '').startsWith('file:'))")
         said['exitsSay'] = window.evaluate_js(
             "Array.from(document.querySelectorAll('.exit')).slice(0, 4).map("
-            "e => e.dataset.state + ' ' + e.querySelector('.exit__ping').textContent)")
+            "e => e.dataset.state + ' ' + (e.querySelector('.exit__ping') ? e.querySelector('.exit__ping').textContent : 'marked'))")
         # Which provider each exit is, and that opening one did not throw
         # the reader back to the top of the list.
         said['exitSigns'] = window.evaluate_js(

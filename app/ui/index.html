@@ -964,6 +964,61 @@
         in the clear.</p>
     </section>
 
+    <!-- Your own proxy, upstream of this app: what pinning looks names up
+         through, what the server lists and sign-ins are fetched through,
+         and - when asked - what the servers themselves are reached through,
+         for a line that blocks their addresses outright. -->
+    <p class="setcap"><span id="upCap">YOUR OWN PROXY</span></p>
+    <section class="pane scard sv" id="prefUpstream">
+      <p class="help" data-help-at="upCap">A proxy you already run - v2rayN,
+        Clash, Nekoray, Hiddify - can carry what this app asks for itself:
+        the DoH lookups that pin a config, the provider's server list, the
+        sign-in. <b>System</b> is whatever Windows is set to, <b>Proxy</b> a
+        port you name, <b>Direct</b> none at all.</p>
+      <!-- Which way out: a row with its three answers under it, and the
+           proxy's port on a row of its own while it is the answer - the same
+           shape as the Port row above. -->
+      <div class="srow" id="pinRouteStep">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-globe"/></svg>
+        <span class="srow__copy"><b id="upTitle">Connect through</b><small>pinning, server lists, sign-ins</small></span>
+        <div class="seg seg--mini seg--three" id="pinRoute" data-route="system">
+          <i class="seg__slide" aria-hidden="true"></i>
+          <button class="seg__opt" type="button" data-route="system"
+                  aria-pressed="true" title="Whatever Windows is set to go out by">System</button>
+          <button class="seg__opt" type="button" data-route="proxy"
+                  aria-pressed="false">Proxy</button>
+          <button class="seg__opt" type="button" data-route="direct"
+                  aria-pressed="false">Direct</button>
+        </div>
+      </div>
+      <label class="srow" id="pinPortWrap">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-socket"/></svg>
+        <span class="srow__copy"><b>Proxy port</b><small>127.0.0.1 &middot; HTTP, no password</small></span>
+        <input class="field__in mono portin" id="pinPort" type="text"
+               inputmode="numeric" maxlength="5" placeholder="10808"
+               autocomplete="off" spellcheck="false" aria-label="Proxy port">
+      </label>
+      <p class="note snote" id="pinRouteSaid"></p>
+      <div class="srow" id="proxyUseStep">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-route"/></svg>
+        <span class="srow__copy"><b id="proxyUseCap">Use it for</b><small id="proxyUseNote">what goes through it</small></span>
+        <div class="seg seg--mini" id="proxyUse" data-use="lookups">
+          <i class="seg__slide" aria-hidden="true"></i>
+          <button class="seg__opt" type="button" data-use="lookups"
+                  aria-pressed="true" title="Pinning, server lists and sign-ins">Lookups</button>
+          <button class="seg__opt" type="button" data-use="all"
+                  aria-pressed="false" title="The connection to the server as well">Everything</button>
+        </div>
+      </div>
+      <p class="help" data-help-at="proxyUseCap"><b>Lookups</b> sends only
+        this app's own requests through it. <b>Everything</b> also reaches
+        the VPN servers through it: for a line that blocks their addresses
+        but leaves your proxy working. The connection to the server stays
+        encrypted end to end - your proxy sees an address and nothing
+        more. Slower, because every byte crosses two tunnels.</p>
+      <p class="note snote" id="proxyUseSaid"></p>
+    </section>
+
     <p class="setcap">SHARE ON WI-FI</p>
     <section class="pane scard" id="prefLan" hidden>
       <div class="srow">
@@ -1020,30 +1075,9 @@
         ever leaves the building. This asks over DoH instead, throws away the
         forged answers and writes the address into the file. A hostname with
         four addresses gives you four files.</p>
-      <!-- How the names are looked up: a row with its two answers on the
-           right, and the proxy's port on a row of its own while it is the
-           answer - the same shape as the Port row in Proxy & sharing. -->
-      <div class="srow" id="pinRouteStep">
-        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-globe"/></svg>
-        <span class="srow__copy"><b>Look names up</b><small>over DoH, not the forged answers</small></span>
-        <div class="seg seg--mini seg--three" id="pinRoute" data-route="system">
-          <i class="seg__slide" aria-hidden="true"></i>
-          <button class="seg__opt" type="button" data-route="system"
-                  aria-pressed="true" title="Whatever Windows is set to go out by">System</button>
-          <button class="seg__opt" type="button" data-route="proxy"
-                  aria-pressed="false">Proxy</button>
-          <button class="seg__opt" type="button" data-route="direct"
-                  aria-pressed="false">Direct</button>
-        </div>
-      </div>
-      <label class="srow" id="pinPortWrap">
-        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-socket"/></svg>
-        <span class="srow__copy"><b>Proxy port</b><small>127.0.0.1 &middot; HTTP, no password</small></span>
-        <input class="field__in mono portin" id="pinPort" type="text"
-               inputmode="numeric" maxlength="5" placeholder="10808"
-               autocomplete="off" spellcheck="false" aria-label="Proxy port">
-      </label>
-      <p class="note snote" id="pinRouteSaid"></p>
+      <!-- Which way the lookups go is chosen in Proxy & sharing, with the
+           rest of "which way out"; this line only says what it is now. -->
+      <p class="note snote" id="pinVia"></p>
       <div class="srow">
         <svg class="ico srow__ico" aria-hidden="true"><use href="#i-layers"/></svg>
         <span class="srow__copy"><b id="pinMaxCap">Addresses per name</b><small>a name with several gives a file each</small></span>

@@ -261,7 +261,7 @@ LOOPBACK_HOST = '127.0.0.1'
 LAN_HOST = '0.0.0.0'
 
 
-def worker_argv(ip, host, port, auth, listen=LOOPBACK_HOST):
+def worker_argv(ip, host, port, auth, listen=LOOPBACK_HOST, via=None):
     """What to run to get a proxy process, on either side of freezing.
 
     `listen` is the address it binds. The loopback unless the person has
@@ -269,12 +269,17 @@ def worker_argv(ip, host, port, auth, listen=LOOPBACK_HOST):
     anything that is not a local-network address on its own (see
     client_allowed in core/ovpn-proxy.py). Always passed explicitly, even for
     the loopback, so the command line says what the process is doing.
+
+    `via` is (host, port) of the person's own proxy when the exit is to be
+    reached through it rather than straight from this line.
     """
     head = [sys.executable] + ([WORKER_FLAG] if FROZEN else [PROXY_PY])
     # Split tunnelling's rules, which the window rewrites and the worker
     # reads again on its own - see app/split.py.
     rules = ['--split', os.path.join(STATE_DIR, 'split.json'),
              '--listen', listen or LOOPBACK_HOST]
+    if via:
+        rules += ['--via', f'{via[0]}:{via[1]}']
     return head + [ip, '--host', host,
                    '--port', str(port), '--auth', auth, '--quiet'] + rules
 

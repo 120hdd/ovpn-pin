@@ -7915,6 +7915,11 @@ canvas.blob__body {
 #prefs .sv #pinRoute[data-route='system'] .seg__slide { transform: none; }
 #prefs .sv #pinRoute[data-route='proxy'] .seg__slide { transform: translateX(100%); }
 #prefs .sv #pinRoute[data-route='direct'] .seg__slide { transform: translateX(200%); }
+#prefs .sv #proxyUse { width: 164px; }
+#prefs .sv > #pinVia { padding-top: 12px; border-bottom: 1px solid var(--set-line); }
+#prefs .sv > #pinVia + .srow { border-top: 0; }
+#prefs .sv #proxyUse[data-use='all'] .seg__slide { transform: translateX(calc(100% + 2px)); }
+#prefs .sv #proxyUseStep[data-off='true'] .seg { opacity: 0.45; }
 #prefs .prov__act[data-busy='1'] .prov__actcopy small { color: var(--set-teal); }
 
 /* ==== Start (timing), in the app's own button ==== */
