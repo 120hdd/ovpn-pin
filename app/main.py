@@ -2743,11 +2743,30 @@ class Api:
                 # again, until one is let in or none are left.
                 tried = {a['id'] for a in (accounts.active(p)
                                            for p in accounts.PROVIDERS) if a}
+                refreshed = False
                 while True:
                     try:
                         result = attempt()
                         break
                     except Exception as e:
+                        # Windscribe's proxy credential is handed out by its
+                        # API against the saved session, and it can change
+                        # under us. Turned away everywhere, the first thing
+                        # to try is a fresh one - no captcha, one request -
+                        # before the account is called dead or swapped.
+                        if (not refreshed
+                                and str(e).startswith('credentials-refused')
+                                and accounts.WINDSCRIBE in (
+                                    getattr(self._engine, 'refused_by', None)
+                                    or {})):
+                            refreshed = True
+                            self._emit('Progress', {'phase': 'refreshing'})
+                            try:
+                                got = self.windscribeRefresh()
+                            except Exception:
+                                got = {}
+                            if got.get('ok'):
+                                continue
                         self._note_health(e)
                         spare = self._next_account(e, tried)
                         if not spare:

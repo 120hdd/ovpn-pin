@@ -862,6 +862,7 @@ const STAGES = {
   verifying: 'Checking it really works',
   account: 'Trying the next account',
   checking: 'Asking other servers whether the account works',
+  refreshing: 'Getting a fresh Windscribe credential',
 };
 
 window.onProgress = (p) => {
