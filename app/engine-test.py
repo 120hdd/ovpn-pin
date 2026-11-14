@@ -315,6 +315,49 @@ def test_old_failures_forgotten():
             engine.REACH_PATH = old
 
 
+def test_race_says_why_and_learns():
+    section('a connect that finds nothing says why, and keeps what it found')
+    names = [f'tr-ist.prod.surfshark.com_tcp_1.2.3.{i}.ovpn' for i in range(4)]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in names:
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write('# h -> 1.2.3.4\nclient\nremote 1.2.3.4 443\n')
+        old = engine.REACH_PATH
+        engine.REACH_PATH = os.path.join(tmp, 'reach.json')
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            e.with_credentials = lambda pool: (pool, {})
+            said = {names[0]: 'timed out', names[1]: 'timed out',
+                    names[2]: 'filtered here - TCP answers, TLS gets nothing back',
+                    names[3]: 'timed out'}
+
+            def nobody(s, creds, timeout=6):
+                raise OSError(said[s.file])
+            e.ask_exit = nobody
+            try:
+                e.find_exit('tr', lambda p: None)
+                got = ''
+            except RuntimeError as err:
+                got = str(err)
+            check('every failure counted by kind',
+                  got == 'all-refused: 3 timed out, 1 filtered', got)
+            kept = e.reach()
+            check('filtering is kept for the list', kept.get(names[2], {}).get('ok') is False)
+            check('a timeout in the race is not', names[0] not in kept)
+
+            def one(s, creds, timeout=6):
+                if s.file == names[2]:
+                    return 0.4, '1.2.3.2', 'h'
+                raise OSError('timed out')
+            e.ask_exit = one
+            e.find_exit('tr', lambda p: None)
+            rec = e.reach().get(names[2], {})
+            check('the winner is kept as answering, its old reason gone',
+                  rec.get('ok') is True and not rec.get('why'), str(rec))
+        finally:
+            engine.REACH_PATH = old
+
+
 def main():
     print(__doc__.strip().splitlines()[0])
     test_alive()
@@ -324,6 +367,7 @@ def main():
     test_two_folders()
     test_city_names_from_notes()
     test_old_failures_forgotten()
+    test_race_says_why_and_learns()
     print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
     for name in FAIL:
         print(f'  failed: {name}')

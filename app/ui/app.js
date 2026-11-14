@@ -941,7 +941,17 @@ window.onFailed = (err) => {
   $('exitPlace').textContent = 'not connected';
   setStatus('FAILED', 'fail', 'Could not connect', '');
   const say = {
-    'all-refused': `No ${nameOf(state.picked)} server accepted just now. Try again, or choose another location.`,
+    'all-refused': (() => {
+      // What the servers said, when the engine kept it: "6 timed out,
+      // 2 filtered" is this line blocking the place, where waiting helps
+      // less than another location does.
+      const why = (err.detail || '').replace(/^all-refused:?\s*/, '');
+      const line = /timed out|filtered/.test(why) && !/refused|other/.test(why);
+      return `No ${nameOf(state.picked)} server accepted just now`
+        + (why ? ` (${why})` : '') + '. '
+        + (line ? 'This line may be blocking them: choose another location, or try again later.'
+                : 'Try again, or choose another location.');
+    })(),
     // Not the same failure as the one above, and the wrong advice for it.
     // A 407 is the account being turned away, and it is the same account at
     // every address - so every exit saying it is one fact repeated, not a

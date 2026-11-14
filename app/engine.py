@@ -90,6 +90,27 @@ REFUSED = 'no proxy for this account'
 FORGET_FAILURES_AFTER = 7 * 24 * 3600
 
 
+def failure_kind(why):
+    """One exit's failure, as one of the few things it can mean here:
+    'refused' (the account), 'filtered' (this line), 'timed out' (this line,
+    or the exit being down - the two look the same from here), or 'other'."""
+    why = (why or '').lower()
+    if REFUSED in why:
+        return 'refused'
+    if 'filtered' in why:
+        return 'filtered'
+    if 'timed out' in why or 'timeout' in why:
+        return 'timed out'
+    return 'other'
+
+
+def failures_said(kinds):
+    """{'timed out': 6, 'filtered': 2} as "6 timed out, 2 filtered", the
+    commonest first."""
+    return ', '.join(f'{n} {k}' for k, n in sorted(
+        kinds.items(), key=lambda x: (-x[1], x[0])) if n)
+
+
 def clean_port(value):
     """A port or a sentence saying why not.
 
@@ -737,7 +758,7 @@ class Engine:
             rec_city = found.get(s.file)
             if rec_city:
                 city['tested'] += 1
-                if REFUSED in (rec_city.get('why') or ''):
+                if rec_city.get('ok') is False and REFUSED in (rec_city.get('why') or ''):
                     city['refused'] += 1
                 if rec_city.get('ok'):
                     city['ok'] += 1
@@ -776,7 +797,7 @@ class Engine:
                 c['byTested'][s.provider] = c['byTested'].get(s.provider, 0) + 1
                 # Turned away rather than unreachable: the account, not the
                 # line - so the row can say which.
-                if REFUSED in (rec.get('why') or ''):
+                if rec.get('ok') is False and REFUSED in (rec.get('why') or ''):
                     c['refused'] += 1
                 if rec.get('ok'):
                     c['ok'] += 1
@@ -1553,6 +1574,13 @@ class Engine:
         # Which providers did the refusing, so the caller can try another
         # account of that provider rather than of every provider.
         self.refused_by = {}
+        # Every reason, counted by kind, for the message when none answers:
+        # "6 timed out, 2 filtered" is a line blocking this place, and "try
+        # again" was all the window could say about it. And what the race
+        # learned for certain, kept for the list - a connect is the test that
+        # gets run most, and every finding of it was thrown away.
+        kinds = {}
+        learned = {}
         progress({'phase': 'probing', 'asked': 0, 'total': asked})
 
         def probe(s):
@@ -1565,6 +1593,7 @@ class Engine:
         try:
             futures = [ex.submit(probe, s) for s in ordered]
             whose = {f: s.provider for f, s in zip(futures, ordered)}
+            which = dict(zip(futures, ordered))
             for fut in cf.as_completed(futures):
                 done += 1
                 if done % 4 == 0 or done == asked:
@@ -1572,7 +1601,21 @@ class Engine:
                               'total': asked})
                 try:
                     winners.append(fut.result())
+                    took, won = winners[-1][0], winners[-1][1]
+                    learned[won.file] = {'ok': True, 'why': '',
+                                         'opened': round(took, 3)}
                 except Exception as e:
+                    kind = ('cancelled' if self.cancelled.is_set()
+                            else failure_kind(str(e)))
+                    if kind != 'cancelled':
+                        kinds[kind] = kinds.get(kind, 0) + 1
+                    # Only what says something about the exit or the account
+                    # for certain. A timeout in a race of eight is as often
+                    # the race as the exit, and a week of "blocked" on the
+                    # strength of it would be a guess kept as a fact.
+                    if kind in ('refused', 'filtered'):
+                        learned[which[fut].file] = {
+                            'ok': False, 'why': str(e).strip()[:60]}
                     if REFUSED in str(e):
                         refused += 1
                         who = whose.get(fut)
@@ -1587,6 +1630,7 @@ class Engine:
             for f in futures:
                 f.cancel()
             ex.shutdown(wait=False, cancel_futures=True)
+            self._learn(learned)
 
         if self.cancelled.is_set():
             raise RuntimeError('cancelled')
@@ -1610,8 +1654,26 @@ class Engine:
                 raise RuntimeError(
                     f'credentials-refused: {refused} of {done} exits turned '
                     'this account away')
-            raise RuntimeError('all-refused')
+            said = failures_said(kinds)
+            raise RuntimeError(f'all-refused: {said}' if said
+                               else 'all-refused')
         return winners[0]
+
+    def _learn(self, learned):
+        """What a connect found out, written into the test results.
+
+        Merged into what is there rather than replacing it, so an exit's
+        ping from the last test keeps its place beside the newer verdict."""
+        if not learned:
+            return
+        try:
+            found = self.reach()
+            now = int(time.time())
+            for name, rec in learned.items():
+                found[name] = dict(found.get(name) or {}, **rec, at=now)
+            self._save_reach(found)
+        except Exception:
+            pass
 
     # -- holding it --------------------------------------------------------
 
