@@ -1661,6 +1661,25 @@ class Engine:
             # collects timeouts from the line, and a handful of those should
             # not turn a clear answer back into a vague one.
             if refused >= 3 and refused > done / 2:
+                # A place is not the fleet. Roughly one exit in twenty takes
+                # the account at any moment, so a city of seven all saying
+                # 407 is what a good account gets as often as not - and
+                # calling it the account sent people to retype a password
+                # that was right, and swapped in their spare account, and
+                # back again on the next try. So before the account is
+                # blamed, the provider's other exits are asked: one taking
+                # it means the account is fine and this place is not.
+                narrowed = only or country not in (None, 'auto')
+                if narrowed and not self.cancelled.is_set():
+                    progress({'phase': 'checking'})
+                    who = {p for p, n in self.refused_by.items() if n}
+                    if self.account_elsewhere(
+                            who, {s.file for s in ordered}, timeout, width):
+                        raise RuntimeError(
+                            f'place-refused: {refused} of {done} exits here '
+                            'turned this account away')
+                    if self.cancelled.is_set():
+                        raise RuntimeError('cancelled')
                 raise RuntimeError(
                     f'credentials-refused: {refused} of {done} exits turned '
                     'this account away')
@@ -1668,6 +1687,60 @@ class Engine:
             raise RuntimeError(f'all-refused: {said}' if said
                                else 'all-refused')
         return winners[0]
+
+    def account_elsewhere(self, providers, skip=(), timeout=6, width=8,
+                          sample=16):
+        """Whether any exit of these providers outside `skip` takes the
+        account: True, False, or None when there was nothing to ask.
+
+        One per country, up to `sample` of them, those that answered before
+        first - the widest spread for the fewest handshakes, because the
+        question is about the account and not about any one place.
+        """
+        found = self.fresh_reach()
+        pool = [s for s in self.servers()
+                if s.provider in providers and s.file not in skip]
+        pool.sort(key=lambda s: (0 if (found.get(s.file) or {}).get('ok')
+                                 else 1 if s.file not in found else 2))
+        seen, picked = set(), []
+        for s in pool:
+            if s.country in seen:
+                continue
+            seen.add(s.country)
+            picked.append(s)
+            if len(picked) >= sample:
+                break
+        if not picked:
+            return None
+        try:
+            picked, creds = self.with_credentials(picked)
+        except RuntimeError:
+            return None
+        learned = {}
+        ex = cf.ThreadPoolExecutor(max_workers=width)
+        try:
+            futures = {ex.submit(self.ask_exit, s, creds, timeout): s
+                       for s in picked}
+            for fut in cf.as_completed(futures):
+                s = futures[fut]
+                try:
+                    took = fut.result()[0]
+                except Exception as e:
+                    if REFUSED in str(e):
+                        learned[s.file] = {'ok': False,
+                                           'why': str(e).strip()[:60]}
+                else:
+                    learned[s.file] = {'ok': True, 'why': '',
+                                       'opened': round(took, 3)}
+                    return True
+                if self.cancelled.is_set():
+                    return None
+            return False
+        finally:
+            for f in futures:
+                f.cancel()
+            ex.shutdown(wait=False, cancel_futures=True)
+            self._learn(learned)
 
     def _learn(self, learned):
         """What a connect found out, written into the test results.

@@ -371,6 +371,48 @@ def test_race_says_why_and_learns():
             engine.REACH_PATH = old
 
 
+def test_place_is_not_the_account():
+    section('every server in one place refusing the account')
+    here = [f'ar-bua.prod.surfshark.com_tcp_1.2.3.{i}.ovpn' for i in range(5)]
+    there = ['de-fra.prod.surfshark.com_tcp_5.6.7.8.ovpn',
+             'nl-ams.prod.surfshark.com_tcp_5.6.7.9.ovpn']
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in here + there:
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write('# h -> 1.2.3.4\nclient\nremote 1.2.3.4 443\n')
+        old = engine.REACH_PATH
+        engine.REACH_PATH = os.path.join(tmp, 'reach.json')
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            e.with_credentials = lambda pool: (pool, {})
+
+            def only_there(s, creds, timeout=6):
+                if s.file == there[1]:
+                    return 0.5, '5.6.7.9', 'h'
+                raise OSError(engine.REFUSED)
+            e.ask_exit = only_there
+            try:
+                e.find_exit('ar', lambda p: None, city='bua')
+                got = ''
+            except RuntimeError as err:
+                got = str(err)
+            check('another country taking it makes it the place, not the account',
+                  got.startswith('place-refused: 5 of 5'), got)
+
+            def nobody(s, creds, timeout=6):
+                raise OSError(engine.REFUSED)
+            e.ask_exit = nobody
+            try:
+                e.find_exit('ar', lambda p: None, city='bua')
+                got = ''
+            except RuntimeError as err:
+                got = str(err)
+            check('nobody anywhere taking it is still the account',
+                  got.startswith('credentials-refused: 5 of 5'), got)
+        finally:
+            engine.REACH_PATH = old
+
+
 def main():
     print(__doc__.strip().splitlines()[0])
     test_alive()
@@ -382,6 +424,7 @@ def main():
     test_one_city_two_names()
     test_old_failures_forgotten()
     test_race_says_why_and_learns()
+    test_place_is_not_the_account()
     print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
     for name in FAIL:
         print(f'  failed: {name}')

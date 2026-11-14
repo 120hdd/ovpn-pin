@@ -861,6 +861,7 @@ const STAGES = {
   routing: 'Pointing Windows at it',
   verifying: 'Checking it really works',
   account: 'Trying the next account',
+  checking: 'Asking other servers whether the account works',
 };
 
 window.onProgress = (p) => {
@@ -970,6 +971,13 @@ window.onFailed = (err) => {
       + 'are not the email you log in with, and they change when you reset '
       + 'them there.',
     'no-servers': 'No servers in that folder for that country.',
+    // Every server here said 407, but servers elsewhere took the same
+    // account a moment later: so it is this place, and the password is fine.
+    'place-refused':
+      `${(err.detail || '').replace(/^place-refused:\s*/, '')
+        || 'Every server here turned this account away'}, but servers `
+      + 'elsewhere accept it - so it is this place, not your password. '
+      + 'Choose another location, or try this one again later.',
     // The servers are there, but only a provider that is switched off (or
     // has no account just now) runs them - so the fix is in Accounts, not
     // in the list.
