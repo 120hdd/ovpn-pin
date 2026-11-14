@@ -1957,7 +1957,7 @@ class Api:
         a censored resolver takes away, and a person who could resolve
         directly would not be pinning anything.
         """
-        return {'route': self._settings.get('pinRoute', 'proxy'),
+        return {'route': self._settings.get('pinRoute', 'system'),
                 'port': pin.clean_port(self._settings.get('pinPort')),
                 'max_ips': pin.clean_max_ips(self._settings.get('pinMaxIps')),
                 'test': bool(self._settings.get('pinTest', True))}
@@ -2024,7 +2024,7 @@ class Api:
         # sheet has no port field to correct it from. Happ listens on 10808
         # and wants a password there; its HTTP port is 10809. Whichever port
         # really carries a lookup is kept, where Settings shows it.
-        if (self._settings.get('pinRoute', 'proxy') == 'proxy'
+        if (self._settings.get('pinRoute', 'system') == 'proxy'
                 and 'pinPort' not in self._settings):
             found = pin.find_port()
             if found:
@@ -4356,7 +4356,7 @@ def main():
         window.events.shown.wait(15)
         if placed:
             try:
-                winwindow.place(api._hwnd(), placed)
+                winwindow.place(api._hwnd(), placed, size)
             except Exception:
                 traceback.print_exc()
         api._apply_window()

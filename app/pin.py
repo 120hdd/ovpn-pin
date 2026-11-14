@@ -40,7 +40,39 @@ import sweep
 # The two answers, and the port the one that needs a number defaults to -
 # v2rayN, Nekoray and sing-box all listen there, which is why it is first in
 # the script's own list of ports to try.
-ROUTES = ('proxy', 'direct')
+ROUTES = ('system', 'proxy', 'direct')
+
+
+def system_proxy():
+    """Windows' own proxy setting as (host, port), or None when it is off.
+
+    The default way to look names up: whatever this machine is already set
+    to go out by - Relay itself while it is connected, another tool's proxy,
+    or nothing at all, in which case the lookups go straight out.
+    """
+    if os.name != 'nt':
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r'Software\Microsoft\Windows\CurrentVersion\Internet Settings') as k:
+            on = winreg.QueryValueEx(k, 'ProxyEnable')[0]
+            server = winreg.QueryValueEx(k, 'ProxyServer')[0]
+    except OSError:
+        return None
+    if not on or not server:
+        return None
+    server = str(server).strip()
+    if '=' in server:
+        # "http=host:port;https=host:port" - the HTTPS one carries DoH.
+        parts = dict(x.split('=', 1) for x in server.split(';') if '=' in x)
+        server = parts.get('https') or parts.get('http') or ''
+    server = re.sub(r'^[a-z]+://', '', server)
+    host, _, port = server.rpartition(':')
+    try:
+        return (host or '127.0.0.1', int(port))
+    except ValueError:
+        return None
 DEFAULT_PORT = 10808
 
 # The script's own default, and its ceiling.
@@ -231,6 +263,27 @@ class Pin:
                                 'originals, and the next run would pin its '
                                 'own output. Choose a different folder for '
                                 'them.'})
+        if route == 'system':
+            sp = system_proxy()
+            if sp and not quick:
+                answer = proxy_answer(sp[1], sp[0])
+                where = f'{sp[0]}:{sp[1]}'
+                if answer == 'none':
+                    said.append({'kind': 'no-proxy',
+                                 'say': f'Windows is set to the proxy {where}, but '
+                                        f'nothing is listening there. Pick Direct, '
+                                        f'or start that proxy.'})
+                elif answer == 'auth':
+                    said.append({'kind': 'no-proxy',
+                                 'say': f'Windows\' proxy {where} asks for a '
+                                        f'password, so every lookup through it '
+                                        f'is refused. Pick Proxy and give an HTTP '
+                                        f'port, or Direct.'})
+                elif answer == 'refused':
+                    said.append({'kind': 'no-proxy',
+                                 'say': f'Windows\' proxy {where} will not carry '
+                                        f'a lookup. Pick Proxy or Direct.'})
+            return said
         answer = proxy_answer(port) if route == 'proxy' and not quick else None
         if answer == 'none':
             said.append({'kind': 'no-proxy',
@@ -250,11 +303,12 @@ class Pin:
                                 f'port, or resolve directly.'})
         return said
 
-    def plan(self, folder=None, out=None, route='proxy', port=DEFAULT_PORT,
+    def plan(self, folder=None, out=None, route='system', port=DEFAULT_PORT,
              max_ips=DEFAULT_MAX_IPS, quick=False):
         folder = folder or source_dir()
         out = out or out_dir()
-        route = route if route in ROUTES else 'proxy'
+        route = route if route in ROUTES else 'system'
+        sp = system_proxy() if route == 'system' else None
         port = clean_port(port)
         max_ips = clean_max_ips(max_ips)
         total = len(sweep.configs_in(folder))
@@ -267,6 +321,8 @@ class Pin:
                 'existing': len(sweep.configs_in(out)),
                 'route': route,
                 'port': port,
+                # What "System" means right now: Windows' proxy, or none.
+                'systemProxy': f'{sp[0]}:{sp[1]}' if sp else None,
                 'maxIps': max_ips,
                 # The ceiling, not a promise: most hostnames answer with
                 # fewer addresses than the cap allows.
@@ -282,14 +338,14 @@ class Pin:
 
     # -- running it --------------------------------------------------------
 
-    def start(self, folder, out, emit, route='proxy', port=DEFAULT_PORT,
+    def start(self, folder, out, emit, route='system', port=DEFAULT_PORT,
               max_ips=DEFAULT_MAX_IPS, test=True):
         with self.lock:
             if self.state == 'running':
                 return {'ok': False, 'error': 'A run is already going.'}
             folder = folder or source_dir()
             out = out or out_dir()
-            route = route if route in ROUTES else 'proxy'
+            route = route if route in ROUTES else 'system'
             port = clean_port(port)
             max_ips = clean_max_ips(max_ips)
 
@@ -343,7 +399,10 @@ class Pin:
         # Always one or the other, never the script's own default. Left to
         # itself it would try direct and then go looking for a proxy, which
         # is a third answer to a question the window asked as two.
-        if route == 'proxy':
+        if route == 'system':
+            sp = system_proxy()
+            argv += (['-Proxy', f'http://{sp[0]}:{sp[1]}'] if sp else ['-NoProxy'])
+        elif route == 'proxy':
             argv += ['-Proxy', f'http://127.0.0.1:{port}']
         else:
             argv += ['-NoProxy']

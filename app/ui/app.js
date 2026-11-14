@@ -1029,11 +1029,37 @@ for (const sheet of document.querySelectorAll('dialog.sheet')) {
 }
 
 function paintDrag(locked) {
+  state.dragLocked = !!locked;
   for (const el of document.querySelectorAll('.drag-zone')) {
     el.classList.toggle('pywebview-drag-region', !locked);
   }
 }
 paintDrag(false);
+
+/* The window moves by any part of it that is not a control: a press on a
+   card, a heading, empty space - but not on a button, a field, a switch, a
+   row that picks something, or a scrollbar. Marked on the press itself, in
+   the capture phase, so pywebview's own handler finds the region when the
+   press reaches it; cleared again when the button comes up. */
+const NOT_A_HANDLE = 'button, input, textarea, select, a, label, summary, '
+  + '[role="button"], [role="switch"], [role="tab"], [contenteditable], '
+  + '.toggle, .seg, .chip, .stepper, .rail, .star, .rowtest, .expand, '
+  + '.row, .exit, .srow--go, .menu__row, .info, .info__bubble, canvas, #orbCanvas, .home-stage';
+let dragMark = null;
+window.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || state.dragLocked) return;
+  const t = e.target;
+  if (!(t instanceof Element) || t.closest(NOT_A_HANDLE)) return;
+  // A press on a scrollbar lands on the element that scrolls, beyond its
+  // client area: that is scrolling, not moving the window.
+  if (t.clientWidth && (e.offsetX > t.clientWidth || e.offsetY > t.clientHeight)) return;
+  if (t.classList.contains('pywebview-drag-region')) return;
+  t.classList.add('pywebview-drag-region');
+  dragMark = t;
+}, true);
+window.addEventListener('mouseup', () => {
+  if (dragMark) { dragMark.classList.remove('pywebview-drag-region'); dragMark = null; }
+}, true);
 
 $('winMin').addEventListener('click', () => window.pywebview.api.minimizeWindow());
 $('winClose').addEventListener('click', () => closeRequest());
@@ -2985,6 +3011,7 @@ function paintPinPlan(plan) {
     b.setAttribute('aria-pressed', String(b.dataset.route === plan.route));
   }
   $('pinPortWrap').hidden = plan.route !== 'proxy';
+  $('pinRoute').dataset.route = plan.route;
   // Never while it is being typed in: the answer to a keystroke arrives after
   // the next one, and a field that rewrites itself under the cursor cannot be
   // typed in at all.
@@ -2996,7 +3023,14 @@ function paintPinPlan(plan) {
   const blockers = plan.blockers || [];
   const proxyGone = blockers.find((b) => b.kind === 'no-proxy');
 
-  if (plan.route !== 'proxy') {
+  if (plan.route === 'system') {
+    $('pinRouteStep').removeAttribute('data-live');
+    if (proxyGone) said($('pinRouteSaid'), proxyGone.say, 'bad');
+    else said($('pinRouteSaid'), plan.systemProxy
+      ? `Through Windows' proxy, ${plan.systemProxy}.`
+      : 'Windows has no proxy set, so the lookups go straight out.',
+    plan.systemProxy && plan.checked ? 'good' : '');
+  } else if (plan.route !== 'proxy') {
     $('pinRouteStep').removeAttribute('data-live');
     said($('pinRouteSaid'), PIN_DIRECT_SAID);
   } else if (!plan.checked) {
@@ -3873,7 +3907,7 @@ $('pinRoute').addEventListener('click', async (e) => {
   // the answer to it.
   $('pinRoute').dataset.route = opt.dataset.route;
   paintPinPlan(await window.pywebview.api.setPinRoute(opt.dataset.route));
-  if (opt.dataset.route === 'proxy') checkPinProxy();
+  if (opt.dataset.route !== 'direct') checkPinProxy();
 });
 
 $('pinPort').addEventListener('input', commitPinPort);
@@ -5118,6 +5152,20 @@ function provSays(has) {
   return 'no servers yet';
 }
 
+/* What the provider page's Pin row says while its run goes. */
+function pinRowSays(text) {
+  const key = state.pinRow;
+  if (!key) return;
+  const cap = key[0].toUpperCase() + key.slice(1);
+  const say = $('use' + cap + 'PinSay');
+  if (say) say.textContent = text;
+  const row = $('use' + cap + 'Pin');
+  if (row) {
+    row.dataset.busy = state.pinning ? '1' : '0';
+    row.disabled = false;
+  }
+}
+
 async function provDo(key, step, btn) {
   if (step === 'signin') {
     acctSetProvider(key);
@@ -5128,15 +5176,24 @@ async function provDo(key, step, btn) {
     await (key === 'windscribe' ? fetchWindscribe(btn) : fetchSurfshark(btn));
     return;
   }
-  // Pinning is minutes of work and needs a route chosen, so this does not
-  // start it - it opens the screen that does, already pointed at the right
-  // pile. One press instead of a folder picker and a paragraph explaining
-  // which folder to walk it to.
+  // Pinned from here, with the way it looks names up taken from Settings ›
+  // Servers. Pressed again while it runs, it stops.
+  if (state.pinning) {
+    await window.pywebview.api.cancelPin();
+    return;
+  }
   const r = await window.pywebview.api.pinForProvider(key);
   if (r && !r.ok) { said($('provSaid'), r.error, 'bad'); return; }
   said($('provSaid'), '');
-  showScreen('servers');
-  refreshPin(false);
+  state.pinRow = key;
+  state.pinDone = null;
+  pinRowSays('Starting…');
+  const started = await window.pywebview.api.startPin();
+  if (!started || !started.ok) {
+    state.pinRow = null;
+    said($('provSaid'), (started && started.error) || 'Pinning could not start.', 'bad');
+    refreshPrefs();
+  }
 }
 
 $('useOpts').addEventListener('click', (e) => {
@@ -5422,9 +5479,13 @@ function paintUse(info) {
       : got ? 'download the newest list' : 'none downloaded yet';
     const pinRow = $('use' + cap + 'Pin');
     pinRow.disabled = !has.waiting;
-    $('use' + cap + 'PinSay').textContent = has.waiting
-      ? `${has.waiting} waiting to be pinned`
-      : has.servers ? `${has.servers} pinned, none waiting` : 'nothing to pin yet';
+    // While its run goes, the row says how far; after, what it did.
+    if (state.pinRow !== key) {
+      $('use' + cap + 'PinSay').textContent = state.pinDone && state.pinDone.key === key
+        ? state.pinDone.text
+        : has.waiting ? `${has.waiting} waiting to be pinned`
+          : has.servers ? `${has.servers} pinned, none waiting` : 'nothing to pin yet';
+    }
   }
   paintAcctHero();
 
@@ -6809,6 +6870,17 @@ async function prepareServers(provider) {
    a setup is waiting on it, to the setup sheet too. */
 window.onPin = (p) => {
   drawPin(p);
+  if (state.pinRow && p) {
+    if (p.phase === 'result' && p.total) pinRowSays(`Pinning ${p.done} of ${p.total} · press to stop`);
+    else if (p.phase === 'resolving') pinRowSays(`Reading ${p.total || ''} configs…`);
+    else if (p.phase === 'finished') {
+      const text = p.error ? p.error : p.cancelled ? `Stopped · ${p.written} written`
+        : `Done · ${p.written} pinned`;
+      pinRowSays(text);
+      state.pinDone = { key: state.pinRow, text };
+      state.pinRow = null;
+    }
+  }
   if (!setup.finish || !p) return;
   if (p.phase === 'result' && p.total) {
     $('setupBar').style.width = `${Math.max(2, Math.round((p.done / p.total) * 100))}%`;

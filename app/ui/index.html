@@ -1012,14 +1012,9 @@
     <!-- 5 · a folder in, a folder out, and the one decision in between.
          Shaped as the route it describes rather than as another form: three
          nodes on a line, which is what the operation is. -->
-    <p class="setcap">PINNING</p>
+    <p class="setcap"><span id="pinCap">PINNING</span></p>
     <section class="pane scard sv" id="prefPin">
-      <div class="srow">
-        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-pin"/></svg>
-        <span class="srow__copy"><b id="pinTitle">Pin to real addresses</b><small>looked up over DoH, written into each file</small></span>
-        <span class="pill pill--quiet" id="pinCount"></span>
-      </div>
-      <p class="help" data-help-at="pinTitle">A config you download points at a <b>hostname</b>,
+      <p class="help" data-help-at="pinCap">A config you download points at a <b>hostname</b>,
         and on a censored line that is the weak link: the resolver answers
         with an address on your own network, OpenVPN dials it, and nothing
         ever leaves the building. This asks over DoH instead, throws away the
@@ -1031,10 +1026,12 @@
       <div class="srow" id="pinRouteStep">
         <svg class="ico srow__ico" aria-hidden="true"><use href="#i-globe"/></svg>
         <span class="srow__copy"><b>Look names up</b><small>over DoH, not the forged answers</small></span>
-        <div class="seg seg--mini" id="pinRoute" data-route="proxy">
+        <div class="seg seg--mini seg--three" id="pinRoute" data-route="system">
           <i class="seg__slide" aria-hidden="true"></i>
+          <button class="seg__opt" type="button" data-route="system"
+                  aria-pressed="true" title="Whatever Windows is set to go out by">System</button>
           <button class="seg__opt" type="button" data-route="proxy"
-                  aria-pressed="true">Proxy</button>
+                  aria-pressed="false">Proxy</button>
           <button class="seg__opt" type="button" data-route="direct"
                   aria-pressed="false">Direct</button>
         </div>
@@ -1075,24 +1072,6 @@
         <button class="toggle" id="pinTest" type="button"
                 role="switch" aria-checked="true"><span></span></button>
       </div>
-      <div class="sacts sgo">
-        <div class="btn-shell">
-          <button class="spark spark--pin" id="pinGo" type="button" data-mode="idle">
-            <span class="spark__track">
-              <span class="spark__word" data-for="idle"
-                    ><b>P</b><b>i</b><b>n</b></span>
-              <span class="spark__word" data-for="running"
-                    ><b>P</b><b>i</b><b>n</b><b>n</b><b>i</b><b>n</b><b>g</b></span>
-              <span class="spark__word" data-for="stop"
-                    ><b>S</b><b>t</b><b>o</b><b>p</b></span>
-            </span>
-          </button>
-        </div>
-      </div>
-      <p class="note" id="pinSaid"></p>
-      <div class="meter" id="pinMeter" hidden><i id="pinBar"></i></div>
-      <ol class="tally" id="pinTally" hidden></ol>
-      <ul class="chips" id="pinUse" hidden></ul>
     </section>
 
     <!-- 5½ · the light one. One exit per country, timed by how quickly its
@@ -1307,6 +1286,25 @@
          are). The old controls stay, hidden, for the code that still
          enables and disables them. -->
     <div class="gone" hidden>
+      <span class="pill" id="pinCount"></span>
+      <div class="sacts sgo">
+        <div class="btn-shell">
+          <button class="spark spark--pin" id="pinGo" type="button" data-mode="idle">
+            <span class="spark__track">
+              <span class="spark__word" data-for="idle"
+                    ><b>P</b><b>i</b><b>n</b></span>
+              <span class="spark__word" data-for="running"
+                    ><b>P</b><b>i</b><b>n</b><b>n</b><b>i</b><b>n</b><b>g</b></span>
+              <span class="spark__word" data-for="stop"
+                    ><b>S</b><b>t</b><b>o</b><b>p</b></span>
+            </span>
+          </button>
+        </div>
+      </div>
+      <p class="note" id="pinSaid"></p>
+      <div class="meter" id="pinMeter" hidden><i id="pinBar"></i></div>
+      <ol class="tally" id="pinTally" hidden></ol>
+      <ul class="chips" id="pinUse" hidden></ul>
       <button id="chooseFolder" type="button"></button>
       <button id="resetFolder" type="button"></button>
       <button id="pinPick" type="button"></button>

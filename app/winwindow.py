@@ -345,12 +345,11 @@ def opening(saved, aspect, share, floor):
         ww = (work.right - work.left) / units
         wh = (work.bottom - work.top) / units
         least = (min(floor[0], ww), min(floor[1], wh))
-        if rc:
-            w = (rc.right - rc.left) / units
-            h = (rc.bottom - rc.top) / units
-        else:
-            h = wh * share
-            w = h * aspect
+        # Always the same share of the screen it opens on, at the same shape:
+        # the size is the screen's to decide, not the last session's. Every
+        # copy on one screen opens the same size.
+        h = wh * share
+        w = h * aspect
         w = min(max(w, least[0]), ww)
         h = min(max(h, least[1]), wh)
         return (round(w), round(h)), (int(least[0]), int(least[1]))
@@ -358,13 +357,19 @@ def opening(saved, aspect, share, floor):
         return None
 
 
-def place(hwnd, saved):
-    """Put the window back where placement() said it was."""
+def place(hwnd, saved, size=None):
+    """Put the window back where placement() said it was. With `size`
+    (pywebview units, as opening() gives it) only the position is taken from
+    the saved rectangle; the size is the one given."""
     if not alive(hwnd):
         return False
     rc = _restored(saved)
     if not rc:
         return False
+    if size:
+        units = _units()
+        rc.right = rc.left + round(size[0] * units)
+        rc.bottom = rc.top + round(size[1] * units)
     wp = WINDOWPLACEMENT()
     wp.length = ctypes.sizeof(WINDOWPLACEMENT)
     wp.showCmd = SW_SHOWNORMAL
