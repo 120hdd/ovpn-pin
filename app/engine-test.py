@@ -399,7 +399,14 @@ def test_place_is_not_the_account():
             check('another country taking it makes it the place, not the account',
                   got.startswith('place-refused: 5 of 5'), got)
 
+            # Taken elsewhere is remembered for ten minutes; this is a
+            # different moment.
+            e.taken_at = {}
+
+            asked = []
+
             def nobody(s, creds, timeout=6):
+                asked.append(s.file)
                 raise OSError(engine.REFUSED)
             e.ask_exit = nobody
             try:
@@ -409,8 +416,56 @@ def test_place_is_not_the_account():
                 got = str(err)
             check('nobody anywhere taking it is still the account',
                   got.startswith('credentials-refused: 5 of 5'), got)
+
+            # And then it is left alone: a second press asks nobody.
+            asked.clear()
+            try:
+                e.find_exit('ar', lambda p: None, city='bua')
+                got = ''
+            except RuntimeError as err:
+                got = str(err)
+            check('pressed again, a turned-away account signs in nowhere',
+                  not asked and 'left alone' in got, f'{len(asked)} asked: {got}')
+            check('and the spare-account switch still sees it as refused',
+                  got.startswith('credentials-refused') and bool(e.refused_by))
         finally:
             engine.REACH_PATH = old
+
+
+def test_signin_budget():
+    section('sign-ins to a provider are rationed')
+    b = engine.SignInBudget(burst=3, every=0.2)
+    t0 = time.monotonic()
+    for _ in range(3):
+        b.take('a')
+    quick = time.monotonic() - t0
+    b.take('a')
+    slow = time.monotonic() - t0
+    check('the burst goes at once', quick < 0.05, f'{quick:.3f}s')
+    check('past it, each waits its turn', 0.15 < slow < 0.6, f'{slow:.3f}s')
+    check('another account has its own', (lambda t: (b.take('b'),
+          time.monotonic() - t)[1])(time.monotonic()) < 0.05)
+    import threading as _t
+    stop = _t.Event()
+    stop.set()
+    for _ in range(5):
+        b.take('c')
+    check('a cancelled wait gives up', b.take('c', stop) is False)
+
+    section('a turned-away account stays held when the spare is tried')
+    with tempfile.TemporaryDirectory() as tmp:
+        auth = os.path.join(tmp, 'auth')
+
+        def put(text):
+            with open(auth, 'w', encoding='utf-8') as f:
+                f.write(text)
+        e = engine.Engine(_NoProxy(), folder=tmp, auth_file=auth)
+        put('first\npw\n')
+        e._keep(e.turned_away, auth)
+        put('spare\npw\n')
+        check('the spare is not held for the first one', not e._still(e.turned_away, auth))
+        put('first\npw\n')
+        check('back to the first, it is still held', e._still(e.turned_away, auth))
 
 
 def main():
@@ -425,6 +480,7 @@ def main():
     test_old_failures_forgotten()
     test_race_says_why_and_learns()
     test_place_is_not_the_account()
+    test_signin_budget()
     print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
     for name in FAIL:
         print(f'  failed: {name}')

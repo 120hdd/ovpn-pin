@@ -597,6 +597,66 @@ def provider_gate(pool, per_provider):
     return lambda s: sems.get(getattr(s, 'provider', '') or '',
                               contextlib.nullcontext())
 
+# How fast this app may sign in to a provider with one account. Every probe
+# of an exit is a sign-in - a TLS handshake carrying the password - and a
+# provider that sees hundreds of them a minute from one address may lock the
+# account; the quick timing that asked every country at once did exactly
+# that. Forty at once covers a race and a country's test; after that one
+# every two seconds, whoever is asking.
+SIGNIN_BURST = 40
+SIGNIN_EVERY = 2.0
+
+# How long an account turned away everywhere is left alone. Asking again a
+# minute later gets the same answer and another few dozen refused sign-ins.
+# New credentials - a spare put in use, a password retyped - are a new
+# account and are asked straight away.
+TURNED_AWAY_FOR = 10 * 60
+
+
+def _which_account(path):
+    """Which account a credentials file holds now, as a digest of it.
+
+    Not the file's name or its time: both of a provider's accounts are put
+    in use by writing the same file, so a hold keyed on the file was lost
+    the moment the spare was tried - and two accounts turned away would be
+    swapped back and forth, eighty sign-ins a press.
+    """
+    import hashlib
+    try:
+        with open(path, 'rb') as f:
+            return path + ':' + hashlib.sha256(f.read()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+class SignInBudget:
+    """A token bucket per credentials file: SIGNIN_BURST at once, then one
+    every SIGNIN_EVERY seconds, shared by everything that probes exits."""
+
+    def __init__(self, burst=SIGNIN_BURST, every=SIGNIN_EVERY):
+        self.burst, self.every = burst, every
+        self._lock = threading.Lock()
+        self._left = {}
+
+    def take(self, key, cancelled=None):
+        """Wait for a sign-in's place. False if cancelled while waiting."""
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                left, at = self._left.get(key, (self.burst, now))
+                left = min(self.burst, left + (now - at) / self.every)
+                if left >= 1:
+                    self._left[key] = (left - 1, now)
+                    return True
+                self._left[key] = (left, now)
+                wait = (1 - left) * self.every
+            if cancelled is not None:
+                if cancelled.wait(min(wait, 0.5)):
+                    return False
+            else:
+                time.sleep(min(wait, 0.5))
+
+
 class Engine:
     """One connection at a time, and always able to say what state it is in."""
 
@@ -656,6 +716,11 @@ class Engine:
         self.exit_info = None
         self.lock = threading.Lock()
         self.cancelled = threading.Event()
+        self.signins = SignInBudget()
+        # {account: when} - turned away everywhere, and taken anywhere, as
+        # last found. The account is _which_account() of its file.
+        self.turned_away = {}
+        self.taken_at = {}
 
     @property
     def via(self):
@@ -1285,7 +1350,10 @@ class Engine:
         ip, host = px.read_config(server.path)
         if not host:
             raise OSError('not pinned')
-        user, password = creds[self.auth_file_for(server)]
+        path = self.auth_file_for(server)
+        if not self.signins.take(path, self.cancelled):
+            raise OSError('cancelled')
+        user, password = creds[path]
         if windscribe.is_windscribe(server.file):
             # A `200` from Windscribe is not an answer. Its nghttpx says 200
             # to an unauthenticated CONNECT too and then forwards nothing, so
@@ -1341,6 +1409,14 @@ class Engine:
         if not pool:
             raise RuntimeError('no-servers')
         pool, creds = self.with_credentials(pool)
+        # The same hold as connecting: a test is as many sign-ins as a race.
+        pool = [s for s in pool
+                if not self._still(self.turned_away, self.auth_file_for(s))]
+        if not pool:
+            raise RuntimeError(
+                'This account was turned away everywhere just now. It is '
+                'left alone for a few minutes so the provider does not lock '
+                'it - put another account in use, or test again later.')
 
         self.cancelled.clear()
         found = self.reach()
@@ -1571,6 +1647,25 @@ class Engine:
         if not ordered:
             raise RuntimeError(self.why_none(country, provider, only, city))
         ordered, creds = self.with_credentials(ordered)
+        # An account turned away everywhere a moment ago is not asked again
+        # until its credentials change or TURNED_AWAY_FOR has passed: the
+        # answer would be the same, and each asking is dozens of refused
+        # sign-ins that make a lock more likely.
+        held = [s for s in ordered
+                if self._still(self.turned_away, self.auth_file_for(s))]
+        if held:
+            ordered = [s for s in ordered if s not in held]
+            if not ordered:
+                path = self.auth_file_for(held[0])
+                mins = max(1, round((TURNED_AWAY_FOR - (
+                    time.time() - self.turned_away[_which_account(path)]))
+                    / 60))
+                self.refused_by = {held[0].provider: len(held)}
+                raise RuntimeError(
+                    'credentials-refused: this account was turned away '
+                    'everywhere just now, and is left alone for '
+                    f'{mins} more minute{"s" if mins != 1 else ""} '
+                    'so the provider does not lock it')
 
         self.cancelled.clear()
         winners, asked, done = [], len(ordered), 0
@@ -1680,6 +1775,9 @@ class Engine:
                             'turned this account away')
                     if self.cancelled.is_set():
                         raise RuntimeError('cancelled')
+                for s in ordered:
+                    if s.provider in self.refused_by:
+                        self._keep(self.turned_away, self.auth_file_for(s))
                 raise RuntimeError(
                     f'credentials-refused: {refused} of {done} exits turned '
                     'this account away')
@@ -1688,8 +1786,19 @@ class Engine:
                                else 'all-refused')
         return winners[0]
 
+    def _still(self, kept, path):
+        """Whether a verdict kept for this credentials file still holds:
+        the same file, and not older than TURNED_AWAY_FOR."""
+        got = kept.get(_which_account(path))
+        return bool(got) and time.time() - got < TURNED_AWAY_FOR
+
+    def _keep(self, kept, path):
+        key = _which_account(path)
+        if key:
+            kept[key] = time.time()
+
     def account_elsewhere(self, providers, skip=(), timeout=6, width=8,
-                          sample=16):
+                          sample=8):
         """Whether any exit of these providers outside `skip` takes the
         account: True, False, or None when there was nothing to ask.
 
@@ -1700,6 +1809,11 @@ class Engine:
         found = self.fresh_reach()
         pool = [s for s in self.servers()
                 if s.provider in providers and s.file not in skip]
+        # Taken somewhere within the last ten minutes, by these very
+        # credentials: asked again, that is eight more sign-ins to learn it.
+        if pool and all(self._still(self.taken_at, self.auth_file_for(s))
+                        for s in pool):
+            return True
         pool.sort(key=lambda s: (0 if (found.get(s.file) or {}).get('ok')
                                  else 1 if s.file not in found else 2))
         seen, picked = set(), []
@@ -1732,6 +1846,7 @@ class Engine:
                 else:
                     learned[s.file] = {'ok': True, 'why': '',
                                        'opened': round(took, 3)}
+                    self._keep(self.taken_at, self.auth_file_for(s))
                     return True
                 if self.cancelled.is_set():
                     return None
