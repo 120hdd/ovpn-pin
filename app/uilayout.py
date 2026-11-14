@@ -132,6 +132,54 @@ def _picker(p):
     p.click('#pick', 0.8)
 
 
+def _states(p):
+    """The list with every state a country row can be in, whatever this
+    copy's own tests found.
+
+    The scenes above read the results this copy has, and those go stale: a
+    failure is forgotten after a week, and when they all had been, no row
+    said "Blocked here" and the check measured none - the line that had been
+    cut off twice was simply not on screen. So the first rows are given
+    states here: blocked by the line, turned away for the account (one
+    provider and two), partly answering.
+    """
+    p.do("""(() => {
+      const say = [
+        { tested: 'all', ok: 0, refused: 0 },
+        { tested: 'all', ok: 0, refused: 'all' },
+        { tested: 'all', ok: 0, refused: 'all', both: true },
+        { tested: 1, ok: 0, refused: 0 },
+      ];
+      state.countries.slice(0, say.length).forEach((c, i) => {
+        const s = say[i];
+        if (s.both) c.by = { surfshark: Math.ceil(c.count / 2) || 1,
+                             windscribe: Math.floor(c.count / 2) || 1 };
+        c.tested = s.tested === 'all' ? c.count : s.tested;
+        c.ok = s.ok;
+        c.refused = s.refused === 'all' ? c.tested : s.refused;
+        c.ping = null;
+      });
+      document.getElementById('list').dataset.key = '';
+      drawList('');
+      window.__states = state.countries.slice(0, say.length).map((c) => c.name);
+    })()""", 0.5)
+    # A country nothing answers sorts to the bottom, so that is where they
+    # are: brought into view, a few rows at a time as the list builds them.
+    for _ in range(20):
+        if p.ask("""(() => {
+          const rows = [...document.querySelectorAll('#list .group > .row')];
+          const hit = rows.find((r) => (window.__states || []).includes(
+            (r.querySelector('.row__name') || {}).textContent));
+          if (!hit) { const l = document.getElementById('list');
+                      l.scrollTop = l.scrollHeight; return false; }
+          hit.scrollIntoView({ block: 'start' });
+          return true;
+        })()"""):
+            break
+        time.sleep(0.25)
+    time.sleep(0.4)
+
+
 def _shut_picker(p):
     p.do("document.getElementById('picker').close()")
 
@@ -347,6 +395,7 @@ SCENES = [
     ('picker-scrolled', lambda p: (_picker(p), _scrolled(p)),
      lambda p: (_unscroll(p), _shut_picker(p))),
     ('picker-exits', lambda p: (_picker(p), _exits(p)), _shut_picker),
+    ('picker-states', lambda p: (_picker(p), _states(p)), _shut_picker),
     ('picker-sorted', lambda p: (_picker(p), _sorted(p)),
      lambda p: (_unsorted(p), _shut_picker(p))),
     ('prefs', _prefs, _shut_prefs),

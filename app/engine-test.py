@@ -280,6 +280,41 @@ def test_city_names_from_notes():
             engine._PLACES['stamp'] = None
 
 
+def test_old_failures_forgotten():
+    section('failures that stopped being true')
+    import json
+    with tempfile.TemporaryDirectory() as tmp:
+        auth = os.path.join(tmp, 'auth')
+        with open(auth, 'w', encoding='utf-8') as f:
+            f.write('u\np\n')
+        now = time.time()
+        os.utime(auth, (now - 3600, now - 3600))   # account changed an hour ago
+        found = {
+            'a.ovpn': {'ok': False, 'why': engine.REFUSED, 'at': now - 7200},
+            'b.ovpn': {'ok': False, 'why': engine.REFUSED, 'at': now - 60},
+            'c.ovpn': {'ok': False, 'why': 'timed out', 'at': now - 8 * 86400},
+            'd.ovpn': {'ok': False, 'why': 'timed out', 'at': now - 86400},
+            'e.ovpn': {'ok': True, 'ms': 90, 'at': now - 30 * 86400},
+        }
+        path = os.path.join(tmp, 'reach.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(found, f)
+        old = engine.REACH_PATH
+        engine.REACH_PATH = path
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp, auth_file=auth)
+            got = e.fresh_reach()
+            check("a refusal of the account before it changed is dropped",
+                  'a.ovpn' not in got)
+            check('a refusal of the account in use now stays', 'b.ovpn' in got)
+            check('a failure older than a week is dropped', 'c.ovpn' not in got)
+            check('a recent failure stays', 'd.ovpn' in got)
+            check('an old success stays', 'e.ovpn' in got)
+            check('and the file itself is untouched', len(e.reach()) == 5)
+        finally:
+            engine.REACH_PATH = old
+
+
 def main():
     print(__doc__.strip().splitlines()[0])
     test_alive()
@@ -288,6 +323,7 @@ def main():
     test_provider_routing()
     test_two_folders()
     test_city_names_from_notes()
+    test_old_failures_forgotten()
     print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
     for name in FAIL:
         print(f'  failed: {name}')

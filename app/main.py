@@ -2236,7 +2236,7 @@ class Api:
         The one asked is the one most likely to stand for its country: the
         last to answer, else one never tried, else the first.
         """
-        found = self._engine.reach()
+        found = self._engine.fresh_reach()
         best = {}
         for s in self._engine.servers():
             rec = found.get(s.file)
@@ -2340,8 +2340,13 @@ class Api:
         "we could not tell" as "it is dead" is how one bad thirty seconds on
         this line used to cost a provider its whole fleet.
         """
-        return {f: rec for f, rec in self._engine.reach().items()
-                if rec.get('ok') is False}
+        # Nor a refusal of the account: that is a fact about the credential,
+        # and the exit that turned one account away may let the next one in.
+        # Offering to delete it for that was offering to delete the fleet
+        # every time an account went bad.
+        return {f: rec for f, rec in self._engine.fresh_reach().items()
+                if rec.get('ok') is False
+                and engine.REFUSED not in (rec.get('why') or '')}
 
     def deadExits(self):
         """What would go, where from, and why - without anything going.

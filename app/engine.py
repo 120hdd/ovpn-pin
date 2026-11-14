@@ -84,6 +84,11 @@ REACH_PATH = os.path.join(paths.STATE_DIR, 'reach.json')
 # two things the page most needs told apart.
 REFUSED = 'no proxy for this account'
 
+# How long a failure is believed. Filtering on this line moves week to week,
+# and a country marked blocked by a test from three weeks ago is a country
+# nobody tries again - so after this an old "no" goes back to "not asked".
+FORGET_FAILURES_AFTER = 7 * 24 * 3600
+
 
 def clean_port(value):
     """A port or a sentence saying why not.
@@ -699,7 +704,7 @@ class Engine:
         """Countries, not servers. Ninety-one endpoints is a list nobody
         reads; seventy-five countries is a thing people already have opinions
         about. Which city inside one is our problem, not theirs."""
-        found = self.reach()
+        found = self.fresh_reach()
         notes = windscribe.meta()
         by_country = {}
         cities = {}
@@ -717,7 +722,7 @@ class Engine:
                 'code': key, 'country': s.country,
                 'name': place_of(s, note),
                 'nick': note.get('nick') or '',
-                'count': 0, 'tested': 0, 'ok': 0, 'ping': None,
+                'count': 0, 'tested': 0, 'ok': 0, 'refused': 0, 'ping': None,
                 'load': note.get('load'), 'gbps': note.get('gbps'),
                 'p2p': note.get('p2p'), 'by': {}})
             city['count'] += 1
@@ -732,6 +737,8 @@ class Engine:
             rec_city = found.get(s.file)
             if rec_city:
                 city['tested'] += 1
+                if REFUSED in (rec_city.get('why') or ''):
+                    city['refused'] += 1
                 if rec_city.get('ok'):
                     city['ok'] += 1
                     ms = rec_city.get('ms')
@@ -746,6 +753,7 @@ class Engine:
                                                   'by': {},
                                                   'tested': 0,
                                                   'ok': 0,
+                                                  'refused': 0,
                                                   'ping': None,
                                                   'byOk': {},
                                                   'byTested': {},
@@ -766,6 +774,10 @@ class Engine:
                 # row reading "blocked here" - which is not a softer way of
                 # saying untested, it is the opposite of true.
                 c['byTested'][s.provider] = c['byTested'].get(s.provider, 0) + 1
+                # Turned away rather than unreachable: the account, not the
+                # line - so the row can say which.
+                if REFUSED in (rec.get('why') or ''):
+                    c['refused'] += 1
                 if rec.get('ok'):
                     c['ok'] += 1
                     c['byOk'][s.provider] = c['byOk'].get(s.provider, 0) + 1
@@ -805,6 +817,7 @@ class Engine:
                         'by': c['by'],
                         'tested': c['tested'],
                         'ok': c['ok'],
+                        'refused': c['refused'],
                         'ping': c['ping'],
                         'byOk': c['byOk'],
                         'byTested': c['byTested'],
@@ -986,6 +999,40 @@ class Engine:
 
     # -- choosing one ------------------------------------------------------
 
+    def fresh_reach(self):
+        """What the last tests found, less what has stopped being true.
+
+        Two kinds of "no" go. A failure older than FORGET_FAILURES_AFTER,
+        because the line it was measured on has moved since. And a refusal
+        of the account ("no proxy for this account") made before that
+        provider's credential file last changed: it was about the account
+        that was in use then, not this one. On 2026-11-14 the list showed
+        nearly every country "Blocked here", and 213 of its 256 failures
+        were refusals of an account that had since been replaced - while the
+        line itself had filtered three.
+        """
+        now = time.time()
+        since = {}
+        out = {}
+        for name, rec in self.reach().items():
+            if not isinstance(rec, dict):
+                continue
+            if rec.get('ok') is False:
+                at = rec.get('at') or 0
+                if now - at > FORGET_FAILURES_AFTER:
+                    continue
+                if REFUSED in (rec.get('why') or ''):
+                    path = self.auth_file_for(name)
+                    if path not in since:
+                        try:
+                            since[path] = os.path.getmtime(path)
+                        except OSError:
+                            since[path] = 0
+                    if at < since[path]:
+                        continue
+            out[name] = rec
+        return out
+
     def candidates(self, country, provider=None, only=None, city=None):
         """The addresses worth asking, in the order worth asking them.
 
@@ -1098,7 +1145,7 @@ class Engine:
         look at - "why is this country slow" and "is this one blocked" are
         questions about a server, not about a place.
         """
-        found = self.reach()
+        found = self.fresh_reach()
         notes = windscribe.meta()
         out = []
         for s in self.shown():

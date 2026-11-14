@@ -630,10 +630,14 @@ function drawList(query) {
         lead.textContent = 'testing…';
         meta.append(lead);
       } else if (c.tested && !c.ok && c.tested >= c.count) {
+        // Every exit turning the account away is not this line blocking
+        // the country, and the fix is in Accounts rather than in waiting:
+        // so it says which, in amber rather than red.
         const lead = document.createElement('span');
         lead.className = 'row__lead';
-        lead.dataset.level = 'high';
-        lead.textContent = 'Blocked here';
+        const turned = (c.refused || 0) >= c.tested;
+        lead.dataset.level = turned ? 'acct' : 'high';
+        lead.textContent = turned ? 'Account refused' : 'Blocked here';
         meta.append(lead);
       }
       // "11 servers" breaks before the number, never inside it.
@@ -643,7 +647,7 @@ function drawList(query) {
       // marks there was no room for the counts, which ended up as "\u00b7 \u2026".
       // They are still the row's tooltip.
       const blocked = meta.firstChild && meta.firstChild.dataset
-        && meta.firstChild.dataset.level === 'high';
+        && ['high', 'acct'].includes(meta.firstChild.dataset.level);
       if (blocked) meta.title = rest.replace(/\u00a0/g, ' ');
       else meta.append((meta.childNodes.length ? ' \u00b7 ' : '') + rest);
       // Who runs these exits and what they offer, on a line of their own:
@@ -6339,8 +6343,10 @@ function buildCity(c, city, via) {
   if (blocked || (city.ping !== null && city.ping !== undefined)) {
     const ping = document.createElement('span');
     ping.className = 'row__ping';
-    ping.textContent = blocked ? 'blocked' : msSaid(city.ping);
-    ping.dataset.level = blocked ? 'high' : pingLevel(city.ping);
+    const turned = blocked && (city.refused || 0) >= city.tested;
+    ping.textContent = turned ? 'refused' : blocked ? 'blocked' : msSaid(city.ping);
+    ping.dataset.level = turned ? 'acct' : blocked ? 'high' : pingLevel(city.ping);
+    if (turned) ping.title = 'Every server here turned this account away';
     marks.append(ping);
   }
   // The nickname after the name, where it is the part of the line that can

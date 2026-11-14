@@ -7728,6 +7728,7 @@ canvas.blob__body {
 #picker #list .row__lead::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 5px 1px 0; border-radius: 50%; background: currentColor; vertical-align: middle; }
 #picker #list .row__lead[data-level='high'] { color: #ff7b7b; }
 #picker #list .row__lead[data-level='work'] { color: var(--set-teal); }
+#picker #list .row__lead[data-level='acct'] { color: #f2b45c; }
 #picker #list .row__lead + * { }
 
 /* fastest available */
@@ -7761,6 +7762,7 @@ canvas.blob__body {
 #picker #list .row--city .row__ping[data-level='low'] { color: var(--set-teal); }
 #picker #list .row--city .row__ping[data-level='mid'] { color: #f5b942; }
 #picker #list .row--city .row__ping[data-level='high'] { color: #ff7b7b; }
+#picker #list .row--city .row__ping[data-level='acct'] { color: #f2b45c; }
 
 /* a city's servers */
 #picker #list .exits { padding: 2px 10px 10px 36px; gap: 4px; }
