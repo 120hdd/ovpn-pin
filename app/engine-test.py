@@ -280,6 +280,19 @@ def test_city_names_from_notes():
             engine._PLACES['stamp'] = None
 
 
+def test_one_city_two_names():
+    section('one city the providers name differently')
+
+    class S:
+        def __init__(self, file, provider, city):
+            self.file, self.provider, self.city = file, provider, city
+    a = engine.place_of(S('in-del.prod.surfshark.com_tcp_1.2.3.4.ovpn',
+                          'surfshark', 'del'), {'city': 'Delhi'})
+    b = engine.place_of(S('in-del.ws.in-001.totallyacdn.com_1.2.3.5.ovpn',
+                          'windscribe', 'del'), {'city': 'New Delhi'})
+    check('New Delhi and Delhi are one city', a == b == 'Delhi', f'{a} / {b}')
+
+
 def test_old_failures_forgotten():
     section('failures that stopped being true')
     import json
@@ -366,6 +379,7 @@ def main():
     test_provider_routing()
     test_two_folders()
     test_city_names_from_notes()
+    test_one_city_two_names()
     test_old_failures_forgotten()
     test_race_says_why_and_learns()
     print(f'\n{len(PASS)} passed, {len(FAIL)} failed')

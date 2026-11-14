@@ -220,13 +220,19 @@ def place_of(server, note=None):
     only when nothing anywhere knows, the code itself.
     """
     if note and note.get('city'):
-        return note['city']
-    code = (server.city or '').lower()
-    if code in CITIES:
-        return CITIES[code]
-    head = windscribe.config_stem(server.file).split('.', 1)[0].lower()
-    got = place_names().get((server.provider, head))
-    return got or city_name(code)
+        name = note['city']
+    else:
+        code = (server.city or '').lower()
+        name = CITIES.get(code)
+        if not name:
+            head = windscribe.config_stem(server.file).split('.', 1)[0].lower()
+            name = place_names().get((server.provider, head)) or city_name(code)
+    return SAME_CITY.get(name, name)
+
+
+# One city the two providers name differently, so it would be listed twice,
+# each half on its own. Found by comparing every city both name, 2026-11-14.
+SAME_CITY = {'New Delhi': 'Delhi'}
 
 def port_holder(port, host='127.0.0.1'):
     """Whether anything already has that port, and our own record of it if
@@ -1117,6 +1123,10 @@ class Engine:
             key = self.city_of(s, notes)[0]
             if code and key != code:
                 out.setdefault((s.country, code), key)
+            # And a city's key from before SAME_CITY made it one with
+            # another: "in/newdelhi" is Delhi now.
+            for was, now in SAME_CITY.items():
+                out.setdefault((s.country, city_key(was)), city_key(now))
         return out
 
     def why_none(self, country, provider=None, only=None, city=None):
