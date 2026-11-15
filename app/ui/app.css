@@ -6360,7 +6360,7 @@ canvas.blob__body {
 .home-pill {
   --state: var(--accent);
   display: flex; align-items: center; justify-content: center; gap: 12px;
-  width: min(260px, 100%); height: 44px;
+  width: min(280px, 100%); height: 48px;
   margin-top: 12px;
   border-radius: 999px;
   background: rgb(var(--wash) / 0.025);
@@ -6370,10 +6370,26 @@ canvas.blob__body {
 /* The pill is the connect button: same look, and when pointed at it says
    what pressing it will do, in place of the state. */
 button.home-pill {
-  border: 0; padding: 0 18px; font: inherit; color: inherit; cursor: pointer;
+  border: 0; padding: 0 44px; font: inherit; color: inherit; cursor: pointer;
   position: relative;
+  /* Tinted by the state, so it reads as the thing to press rather than a
+     label under the orb. */
+  background: color-mix(in srgb, var(--state) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--state) 34%, transparent),
+              0 8px 26px color-mix(in srgb, var(--state) 10%, transparent);
 }
-button.home-pill:hover:not(:disabled) { background: rgb(var(--wash) / 0.06); box-shadow: inset 0 0 0 1px var(--state); }
+button.home-pill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--state) 15%, transparent);
+  box-shadow: inset 0 0 0 1px var(--state), 0 8px 30px color-mix(in srgb, var(--state) 22%, transparent);
+}
+button.home-pill:disabled { opacity: 0.6; }
+.home-pill__power {
+  position: absolute; right: 16px; top: 50%; translate: 0 -50%;
+  width: 17px; height: 17px;
+  fill: none; stroke: var(--state); stroke-width: 2.2; stroke-linecap: round;
+  opacity: 0.75; transition: opacity 160ms ease;
+}
+button.home-pill:is(:hover, :focus-visible):not(:disabled) .home-pill__power { opacity: 1; }
 button.home-pill:active:not(:disabled) { scale: 0.98; }
 button.home-pill:disabled { cursor: default; }
 button.home-pill:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
