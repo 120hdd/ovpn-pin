@@ -91,7 +91,8 @@ function initConnectionCore() {
   canvas.dataset.reach = '1.35';
   // Which orb: the mockup's (orbimg.js), or the old twisted sphere
   // (sphere.js) while the two are being compared.
-  const old = state.orbStyle === 'old';
+  // The old orb unless the new one was chosen, while they are compared.
+  const old = state.orbStyle !== 'new';
   $('hero').dataset.orb = old ? 'old' : 'new';
   const engine = old ? window.OrbSphere : window.OrbCore;
   if (engine && engine.init(canvas)) return;
@@ -2626,7 +2627,7 @@ function paintPrefs(info) {
   $('sysProxy').setAttribute('aria-checked', String(state.systemProxy));
   if (info.orbMotion) state.orbMotion = info.orbMotion;
   paintOrbMotion();
-  state.orbStyle = info.orbStyle === 'old' ? 'old' : 'new';
+  state.orbStyle = info.orbStyle === 'new' ? 'new' : 'old';
   paintOrbStyle();
   if (info.theme) applyTheme(info.theme);
   state.onClose = info.onClose || '';
@@ -3668,7 +3669,7 @@ async function reconnect() {
    change is a fresh canvas in the same place; the renderer on the old one
    stops when it finds its canvas gone. */
 function paintOrbStyle() {
-  const style = state.orbStyle === 'old' ? 'old' : 'new';
+  const style = state.orbStyle === 'new' ? 'new' : 'old';
   for (const b of $('orbStyle').querySelectorAll('.motions__opt')) {
     b.setAttribute('aria-pressed', String(b.dataset.style === style));
   }
@@ -3682,6 +3683,8 @@ function paintOrbStyle() {
     if (!['width', 'height', 'style'].includes(a.name)) fresh.setAttribute(a.name, a.value);
   }
   was.replaceWith(fresh);
+  // Whatever the last renderer left on the bead rings goes with it.
+  for (const o of document.querySelectorAll('#hero .orbit')) o.removeAttribute('style');
   initConnectionCore();
 }
 

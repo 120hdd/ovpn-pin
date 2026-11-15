@@ -728,8 +728,9 @@ class Api:
                 'window': self._window_options(),
                 'orbColors': self._settings.get('orbColors', 'signal'),
                 'orbMotion': self._orb_motion(),
-                'orbStyle': ('old' if self._settings.get('orbStyle') == 'old'
-                             else 'new'),
+                # The old orb first while the two are compared.
+                'orbStyle': ('new' if self._settings.get('orbStyle') == 'new'
+                             else 'old'),
                 'onClose': self._settings.get('onClose', ''),
                 'theme': self._settings.get('theme', 'midnight'),
                 'introSeen': bool(self._settings.get('introSeen')),
