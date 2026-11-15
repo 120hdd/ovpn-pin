@@ -315,6 +315,9 @@ function render() {
   // a repaint and not a restart, so a button disabled at boot stayed disabled
   // for the rest of the session no matter what was signed in afterwards.
   act.disabled = !state.hasCredentials;
+  const does = ({ off: 'Connect', busy: 'Cancel', on: 'Disconnect' })[act.dataset.mode];
+  act.setAttribute('aria-label', does);
+  act.title = state.hasCredentials ? does : 'Add an account first';
   $('card').dataset.busy = String(state.mode === 'busy');
   $('card').dataset.state = visualState;
   $('hero').dataset.state = visualState;
