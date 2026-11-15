@@ -289,6 +289,7 @@
 
       let tick = 0;
       function frame(now) {
+        if (!canvas.isConnected) return;   // replaced: this one is done
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
         // The page crossfades the state's colours over most of a second, so

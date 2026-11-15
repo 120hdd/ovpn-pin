@@ -728,6 +728,8 @@ class Api:
                 'window': self._window_options(),
                 'orbColors': self._settings.get('orbColors', 'signal'),
                 'orbMotion': self._orb_motion(),
+                'orbStyle': ('old' if self._settings.get('orbStyle') == 'old'
+                             else 'new'),
                 'onClose': self._settings.get('onClose', ''),
                 'theme': self._settings.get('theme', 'midnight'),
                 'introSeen': bool(self._settings.get('introSeen')),
@@ -2661,6 +2663,14 @@ class Api:
         self._settings['orbMotion'] = kind
         save_settings(self._settings)
         return {'ok': True, 'orbMotion': kind}
+
+    def setOrbStyle(self, style='new'):
+        """Which orb the home screen draws: the mockup's, or the old twisted
+        sphere - kept while the two are compared."""
+        style = 'old' if style == 'old' else 'new'
+        self._settings['orbStyle'] = style
+        save_settings(self._settings)
+        return {'ok': True, 'orbStyle': style}
 
     def setOrbColors(self, kind='signal'):
         """Traffic light or the desktop's own lavender and teal."""

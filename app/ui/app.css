@@ -7973,3 +7973,12 @@ canvas.blob__body {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a provider whose account in use is turned away everywhere */
 .prov__n[data-health='refused'] { color: #ff7b7b; }
+
+/* The old orb (sphere.js), for comparing: it reads its colours from
+   --blob-a/b/c on #hero, which the new home screen no longer sets. Only
+   the colours, per state - no layout. */
+#hero[data-orb='old'] { --blob-a: #9c8cff; --blob-b: #4ce2d2; --blob-c: #483ac2; }
+#hero[data-orb='old'][data-state='busy'] { --blob-a: #ffcb67; --blob-b: #ff778e; --blob-c: #9b4bda; }
+#hero[data-orb='old'][data-state='on'] { --blob-a: #71f1bd; --blob-b: #3dd4ee; --blob-c: #087e6a; }
+#hero[data-orb='old'][data-state='fail'] { --blob-a: #ff8495; --blob-b: #b968e7; --blob-c: #8b2849; }
+#prefs #orbStyle { margin-top: 8px; grid-template-columns: 1fr 1fr; }

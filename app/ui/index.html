@@ -1381,6 +1381,11 @@
           <button class="motions__opt" type="button" data-motion="sway" aria-pressed="false"><b>Sway</b><span>rocks side to side</span></button>
           <button class="motions__opt" type="button" data-motion="still" aria-pressed="true"><b>Still + light</b><span>a light passes</span></button>
         </div>
+        <!-- For comparing, for now: the orb before the mockup's. -->
+        <div class="motions motions--style" id="orbStyle" role="radiogroup" aria-label="Which orb">
+          <button class="motions__opt" type="button" data-style="new" aria-pressed="true"><b>This orb</b><span>the mockup's</span></button>
+          <button class="motions__opt" type="button" data-style="old" aria-pressed="false"><b>Old orb</b><span>the twisted sphere</span></button>
+        </div>
       </span>
     </section>
     <p class="setcap">WINDOW &amp; CLOSING</p>
@@ -1792,6 +1797,11 @@
 
 <script src="fuse.js"></script>
 <script src="qrcode.min.js"></script>
+<!-- The old orb, kept for comparing for now: sphere.js takes
+     window.OrbCore first and is put aside as OrbSphere before
+     orbimg.js takes the name. -->
+<script src="sphere.js"></script>
+<script>window.OrbSphere = window.OrbCore; window.OrbCore = null;</script>
 <script src="orbimg.js"></script>
 <script src="app.js"></script>
 </body>

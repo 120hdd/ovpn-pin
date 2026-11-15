@@ -89,7 +89,12 @@ function initConnectionCore() {
   if (!canvas) return;
   canvas.dataset.motion = state.orbMotion || 'still';
   canvas.dataset.reach = '1.35';
-  if (window.OrbCore && window.OrbCore.init(canvas)) return;
+  // Which orb: the mockup's (orbimg.js), or the old twisted sphere
+  // (sphere.js) while the two are being compared.
+  const old = state.orbStyle === 'old';
+  $('hero').dataset.orb = old ? 'old' : 'new';
+  const engine = old ? window.OrbSphere : window.OrbCore;
+  if (engine && engine.init(canvas)) return;
   /* No WebGL2 (blocked GPU, remote session): the orb as drawn, still. */
   const img = document.createElement('img');
   img.src = canvas.dataset.src || 'orb.png';
@@ -2621,6 +2626,8 @@ function paintPrefs(info) {
   $('sysProxy').setAttribute('aria-checked', String(state.systemProxy));
   if (info.orbMotion) state.orbMotion = info.orbMotion;
   paintOrbMotion();
+  state.orbStyle = info.orbStyle === 'old' ? 'old' : 'new';
+  paintOrbStyle();
   if (info.theme) applyTheme(info.theme);
   state.onClose = info.onClose || '';
   paintOnClose();
@@ -3656,6 +3663,35 @@ async function reconnect() {
     }
   });
 })();
+
+/* Which orb is drawn. A WebGL context belongs to its canvas for good, so a
+   change is a fresh canvas in the same place; the renderer on the old one
+   stops when it finds its canvas gone. */
+function paintOrbStyle() {
+  const style = state.orbStyle === 'old' ? 'old' : 'new';
+  for (const b of $('orbStyle').querySelectorAll('.motions__opt')) {
+    b.setAttribute('aria-pressed', String(b.dataset.style === style));
+  }
+  if (($('hero').dataset.orb || 'new') === style) return;
+  const was = $('orbCanvas');
+  if (!was) return;
+  const fresh = document.createElement('canvas');
+  // Not its size or style: those are the last renderer's, and one that
+  // finds the size already right skips setting up its own projection.
+  for (const a of was.attributes) {
+    if (!['width', 'height', 'style'].includes(a.name)) fresh.setAttribute(a.name, a.value);
+  }
+  was.replaceWith(fresh);
+  initConnectionCore();
+}
+
+$('orbStyle').addEventListener('click', async (e) => {
+  const b = e.target.closest('.motions__opt');
+  if (!b) return;
+  state.orbStyle = b.dataset.style;
+  paintOrbStyle();
+  await window.pywebview.api.setOrbStyle(b.dataset.style);
+});
 
 /* How the orb moves: one of six, saved, and handed to the renderer on its
    canvas, where it is read every frame. */

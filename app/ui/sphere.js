@@ -531,6 +531,7 @@ void main() {
       let last = 0, phase = 0, spin = 0, fade = 0, settled = false;
 
       function frame(now) {
+        if (!canvas.isConnected) return;   // replaced: this one is done
         requestAnimationFrame(frame);
         // A hidden document is not the only thing this cannot be seen
         // through. The sheets are full-screen opaque dialogs, so with one
