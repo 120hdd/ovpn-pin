@@ -6360,46 +6360,13 @@ canvas.blob__body {
 .home-pill {
   --state: var(--accent);
   display: flex; align-items: center; justify-content: center; gap: 12px;
-  width: min(280px, 100%); height: 48px;
+  width: min(260px, 100%); height: 44px;
   margin-top: 12px;
   border-radius: 999px;
   background: rgb(var(--wash) / 0.025);
   box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.12);
   flex: none;
 }
-/* The pill is the connect button: same look, and when pointed at it says
-   what pressing it will do, in place of the state. */
-button.home-pill {
-  border: 0; padding: 0 44px; font: inherit; color: inherit; cursor: pointer;
-  position: relative;
-  /* Tinted by the state, so it reads as the thing to press rather than a
-     label under the orb. */
-  background: color-mix(in srgb, var(--state) 8%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--state) 34%, transparent),
-              0 8px 26px color-mix(in srgb, var(--state) 10%, transparent);
-}
-button.home-pill:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--state) 15%, transparent);
-  box-shadow: inset 0 0 0 1px var(--state), 0 8px 30px color-mix(in srgb, var(--state) 22%, transparent);
-}
-button.home-pill:disabled { opacity: 0.6; }
-.home-pill__power {
-  position: absolute; right: 16px; top: 50%; translate: 0 -50%;
-  width: 17px; height: 17px;
-  fill: none; stroke: var(--state); stroke-width: 2.2; stroke-linecap: round;
-  opacity: 0.75; transition: opacity 160ms ease;
-}
-button.home-pill:is(:hover, :focus-visible):not(:disabled) .home-pill__power { opacity: 1; }
-button.home-pill:active:not(:disabled) { scale: 0.98; }
-button.home-pill:disabled { cursor: default; }
-button.home-pill:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
-.home-pill__do { display: none; font-size: 15px; font-weight: 700; letter-spacing: 0.2em; color: var(--text); white-space: nowrap; }
-.home-pill__do > span { display: none; }
-.home-pill[data-mode='off'] .home-pill__do > [data-for='off'],
-.home-pill[data-mode='busy'] .home-pill__do > [data-for='busy'],
-.home-pill[data-mode='on'] .home-pill__do > [data-for='on'] { display: inline; }
-button.home-pill:is(:hover, :focus-visible):not(:disabled) #status { display: none; }
-button.home-pill:is(:hover, :focus-visible):not(:disabled) .home-pill__do { display: inline; }
 .home-pill__dot { width: 10px; height: 10px; border-radius: 50%; background: var(--state); box-shadow: 0 0 10px var(--state); flex: none; }
 #hero[data-state='busy'] .home-pill__dot { animation: home-blink 900ms ease-in-out infinite; }
 @keyframes home-blink { 50% { opacity: 0.25; } }
@@ -6614,6 +6581,34 @@ button.home-pill:is(:hover, :focus-visible):not(:disabled) .home-pill__do { disp
 .home-way .way__note:empty { display: none; }
 .home-card .progress { left: 0; right: 0; bottom: 0; }
 
+/* ------------------------------------------------------------- the action */
+
+.home-go {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  width: 100%; height: 54px;
+  margin-top: 14px;
+  border-radius: 999px;
+  font-size: 18px; font-weight: 700;
+  color: #06261f;
+  background: linear-gradient(180deg, #84ecd5, #5ad6bc);
+  box-shadow: 0 10px 30px rgb(111 227 200 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.4);
+  transition: transform 120ms ease, filter 160ms ease, background 200ms ease;
+  flex: none;
+}
+.home-go:hover:not(:disabled) { filter: brightness(1.05); }
+.home-go:active:not(:disabled) { transform: scale(0.985); }
+.home-go:disabled { opacity: 0.45; cursor: default; }
+.home-go__power { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.home-go__word { display: none; }
+.home-go[data-mode='off'] .home-go__word[data-for='off'],
+.home-go[data-mode='busy'] .home-go__word[data-for='busy'],
+.home-go[data-mode='on'] .home-go__word[data-for='on'] { display: inline; }
+.home-go[data-mode='busy'] { background: linear-gradient(180deg, #ffd88a, #f2b850); color: #2b1d02; box-shadow: 0 10px 30px rgb(255 199 97 / 0.2); }
+.home-go[data-mode='on'] {
+  color: var(--text); background: rgb(var(--wash) / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.16);
+}
+
 .home-hint {
   display: flex; align-items: center; justify-content: center; gap: 12px;
   margin-top: 10px; min-height: 16px;
@@ -6655,6 +6650,7 @@ button.home-pill:is(:hover, :focus-visible):not(:disabled) .home-pill__do { disp
   .home-card__name { font-size: 22px; }
   .home-card__chips { margin-top: 6px; }
   .home-addr { padding: 8px 0 9px; }
+  .home-go { height: 46px; margin-top: 10px; font-size: 16px; }
   .home-hint { margin-top: 6px; }
 }
 
@@ -6771,11 +6767,14 @@ button.home-pill:is(:hover, :focus-visible):not(:disabled) .home-pill__do { disp
 .home-card__flag.fresh { animation: home-fade 600ms ease; }
 .home-wash.fresh { animation: home-fade 900ms ease; }
 /* The action's word, each time it changes. */
+.home-go__word { animation: home-rise 300ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.home-go { transition: transform 120ms ease, filter 160ms ease, color 300ms ease, box-shadow 400ms ease; }
 
 @media (prefers-reduced-motion: reduce) {
   #hero, .home-stage, .home-pill { transition: none; }
   #hero .home-pill__word.fresh, #routeLabel.fresh, .home-meta.fresh, .home-card__name.fresh,
   #wayChipLabel.fresh, .home-addr__ip.fresh, .home-card__flag.fresh, .home-wash.fresh,
+  .home-go__word { animation: none; }
 }
 
 /* ------------------------------------------------------- the flags, as silk
