@@ -6814,6 +6814,24 @@ canvas.blob__body {
   background:
     linear-gradient(180deg, rgb(0 0 0 / 0.22) 0%, transparent 22%, transparent 70%, rgb(0 0 0 / 0.30) 100%);
 }
+/* Down from the card's top edge, its top kept in view: from the edge, its
+   first band went under it and under the shade there - the black of
+   Germany's was barely there. It fades in at its top instead. */
+.home-card__flag.pick__flag,
+.home-card__flag.pick__flag[style*='url'] {
+  top: 12px; bottom: 0;
+  border-radius: 0;
+  background-position: center top;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 42%, #000 72%, transparent 100%),
+                      linear-gradient(180deg, transparent 0%, #000 14%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 42%, #000 72%, transparent 100%),
+              linear-gradient(180deg, transparent 0%, #000 14%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+.home-card__flag::after {
+  background: linear-gradient(180deg, transparent 0%, transparent 70%, rgb(0 0 0 / 0.22) 100%);
+}
 
 /* ========================================================================
    SETTINGS, FLAT
