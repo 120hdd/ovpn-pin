@@ -7989,3 +7989,20 @@ canvas.blob__body {
 #hero[data-orb='old'] .orbit--a { animation: old-orb-a 18s linear infinite; }
 #hero[data-orb='old'] .orbit--b { animation: old-orb-b 26s linear infinite; }
 @media (prefers-reduced-motion: reduce) { #hero[data-orb='old'] .orbit { animation: none; } }
+
+/* The card upside down: the two addresses first, the country and its flag
+   last - right above the Connect button that connects to it. Order only;
+   the markup and every id stay as they were. */
+.home-card.stack { display: flex; flex-direction: column; }
+.home-card.stack > .home-addr {
+  order: -1;
+  border-top: 0; border-bottom: 1px solid rgb(var(--wash) / 0.08);
+  padding: 13px 0 11px;
+}
+.home-card__hit { border-radius: 0 0 18px 18px; }
+.home-card__flag.pick__flag,
+.home-card__flag.pick__flag[style*='url'] { border-radius: 0 0 18px 0; }
+/* The details' chevron sits in the country row, now the bottom one, and
+   the In / Out / Via panel opens over the addresses above it. */
+.home-card .card__more { top: auto; bottom: 10px; }
+.home-card .details { top: 0; border-top: 0; border-radius: 18px 18px 0 0; }
