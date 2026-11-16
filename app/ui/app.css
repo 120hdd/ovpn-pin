@@ -7989,3 +7989,23 @@ canvas.blob__body {
 #hero[data-orb='old'] .orbit--a { animation: old-orb-a 18s linear infinite; }
 #hero[data-orb='old'] .orbit--b { animation: old-orb-b 26s linear infinite; }
 @media (prefers-reduced-motion: reduce) { #hero[data-orb='old'] .orbit { animation: none; } }
+
+/* The orb alone: no ring or beads around it and no state pill under it -
+   the line above the orb, its colour and the line under it say the state.
+   The orb takes the room they left, as large as the box allows. */
+/* Hidden but still laid out: the new orb's renderer measures the ring and
+   the beads to size itself and light from them. */
+.home-ring, .home-stage .orbit { visibility: hidden; }
+.home-pill { display: none; }
+.home-stage { width: clamp(120px, calc(100cqh - 46px), 440px); max-width: 100%; margin-top: 4px; }
+/* The sphere was framed to keep clear of the ring, filling two thirds of
+   its canvas; with the ring gone the canvas is drawn past the stage to
+   fill the room. Only the drawing: what is pressed is still the stage, so
+   the line under it can still be clicked. */
+.home-orb canvas { inset: -16%; width: 132%; height: 132%; pointer-events: none; }
+/* A failure's reason can take two lines under it. */
+#hero[data-state='fail'] .home-stage { width: clamp(120px, calc(100cqh - 66px), 440px); }
+.home-hero:has(.home-flux[data-live='true']) .home-stage { width: clamp(72px, calc(100cqh - 110px), 340px); }
+@container (max-height: 250px) {
+  .home-hero:has(.home-flux[data-live='true']) .home-stage { width: clamp(60px, calc(100cqh - 90px), 340px); }
+}
