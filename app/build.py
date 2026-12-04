@@ -435,6 +435,36 @@ def audit_public_output(out):
         raise RuntimeError('Public starter contains credentials: ' + ', '.join(unsafe))
 
 
+DEMO_NAME = 'RelayDemo'
+# Never copied into the demo: anything that is somebody's data rather than
+# part of the program. The demo keeps its own under LocalAppData\RelayDemo.
+DEMO_SKIP = {'.ovpn-auth', '.windscribe-auth', '.env', '.state', 'servers',
+             'pinned', 'configs', 'windscribe', 'dropped', 'accounts.json',
+             'settings.json'}
+
+
+def make_demo(out):
+    """dist/RelayDemo: the same program, started as the demo by the
+    demo.flag file beside it (see paths.DEMO and demo.py). Its exe is named
+    apart so the two are never mistaken for one another."""
+    dest = os.path.join(DIST, DEMO_NAME)
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    for name in os.listdir(out):
+        if name in DEMO_SKIP:
+            continue
+        src = os.path.join(out, name)
+        target = os.path.join(dest, f'{DEMO_NAME}.exe' if name == f'{NAME}.exe' else name)
+        if os.path.isdir(src):
+            shutil.copytree(src, target)
+        else:
+            shutil.copy2(src, target)
+    with open(os.path.join(dest, 'demo.flag'), 'w', encoding='utf-8') as f:
+        f.write('This copy is the demo: made-up accounts and servers, and it '
+                'never changes Windows settings.\n')
+    return os.path.join(dest, f'{DEMO_NAME}.exe')
+
+
 def make_shortcut(target, folder, name, icon=None):
     """A .lnk via PowerShell, so there is nothing to install to make one."""
     link = os.path.join(folder, f'{name}.lnk')
@@ -458,35 +488,6 @@ def make_shortcut(target, folder, name, icon=None):
         return None
 
 
-def stop_tunnel_client():
-    """End a gost this app started, so dist/ can be deleted.
-
-    It outlives the window on purpose - a connection should not drop because
-    somebody closed a settings sheet - which also means it outlives the copy
-    of the app that started it. Found by which process holds the port rather
-    than by name: someone else's gost is not ours to kill.
-    """
-    if os.name != 'nt':
-        return
-    try:
-        out = subprocess.run(['netstat', '-ano'], capture_output=True,
-                             text=True, timeout=10).stdout
-    except Exception:
-        return
-    for port in (9090, 9091, 9092):
-        for line in out.splitlines():
-            bits = line.split()
-            if (len(bits) >= 5 and bits[0] == 'TCP' and bits[3] == 'LISTENING'
-                    and bits[1].endswith(f':{port}')):
-                try:
-                    subprocess.run(['taskkill', '/PID', bits[4], '/F'],
-                                   capture_output=True, timeout=10)
-                    print(f'tunnel client on {port}: stopped so dist/ can go')
-                except Exception:
-                    pass
-                break
-
-
 def main():
     if os.name != 'nt':
         raise SystemExit('This builds a Windows app, so it has to run on Windows.')
@@ -496,10 +497,6 @@ def main():
             'Standing inside dist/ stops it being deleted, and the build then\n'
             'fails on a permission error. Run this from somewhere else.')
 
-    # The tunnel client the last build's app started is still running, and
-    # its log sits inside dist/. PyInstaller cleans that folder itself and
-    # fails on the open handle with a permission error naming a file nobody
-    # would connect to a build - so it is said here, where it can be acted on.
     # Before anything is touched. A build started while the app is open takes
     # dist/ apart, cannot remove the one file it is really after, and fails
     # somewhere later with a message about PyInstaller - by which point the
@@ -508,9 +505,6 @@ def main():
         raise SystemExit(
             'Relay is running, and a build deletes the folder it is running\n'
             'from. Quit it from its tray icon first, then build.')
-
-    if not PUBLIC_RELEASE:
-        stop_tunnel_client()
 
     # Out of the way before the delete, back in after it. Everything the last
     # build's app was told - the account, the tunnel domain, the session -
@@ -557,11 +551,11 @@ def main():
         '--hidden-import', 'paths',
         '--hidden-import', 'sweep',
         '--hidden-import', 'pin',
+        '--hidden-import', 'demo',
         # Named like the rest of them. main.py imports it, but every
         # local module here is declared rather than discovered, and one
         # that is not is a build that runs and a window that cannot
         # find its own tunnel.
-        '--hidden-import', 'tunnel',
         # pystray is imported inside a function so a machine without it still
         # runs. PyInstaller only follows imports it can see statically, so
         # without these the tray silently does not exist in the built app -
@@ -657,28 +651,9 @@ def main():
               'servers properly" and "Pin them to real addresses" will both '
               'say they have nothing to run')
 
-    # The tunnel client, and the script that sets up the far end of it.
-    # Copied beside the exe for the same reason the PowerShell files are:
-    # paths.gost_exe() looks in DATA_DIR, which frozen is here and not inside
-    # _internal. Without this the app builds, runs, shows the whole tunnel
-    # pane and then says it cannot find a client - which is a worse failure
-    # than not offering the feature at all.
-    tunnelled = 0
-    for name in ('gost.exe', 'install-server.sh'):
-        src = os.path.join(ROOT, 'tunnel', name)
-        if os.path.isfile(src):
-            shutil.copy2(src, os.path.join(out, name))
-            tunnelled += 1
-    if tunnelled == 2:
-        print('tunnel: client and installer copied')
-    else:
-        print('tunnel: MISSING - the app will connect through the provider, '
-              'but "Your own tunnel" will say it has no client to run. Put '
-              'gost.exe and install-server.sh in tunnel/ and build again.')
-
     # What brings up the network adapter when Windows is routed by tunnel
-    # rather than by the proxy setting. Beside the exe for the same reason as
-    # gost. sing-box is GPL, so its licence travels with it, named so it is
+    # rather than by the proxy setting. Beside the exe, where paths looks for
+    # it. sing-box is GPL, so its licence travels with it, named so it is
     # not mistaken for this app's.
     adapter = os.path.join(ROOT, 'tunnel', 'sing-box.exe')
     if os.path.isfile(adapter):
@@ -736,6 +711,14 @@ def main():
         link = make_shortcut(
             exe, os.path.join(os.path.expanduser('~'), 'Desktop'),
             NAME, shortcut_icon)
+        demo_exe = make_demo(out)
+        demo_link = make_shortcut(
+            demo_exe, os.path.join(os.path.expanduser('~'), 'Desktop'),
+            'Relay Demo', shortcut_icon and os.path.join(
+                os.path.dirname(demo_exe), os.path.basename(shortcut_icon)))
+        print(f'   demo      {demo_exe}')
+        if demo_link:
+            print(f'   shortcut  {demo_link}')
 
     print()
     print('done.')

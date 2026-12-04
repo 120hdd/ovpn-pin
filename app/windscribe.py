@@ -50,6 +50,7 @@ import urllib.parse
 import urllib.request
 
 import paths
+import upstream
 
 API = 'https://api.windscribe.com'
 SERVER_LIST = 'https://assets.windscribe.com/serverlist/firefox/1/1'
@@ -211,7 +212,8 @@ def _routes():
     proxy, 200 direct - so what matters is that both are tried and the one
     that answers wins.
     """
-    return [True, False] if urllib.request.getproxies() else [False]
+    # And the way Settings names first, when it names one - see upstream.py.
+    return upstream.openers()
 
 
 def _call(url, payload=None):
@@ -238,8 +240,7 @@ def _call(url, payload=None):
 
     body = None
     trouble = None
-    for proxied in _routes():
-        opener = urllib.request.urlopen if proxied else _DIRECT.open
+    for _label, opener in _routes():
         request = urllib.request.Request(url, data=data, headers=headers)
         try:
             try:
@@ -665,8 +666,7 @@ def servers(timeout=TIMEOUT):
     # A 403 arrives as HTTPError, which is an OSError, so it falls into the
     # same handler and moves on to the next route rather than ending here.
     trouble = None
-    for proxied in _routes():
-        opener = urllib.request.urlopen if proxied else _DIRECT.open
+    for _label, opener in _routes():
         request = urllib.request.Request(
             SERVER_LIST, headers={'Accept': 'application/json'})
         try:

@@ -122,6 +122,15 @@ CITIES = {
     'tok': 'Tokyo',         'uio': 'Quito',         'uln': 'Ulaanbaatar',
     'vlc': 'Valencia',      'vno': 'Vilnius',       'vte': 'Vientiane',
     'waw': 'Warsaw',        'zur': 'Zurich',
+    'tor': 'Toronto',       'van': 'Vancouver',     'ist': 'Istanbul',
+    'nyc': 'New York',      'lax': 'Los Angeles',   'mia': 'Miami',
+    'sea': 'Seattle',       'dal': 'Dallas',        'par': 'Paris',
+    # Shown as their codes until 2026-11, each apart from the same city
+    # under the other provider. Both providers' notes name them now too;
+    # these are for a copy that has the configs without the notes.
+    'bua': 'Buenos Aires',  'vie': 'Vienna',        'mos': 'Moscow',
+    'nai': 'Nairobi',       'las': 'Las Vegas',     'sur': 'Surabaya',
+    'tro': 'Troll',
 }
 
 

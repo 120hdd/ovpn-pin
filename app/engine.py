@@ -19,6 +19,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -27,11 +28,12 @@ import urllib.request
 
 import accounts
 import paths
+import surfshark
 import split
 import tun
 import windscribe
 from sweep import CREATE_NO_WINDOW, _ps_array, _ps_string
-from countries import aliases, canon, city_name, continent, country_name
+from countries import CITIES, aliases, canon, city_name, continent, country_name
 
 HERE = paths.APP_DIR
 ROOT = paths.DATA_DIR
@@ -82,6 +84,32 @@ REACH_PATH = os.path.join(paths.STATE_DIR, 'reach.json')
 # two things the page most needs told apart.
 REFUSED = 'no proxy for this account'
 
+# How long a failure is believed. Filtering on this line moves week to week,
+# and a country marked blocked by a test from three weeks ago is a country
+# nobody tries again - so after this an old "no" goes back to "not asked".
+FORGET_FAILURES_AFTER = 7 * 24 * 3600
+
+
+def failure_kind(why):
+    """One exit's failure, as one of the few things it can mean here:
+    'refused' (the account), 'filtered' (this line), 'timed out' (this line,
+    or the exit being down - the two look the same from here), or 'other'."""
+    why = (why or '').lower()
+    if REFUSED in why:
+        return 'refused'
+    if 'filtered' in why:
+        return 'filtered'
+    if 'timed out' in why or 'timeout' in why:
+        return 'timed out'
+    return 'other'
+
+
+def failures_said(kinds):
+    """{'timed out': 6, 'filtered': 2} as "6 timed out, 2 filtered", the
+    commonest first."""
+    return ', '.join(f'{n} {k}' for k, n in sorted(
+        kinds.items(), key=lambda x: (-x[1], x[0])) if n)
+
 
 def clean_port(value):
     """A port or a sentence saying why not.
@@ -130,6 +158,82 @@ def city_key(name):
     return re.sub(r'[^a-z0-9]', '', (name or '').lower()) or 'x'
 
 
+_PLACES = {'stamp': None, 'names': {}}
+
+
+def place_names():
+    """What each provider calls a city code, from the notes its own list came
+    with: {('surfshark', 'ar-bua'): 'Buenos Aires', ...}.
+
+    The table in countries.py names the codes somebody thought to add, and a
+    code it lacked was shown as itself - Buenos Aires read "BUA" and sat in
+    the list apart from Windscribe's Buenos Aires, each holding half the
+    city. Seven cities were like that. Both providers already say the name:
+    Surfshark beside every host it lists, Windscribe beside every server -
+    so a server whose own note is missing can borrow the name from another
+    server in the same city.
+
+    Read again only when either file changes, because every row of the list
+    asks.
+    """
+    files = (('surfshark', surfshark.META_PATH),
+             ('windscribe', windscribe.META_PATH))
+    stamp = []
+    for _, path in files:
+        try:
+            stamp.append(os.path.getmtime(path))
+        except OSError:
+            stamp.append(None)
+    stamp = tuple(stamp)
+    if stamp == _PLACES['stamp']:
+        return _PLACES['names']
+    names = {}
+    for who, path in files:
+        try:
+            with open(path, encoding='utf-8') as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(got, dict):
+            continue
+        if who == 'surfshark':
+            got = got.get('servers')
+            if not isinstance(got, dict):
+                continue
+        for host, note in got.items():
+            if not isinstance(note, dict):
+                continue
+            place = note.get('place') or note.get('city')
+            head = str(host).split('.', 1)[0].lower()
+            if place and isinstance(place, str) and '-' in head:
+                names.setdefault((who, head), place.strip())
+    _PLACES['stamp'], _PLACES['names'] = stamp, names
+    return names
+
+
+def place_of(server, note=None):
+    """The name of the city one exit is in, from the best source there is.
+
+    Its own note first - Windscribe's name for that very server. Then the
+    table, whose names are the ones the two providers were lined up on. Then
+    whatever either provider's notes call that code on another server, and
+    only when nothing anywhere knows, the code itself.
+    """
+    if note and note.get('city'):
+        name = note['city']
+    else:
+        code = (server.city or '').lower()
+        name = CITIES.get(code)
+        if not name:
+            head = windscribe.config_stem(server.file).split('.', 1)[0].lower()
+            name = place_names().get((server.provider, head)) or city_name(code)
+    return SAME_CITY.get(name, name)
+
+
+# One city the two providers name differently, so it would be listed twice,
+# each half on its own. Found by comparing every city both name, 2026-11-14.
+SAME_CITY = {'New Delhi': 'Delhi'}
+
 def port_holder(port, host='127.0.0.1'):
     """Whether anything already has that port, and our own record of it if
     the thing holding it is one of ours.
@@ -149,6 +253,40 @@ def port_holder(port, host='127.0.0.1'):
         return px.read_state(port) or {}
     finally:
         sock.close()
+
+
+def program_on(port):
+    """The full path of the program listening on this local port, or None.
+
+    For the adapter: a proxy of the person's own that the exits are reached
+    through has to go around the adapter, or its own way out - to its
+    server abroad - would be carried back into it and round again.
+    """
+    if os.name != 'nt':
+        return None
+    try:
+        pid = px._read_tcp_table().get(int(port))
+    except Exception:
+        return None
+    if not pid:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not h:
+            return None
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            n = wintypes.DWORD(1024)
+            if ctypes.windll.kernel32.QueryFullProcessImageNameW(
+                    h, 0, buf, ctypes.byref(n)):
+                return buf.value
+        finally:
+            ctypes.windll.kernel32.CloseHandle(h)
+    except Exception:
+        return None
+    return None
 
 
 class Server:
@@ -424,6 +562,101 @@ def change_firewall(action, port, timeout=180):
     return False, said or 'Windows Firewall did not report back.'
 
 
+
+# How many exits of one provider a test asks at the same time, at most.
+# Every ask past the ping is a login with that provider's account, and a
+# few dozen of those from one address at once is what a provider reads as
+# the account being shared or attacked - which is how a test of the whole
+# list once got accounts locked. Across providers they still run side by
+# side: the limit is per account, not per test.
+REACH_PER_PROVIDER = 4
+REACH_PER_PROVIDER_MAX = 24
+
+
+def clean_per_provider(n):
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return REACH_PER_PROVIDER
+    return max(1, min(REACH_PER_PROVIDER_MAX, n))
+
+
+def provider_gate(pool, per_provider):
+    """A context manager per server: holds one of its provider's places.
+
+    None means no limit beyond the run's own width."""
+    import contextlib
+    if not per_provider:
+        return lambda s: contextlib.nullcontext()
+    n = clean_per_provider(per_provider)
+    sems = {}
+    for s in pool:
+        key = getattr(s, 'provider', '') or ''
+        if key not in sems:
+            sems[key] = threading.BoundedSemaphore(n)
+    return lambda s: sems.get(getattr(s, 'provider', '') or '',
+                              contextlib.nullcontext())
+
+# How fast this app may sign in to a provider with one account. Every probe
+# of an exit is a sign-in - a TLS handshake carrying the password - and a
+# provider that sees hundreds of them a minute from one address may lock the
+# account; the quick timing that asked every country at once did exactly
+# that. Forty at once covers a race and a country's test; after that one
+# every two seconds, whoever is asking.
+SIGNIN_BURST = 40
+SIGNIN_EVERY = 2.0
+
+# How long an account turned away everywhere is left alone. Asking again a
+# minute later gets the same answer and another few dozen refused sign-ins.
+# New credentials - a spare put in use, a password retyped - are a new
+# account and are asked straight away.
+TURNED_AWAY_FOR = 10 * 60
+
+
+def _which_account(path):
+    """Which account a credentials file holds now, as a digest of it.
+
+    Not the file's name or its time: both of a provider's accounts are put
+    in use by writing the same file, so a hold keyed on the file was lost
+    the moment the spare was tried - and two accounts turned away would be
+    swapped back and forth, eighty sign-ins a press.
+    """
+    import hashlib
+    try:
+        with open(path, 'rb') as f:
+            return path + ':' + hashlib.sha256(f.read()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+class SignInBudget:
+    """A token bucket per credentials file: SIGNIN_BURST at once, then one
+    every SIGNIN_EVERY seconds, shared by everything that probes exits."""
+
+    def __init__(self, burst=SIGNIN_BURST, every=SIGNIN_EVERY):
+        self.burst, self.every = burst, every
+        self._lock = threading.Lock()
+        self._left = {}
+
+    def take(self, key, cancelled=None):
+        """Wait for a sign-in's place. False if cancelled while waiting."""
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                left, at = self._left.get(key, (self.burst, now))
+                left = min(self.burst, left + (now - at) / self.every)
+                if left >= 1:
+                    self._left[key] = (left - 1, now)
+                    return True
+                self._left[key] = (left, now)
+                wait = (1 - left) * self.every
+            if cancelled is not None:
+                if cancelled.wait(min(wait, 0.5)):
+                    return False
+            else:
+                time.sleep(min(wait, 0.5))
+
+
 class Engine:
     """One connection at a time, and always able to say what state it is in."""
 
@@ -447,6 +680,9 @@ class Engine:
         # from every folder at once, and copying them into a folder of their
         # own to say so would go stale the moment one was re-pinned.
         self.only_files = None
+        # What the list shows, narrowed further (the favourites). Unlike
+        # only_files it does not limit what can be connected to.
+        self.view_files = None
         self.auth_file = auth_file or paths.AUTH_FILE
         # Where it listens. Settable because 8877 is only free until it is
         # not - a second copy of this, a proxy the person already runs, a
@@ -471,11 +707,32 @@ class Engine:
         # set this machine as its HTTP proxy. Off, the port is reachable
         # from this machine alone, which is what it always was.
         self.lan_share = bool(lan_share)
+        # A proxy of the person's own to reach the exits through, as
+        # (host, port), or None to dial them straight. Set by the window from
+        # the upstream-proxy settings; see the via property.
+        self._via = None
         self.tun = tun.Tun(px.alive)
         self.child = None
         self.exit_info = None
         self.lock = threading.Lock()
         self.cancelled = threading.Event()
+        self.signins = SignInBudget()
+        # {account: when} - turned away everywhere, and taken anywhere, as
+        # last found. The account is _which_account() of its file.
+        self.turned_away = {}
+        self.taken_at = {}
+
+    @property
+    def via(self):
+        return self._via
+
+    @via.setter
+    def via(self, where):
+        """Kept on ovpn-proxy's module too, because the race and the
+        reachability test dial exits from this process with its Exit, and
+        those have to go the same way the worker will."""
+        self._via = tuple(where) if where else None
+        px.VIA = self._via
 
     # -- what there is to connect to --------------------------------------
 
@@ -492,6 +749,11 @@ class Engine:
         return [s for s in self.scan()
                 if (self.providers is None or s.provider in self.providers)
                 and (self.only_files is None or s.file in self.only_files)]
+
+    def shown(self):
+        """The exits the list shows: those on offer, less any view filter."""
+        return [s for s in self.servers()
+                if self.view_files is None or s.file in self.view_files]
 
     def counts_by_provider(self):
         """How many exits each provider has, whatever is selected.
@@ -534,11 +796,11 @@ class Engine:
         """Countries, not servers. Ninety-one endpoints is a list nobody
         reads; seventy-five countries is a thing people already have opinions
         about. Which city inside one is our problem, not theirs."""
-        found = self.reach()
+        found = self.fresh_reach()
         notes = windscribe.meta()
         by_country = {}
         cities = {}
-        for s in self.servers():
+        for s in self.shown():
             note = notes.get(windscribe.config_stem(s.file)) or {}
             # The city is the level Windscribe's own client groups by, and it
             # is the one worth having: "Paris" is a place somebody means,
@@ -547,12 +809,12 @@ class Engine:
             # name and nickname out of the notes beside it - so a city still
             # groups correctly when the notes are missing, it just reads as
             # its code.
-            key = city_key(note.get('city') or city_name(s.city))
+            key = city_key(place_of(s, note))
             city = cities.setdefault((s.country, key), {
                 'code': key, 'country': s.country,
-                'name': note.get('city') or city_name(s.city),
+                'name': place_of(s, note),
                 'nick': note.get('nick') or '',
-                'count': 0, 'tested': 0, 'ok': 0, 'ping': None,
+                'count': 0, 'tested': 0, 'ok': 0, 'refused': 0, 'ping': None,
                 'load': note.get('load'), 'gbps': note.get('gbps'),
                 'p2p': note.get('p2p'), 'by': {}})
             city['count'] += 1
@@ -567,6 +829,8 @@ class Engine:
             rec_city = found.get(s.file)
             if rec_city:
                 city['tested'] += 1
+                if rec_city.get('ok') is False and REFUSED in (rec_city.get('why') or ''):
+                    city['refused'] += 1
                 if rec_city.get('ok'):
                     city['ok'] += 1
                     ms = rec_city.get('ms')
@@ -581,6 +845,7 @@ class Engine:
                                                   'by': {},
                                                   'tested': 0,
                                                   'ok': 0,
+                                                  'refused': 0,
                                                   'ping': None,
                                                   'byOk': {},
                                                   'byTested': {},
@@ -601,6 +866,10 @@ class Engine:
                 # row reading "blocked here" - which is not a softer way of
                 # saying untested, it is the opposite of true.
                 c['byTested'][s.provider] = c['byTested'].get(s.provider, 0) + 1
+                # Turned away rather than unreachable: the account, not the
+                # line - so the row can say which.
+                if rec.get('ok') is False and REFUSED in (rec.get('why') or ''):
+                    c['refused'] += 1
                 if rec.get('ok'):
                     c['ok'] += 1
                     c['byOk'][s.provider] = c['byOk'].get(s.provider, 0) + 1
@@ -640,6 +909,7 @@ class Engine:
                         'by': c['by'],
                         'tested': c['tested'],
                         'ok': c['ok'],
+                        'refused': c['refused'],
                         'ping': c['ping'],
                         'byOk': c['byOk'],
                         'byTested': c['byTested'],
@@ -821,6 +1091,40 @@ class Engine:
 
     # -- choosing one ------------------------------------------------------
 
+    def fresh_reach(self):
+        """What the last tests found, less what has stopped being true.
+
+        Two kinds of "no" go. A failure older than FORGET_FAILURES_AFTER,
+        because the line it was measured on has moved since. And a refusal
+        of the account ("no proxy for this account") made before that
+        provider's credential file last changed: it was about the account
+        that was in use then, not this one. On 2026-11-14 the list showed
+        nearly every country "Blocked here", and 213 of its 256 failures
+        were refusals of an account that had since been replaced - while the
+        line itself had filtered three.
+        """
+        now = time.time()
+        since = {}
+        out = {}
+        for name, rec in self.reach().items():
+            if not isinstance(rec, dict):
+                continue
+            if rec.get('ok') is False:
+                at = rec.get('at') or 0
+                if now - at > FORGET_FAILURES_AFTER:
+                    continue
+                if REFUSED in (rec.get('why') or ''):
+                    path = self.auth_file_for(name)
+                    if path not in since:
+                        try:
+                            since[path] = os.path.getmtime(path)
+                        except OSError:
+                            since[path] = 0
+                    if at < since[path]:
+                        continue
+            out[name] = rec
+        return out
+
     def candidates(self, country, provider=None, only=None, city=None):
         """The addresses worth asking, in the order worth asking them.
 
@@ -844,10 +1148,14 @@ class Engine:
         # neighbours instead would be answering a question nobody asked.
         if only:
             return [s for s in self.servers() if s.file == only]
+        # A city picked under its provider's code - "ar/bua" - read as the
+        # city it is, so the other provider's servers there count too.
+        if city:
+            city = self.renamed_cities().get((country, city.lower()), city)
         pool = [s for s in self.servers()
                 if (country in (None, 'auto') or s.country == country)
                 and (provider is None or s.provider == provider)
-                and (city is None or self.city_of(s)[0] == city)]
+                and (city is None or self.in_city(s, city))]
         pool.sort(key=lambda s: (s.seconds is None, s.seconds or 0))
         if country in (None, 'auto'):
             seen, out = set(), []
@@ -859,11 +1167,69 @@ class Engine:
             return out[:140]
         return pool[:80]
 
+    def city_label(self, country, city):
+        """A city as a person would say it, from a pick's "fr/paris"."""
+        notes = windscribe.meta()
+        for s in self.servers():
+            if s.country == country and self.in_city(s, city, notes):
+                return self.city_of(s, notes)[1]
+        return city_name(city)
+
+    def renamed_cities(self):
+        """{(country, provider's code): key} for every city whose key is not
+        its code - what a pick saved under the code now has to say."""
+        notes = windscribe.meta()
+        out = {}
+        # Every provider, not only the ones switched on: the pick has to be
+        # read right while its own provider is off, which is exactly when
+        # the other provider's half of the city is all there is.
+        for s in self.scan():
+            code = (s.city or '').lower()
+            key = self.city_of(s, notes)[0]
+            if code and key != code:
+                out.setdefault((s.country, code), key)
+            # And a city's key from before SAME_CITY made it one with
+            # another: "in/newdelhi" is Delhi now.
+            for was, now in SAME_CITY.items():
+                out.setdefault((s.country, city_key(was)), city_key(now))
+        return out
+
+    def why_none(self, country, provider=None, only=None, city=None):
+        """Why a pick found nothing to race, as a failure kind.
+
+        "No servers in that folder" was the only answer, and on 2026-11-14
+        it was the wrong one three times in a row: the servers were all
+        there, but the one provider that had them was switched off while its
+        account was being replaced. That is a different fix - turn it back
+        on - and the window can only say so if it is told.
+        """
+        if self.providers is not None:
+            if city:
+                city = self.renamed_cities().get((country, city.lower()), city)
+            notes = windscribe.meta()
+            off = sorted({
+                s.provider for s in self.scan()
+                if s.provider not in self.providers
+                and (s.file == only if only else (
+                    (country in (None, 'auto') or s.country == country)
+                    and (provider is None or s.provider == provider)
+                    and (city is None or self.in_city(s, city, notes))))})
+            if off:
+                return 'provider-off: ' + ','.join(off)
+        return 'no-servers'
+
+    def in_city(self, server, city, notes=None):
+        """Whether this exit is in the city a pick names. By the city's key,
+        and by the provider's own code too: a pick saved before a city got
+        its proper name says "ar/bua", and it still means Buenos Aires."""
+        return (self.city_of(server, notes)[0] == city
+                or (server.city or '').lower() == city)
+
     def city_of(self, server, notes=None):
         """The key and the display name of the city an exit is in."""
         notes = windscribe.meta() if notes is None else notes
         note = notes.get(windscribe.config_stem(server.file)) or {}
-        name = note.get('city') or city_name(server.city)
+        name = place_of(server, note)
         return city_key(name), name
 
     def exits(self, country, provider=None, city=None):
@@ -875,15 +1241,15 @@ class Engine:
         look at - "why is this country slow" and "is this one blocked" are
         questions about a server, not about a place.
         """
-        found = self.reach()
+        found = self.fresh_reach()
         notes = windscribe.meta()
         out = []
-        for s in self.servers():
+        for s in self.shown():
             if s.country != country:
                 continue
             if provider and s.provider != provider:
                 continue
-            if city and self.city_of(s, notes)[0] != city:
+            if city and not self.in_city(s, city, notes):
                 continue
             rec = found.get(s.file) or {}
             try:
@@ -892,7 +1258,7 @@ class Engine:
                 ip, host = None, None
             note = notes.get(windscribe.config_stem(s.file)) or {}
             out.append({'file': s.file, 'city': s.city,
-                        'cityName': note.get('city') or city_name(s.city),
+                        'cityName': place_of(s, note),
                         'nick': note.get('nick') or '',
                         'load': note.get('load'), 'gbps': note.get('gbps'),
                         'p2p': note.get('p2p'), 'provider': s.provider,
@@ -949,9 +1315,24 @@ class Engine:
         that conversation had rather than the one the address has.
         """
         began = time.monotonic()
-        sock = socket.create_connection(
-            (ip, port), timeout=timeout,
-            source_address=(bind, 0) if bind else None)
+        if px.VIA:
+            # Through a proxy, its `200` comes back from the proxy itself
+            # before the exit has been reached, so the time to that says
+            # nothing. A TLS hello does go all the way, and its answer is
+            # the first thing that can only have come from the exit.
+            sock = px.dial(ip, port, timeout)
+            try:
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                sock = ctx.wrap_socket(sock)
+            except Exception:
+                sock.close()
+                raise
+        else:
+            sock = socket.create_connection(
+                (ip, port), timeout=timeout,
+                source_address=(bind, 0) if bind else None)
         took = time.monotonic() - began
         try:
             sock.close()
@@ -969,7 +1350,10 @@ class Engine:
         ip, host = px.read_config(server.path)
         if not host:
             raise OSError('not pinned')
-        user, password = creds[self.auth_file_for(server)]
+        path = self.auth_file_for(server)
+        if not self.signins.take(path, self.cancelled):
+            raise OSError('cancelled')
+        user, password = creds[path]
         if windscribe.is_windscribe(server.file):
             # A `200` from Windscribe is not an answer. Its nghttpx says 200
             # to an unauthenticated CONNECT too and then forwards nothing, so
@@ -1006,7 +1390,8 @@ class Engine:
         except (OSError, ValueError):
             return {}
 
-    def test_reach(self, progress, width=24, timeout=5, only=None):
+    def test_reach(self, progress, width=24, timeout=5, only=None,
+                   per_provider=None):
         """Ask every exit on offer whether it answers, and how fast.
 
         This is the thing the app could never say. An exit that is filtered
@@ -1024,11 +1409,20 @@ class Engine:
         if not pool:
             raise RuntimeError('no-servers')
         pool, creds = self.with_credentials(pool)
+        # The same hold as connecting: a test is as many sign-ins as a race.
+        pool = [s for s in pool
+                if not self._still(self.turned_away, self.auth_file_for(s))]
+        if not pool:
+            raise RuntimeError(
+                'This account was turned away everywhere just now. It is '
+                'left alone for a few minutes so the provider does not lock '
+                'it - put another account in use, or test again later.')
 
         self.cancelled.clear()
         found = self.reach()
         done, total = 0, len(pool)
         progress({'phase': 'testing', 'done': 0, 'total': total})
+        held = provider_gate(pool, per_provider)
 
         """Two passes, because the two questions cost different amounts.
 
@@ -1047,7 +1441,10 @@ class Engine:
             if self.cancelled.is_set():
                 raise OSError('cancelled')
             ip, _host = px.read_config(s.path)
-            return self.tcp_ping(ip, timeout=timeout), ip
+            with held(s):
+                if self.cancelled.is_set():
+                    raise OSError('cancelled')
+                return self.tcp_ping(ip, timeout=timeout), ip
 
         answered = []
         missed = []
@@ -1083,14 +1480,18 @@ class Engine:
             ex.shutdown(wait=False, cancel_futures=True)
             self._save_reach(found)
 
-        answered += self._second_look(missed, found, timeout, progress, total)
+        answered += self._second_look(missed, found, timeout, progress, total,
+                                      held)
 
         # -- and then whether they take the credentials -------------------
 
         def verify_one(s):
             if self.cancelled.is_set():
                 raise OSError('cancelled')
-            return self.ask_exit(s, creds, timeout)
+            with held(s):
+                if self.cancelled.is_set():
+                    raise OSError('cancelled')
+                return self.ask_exit(s, creds, timeout)
 
         done = 0
         # Wide, and measured that way: narrowing this to twelve made each
@@ -1134,7 +1535,8 @@ class Engine:
         return {'tested': done, 'total': total, 'ok': ok, 'refused': refused,
                 'cancelled': self.cancelled.is_set()}
 
-    def _second_look(self, missed, found, timeout, progress, total):
+    def _second_look(self, missed, found, timeout, progress, total,
+                     held=None):
         """Ask the ones that did not answer again, quietly and narrowly.
 
         Measured, and the reason this exists. A run over 389 addresses left
@@ -1162,10 +1564,15 @@ class Engine:
         progress({'phase': 'pinging', 'done': total, 'total': total,
                   'again': len(missed)})
         back = []
+        held = held or provider_gate(missed, None)
+
+        def again(s):
+            with held(s):
+                return self.tcp_ping(px.read_config(s.path)[0], timeout=timeout)
+
         ex = cf.ThreadPoolExecutor(max_workers=6)
         try:
-            futures = {ex.submit(self.tcp_ping, px.read_config(s.path)[0],
-                                 timeout=timeout): s for s in missed}
+            futures = {ex.submit(again, s): s for s in missed}
             for fut in cf.as_completed(list(futures)):
                 s = futures[fut]
                 try:
@@ -1238,8 +1645,27 @@ class Engine:
         """
         ordered = self.candidates(country, provider, only, city)
         if not ordered:
-            raise RuntimeError('no-servers')
+            raise RuntimeError(self.why_none(country, provider, only, city))
         ordered, creds = self.with_credentials(ordered)
+        # An account turned away everywhere a moment ago is not asked again
+        # until its credentials change or TURNED_AWAY_FOR has passed: the
+        # answer would be the same, and each asking is dozens of refused
+        # sign-ins that make a lock more likely.
+        held = [s for s in ordered
+                if self._still(self.turned_away, self.auth_file_for(s))]
+        if held:
+            ordered = [s for s in ordered if s not in held]
+            if not ordered:
+                path = self.auth_file_for(held[0])
+                mins = max(1, round((TURNED_AWAY_FOR - (
+                    time.time() - self.turned_away[_which_account(path)]))
+                    / 60))
+                self.refused_by = {held[0].provider: len(held)}
+                raise RuntimeError(
+                    'credentials-refused: this account was turned away '
+                    'everywhere just now, and is left alone for '
+                    f'{mins} more minute{"s" if mins != 1 else ""} '
+                    'so the provider does not lock it')
 
         self.cancelled.clear()
         winners, asked, done = [], len(ordered), 0
@@ -1250,6 +1676,16 @@ class Engine:
         # the one thing that could never work. The reason was in hand and
         # discarded one line later.
         refused = 0
+        # Which providers did the refusing, so the caller can try another
+        # account of that provider rather than of every provider.
+        self.refused_by = {}
+        # Every reason, counted by kind, for the message when none answers:
+        # "6 timed out, 2 filtered" is a line blocking this place, and "try
+        # again" was all the window could say about it. And what the race
+        # learned for certain, kept for the list - a connect is the test that
+        # gets run most, and every finding of it was thrown away.
+        kinds = {}
+        learned = {}
         progress({'phase': 'probing', 'asked': 0, 'total': asked})
 
         def probe(s):
@@ -1261,6 +1697,8 @@ class Engine:
         ex = cf.ThreadPoolExecutor(max_workers=width)
         try:
             futures = [ex.submit(probe, s) for s in ordered]
+            whose = {f: s.provider for f, s in zip(futures, ordered)}
+            which = dict(zip(futures, ordered))
             for fut in cf.as_completed(futures):
                 done += 1
                 if done % 4 == 0 or done == asked:
@@ -1268,9 +1706,25 @@ class Engine:
                               'total': asked})
                 try:
                     winners.append(fut.result())
+                    took, won = winners[-1][0], winners[-1][1]
+                    learned[won.file] = {'ok': True, 'why': '',
+                                         'opened': round(took, 3)}
                 except Exception as e:
+                    kind = ('cancelled' if self.cancelled.is_set()
+                            else failure_kind(str(e)))
+                    if kind != 'cancelled':
+                        kinds[kind] = kinds.get(kind, 0) + 1
+                    # Only what says something about the exit or the account
+                    # for certain. A timeout in a race of eight is as often
+                    # the race as the exit, and a week of "blocked" on the
+                    # strength of it would be a guess kept as a fact.
+                    if kind in ('refused', 'filtered'):
+                        learned[which[fut].file] = {
+                            'ok': False, 'why': str(e).strip()[:60]}
                     if REFUSED in str(e):
                         refused += 1
+                        who = whose.get(fut)
+                        self.refused_by[who] = self.refused_by.get(who, 0) + 1
                 if winners or self.cancelled.is_set():
                     break
         finally:
@@ -1281,6 +1735,7 @@ class Engine:
             for f in futures:
                 f.cancel()
             ex.shutdown(wait=False, cancel_futures=True)
+            self._learn(learned)
 
         if self.cancelled.is_set():
             raise RuntimeError('cancelled')
@@ -1301,11 +1756,122 @@ class Engine:
             # collects timeouts from the line, and a handful of those should
             # not turn a clear answer back into a vague one.
             if refused >= 3 and refused > done / 2:
+                # A place is not the fleet. Roughly one exit in twenty takes
+                # the account at any moment, so a city of seven all saying
+                # 407 is what a good account gets as often as not - and
+                # calling it the account sent people to retype a password
+                # that was right, and swapped in their spare account, and
+                # back again on the next try. So before the account is
+                # blamed, the provider's other exits are asked: one taking
+                # it means the account is fine and this place is not.
+                narrowed = only or country not in (None, 'auto')
+                if narrowed and not self.cancelled.is_set():
+                    progress({'phase': 'checking'})
+                    who = {p for p, n in self.refused_by.items() if n}
+                    if self.account_elsewhere(
+                            who, {s.file for s in ordered}, timeout, width):
+                        raise RuntimeError(
+                            f'place-refused: {refused} of {done} exits here '
+                            'turned this account away')
+                    if self.cancelled.is_set():
+                        raise RuntimeError('cancelled')
+                for s in ordered:
+                    if s.provider in self.refused_by:
+                        self._keep(self.turned_away, self.auth_file_for(s))
                 raise RuntimeError(
                     f'credentials-refused: {refused} of {done} exits turned '
                     'this account away')
-            raise RuntimeError('all-refused')
+            said = failures_said(kinds)
+            raise RuntimeError(f'all-refused: {said}' if said
+                               else 'all-refused')
         return winners[0]
+
+    def _still(self, kept, path):
+        """Whether a verdict kept for this credentials file still holds:
+        the same file, and not older than TURNED_AWAY_FOR."""
+        got = kept.get(_which_account(path))
+        return bool(got) and time.time() - got < TURNED_AWAY_FOR
+
+    def _keep(self, kept, path):
+        key = _which_account(path)
+        if key:
+            kept[key] = time.time()
+
+    def account_elsewhere(self, providers, skip=(), timeout=6, width=8,
+                          sample=8):
+        """Whether any exit of these providers outside `skip` takes the
+        account: True, False, or None when there was nothing to ask.
+
+        One per country, up to `sample` of them, those that answered before
+        first - the widest spread for the fewest handshakes, because the
+        question is about the account and not about any one place.
+        """
+        found = self.fresh_reach()
+        pool = [s for s in self.servers()
+                if s.provider in providers and s.file not in skip]
+        # Taken somewhere within the last ten minutes, by these very
+        # credentials: asked again, that is eight more sign-ins to learn it.
+        if pool and all(self._still(self.taken_at, self.auth_file_for(s))
+                        for s in pool):
+            return True
+        pool.sort(key=lambda s: (0 if (found.get(s.file) or {}).get('ok')
+                                 else 1 if s.file not in found else 2))
+        seen, picked = set(), []
+        for s in pool:
+            if s.country in seen:
+                continue
+            seen.add(s.country)
+            picked.append(s)
+            if len(picked) >= sample:
+                break
+        if not picked:
+            return None
+        try:
+            picked, creds = self.with_credentials(picked)
+        except RuntimeError:
+            return None
+        learned = {}
+        ex = cf.ThreadPoolExecutor(max_workers=width)
+        try:
+            futures = {ex.submit(self.ask_exit, s, creds, timeout): s
+                       for s in picked}
+            for fut in cf.as_completed(futures):
+                s = futures[fut]
+                try:
+                    took = fut.result()[0]
+                except Exception as e:
+                    if REFUSED in str(e):
+                        learned[s.file] = {'ok': False,
+                                           'why': str(e).strip()[:60]}
+                else:
+                    learned[s.file] = {'ok': True, 'why': '',
+                                       'opened': round(took, 3)}
+                    self._keep(self.taken_at, self.auth_file_for(s))
+                    return True
+                if self.cancelled.is_set():
+                    return None
+            return False
+        finally:
+            for f in futures:
+                f.cancel()
+            ex.shutdown(wait=False, cancel_futures=True)
+            self._learn(learned)
+
+    def _learn(self, learned):
+        """What a connect found out, written into the test results.
+
+        Merged into what is there rather than replacing it, so an exit's
+        ping from the last test keeps its place beside the newer verdict."""
+        if not learned:
+            return
+        try:
+            found = self.reach()
+            now = int(time.time())
+            for name, rec in learned.items():
+                found[name] = dict(found.get(name) or {}, **rec, at=now)
+            self._save_reach(found)
+        except Exception:
+            pass
 
     # -- holding it --------------------------------------------------------
 
@@ -1314,7 +1880,7 @@ class Engine:
         otherwise the loopback and nothing else."""
         return paths.LAN_HOST if self.lan_share else paths.LOOPBACK_HOST
 
-    def _spawn(self, ip, host, auth_file=None, tunnel=None):
+    def _spawn(self, ip, host, auth_file=None):
         """The proxy runs as its own process, exactly as `--detach` starts
         it. Keeping it out of this one means a wedged connection cannot take
         the window down with it, and the window closing does not have to be
@@ -1327,8 +1893,8 @@ class Engine:
         out_path = os.path.join(paths.STATE_DIR, f'proxy-{self.port}.out')
         os.makedirs(paths.STATE_DIR, exist_ok=True)
         argv = paths.worker_argv(ip, host, self.port,
-                                 auth_file or self.auth_file, tunnel,
-                                 listen=self.listen_host())
+                                 auth_file or self.auth_file,
+                                 listen=self.listen_host(), via=self.via)
         flags = 0x08 | 0x200 if os.name == 'nt' else 0   # DETACHED, NEW_GROUP
         with open(out_path, 'w', encoding='utf-8') as out:
             return subprocess.Popen(
@@ -1396,31 +1962,6 @@ class Engine:
             # holding the word "connected" back for it made every connect a
             # second slower than it had to be. The caller confirms
             # afterwards and fills the address in when it arrives.
-            return self.status()
-
-    def connect_tunnel(self, address, label, progress):
-        """Come up on a tunnel whose local end is already listening.
-
-        The half of connect() that chooses an exit has nothing to do here:
-        the tunnel is already abroad, and which address the far end leaves by
-        is its business, not ours. What is left is the same in both - spawn
-        the worker, wait for it to listen, point the machine at it - so the
-        window, the meter and the host list cannot tell the difference.
-        """
-        with self.lock:
-            self.disconnect(quiet=True)
-            progress({'phase': 'starting', 'country': label, 'city': ''})
-
-            child, out_path = self._spawn(None, None, tunnel=address)
-            self._wait_listening(child, out_path)
-            self.child = child
-
-            self._engage(progress, watch=child.pid)
-
-            self.exit_info = {'ip': address, 'host': '', 'country': label,
-                              'city': '', 'answered': 0.0,
-                              'pid': child.pid, 'since': time.time(),
-                              'tunnel': True}
             return self.status()
 
     def disconnect(self, quiet=False):
@@ -1506,9 +2047,12 @@ class Engine:
         if adapter:
             if progress:
                 progress({'phase': 'adapter'})
+            # The person's own proxy, when the exit is reached through it,
+            # carries the tunnel as much as gost does.
+            carrier = program_on(self.via[1]) if self.via else None
             self.tun.start(self.port, keep=[keep] if keep else [],
                            watch=watch, own=[sys.executable],
-                           carriers=[paths.gost_exe()],
+                           carriers=[carrier] if carrier else [],
                            split_rules=split.rules(self.split))
         else:
             if progress:
@@ -1647,15 +2191,12 @@ class Engine:
 
             info = self.exit_info or {'ip': rec['ip'], 'host': rec['name']}
             self.disconnect(quiet=True)
-            if info.get('tunnel'):
-                child, out_path = self._spawn(None, None, tunnel=info['ip'])
-            else:
-                # A Windscribe exit opens with its own credential; the one
-                # that was raced for decides, as it did the first time.
-                auth = (windscribe.AUTH_FILE
-                        if info.get('provider') == accounts.WINDSCRIBE
-                        else None)
-                child, out_path = self._spawn(info['ip'], info['host'], auth)
+            # A Windscribe exit opens with its own credential; the one that
+            # was raced for decides, as it did the first time.
+            auth = (windscribe.AUTH_FILE
+                    if info.get('provider') == accounts.WINDSCRIBE
+                    else None)
+            child, out_path = self._spawn(info['ip'], info['host'], auth)
             self._wait_listening(child, out_path)
             self.child = child
             self._engage(keep=None if info.get('tunnel') else info.get('ip'),

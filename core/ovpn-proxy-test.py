@@ -41,7 +41,7 @@ bodies = []
 
 #--------------------------------------------------------------------- fakes
 
-def upstream_conn(conn, refuse_connect=False, dawdle=0):
+def upstream_conn(conn, refuse_connect=False, dawdle=0, stingy=None):
     """A proxy that authenticates every request, like every real one."""
     buf = b''
     while True:
@@ -66,6 +66,14 @@ def upstream_conn(conn, refuse_connect=False, dawdle=0):
                 continue
 
             if line.startswith('CONNECT'):
+                # An exit that took the account and then, for a while, turns
+                # CONNECTs away with 407 - what two Windscribe exits did.
+                if stingy and stingy['n'] > 0:
+                    stingy['n'] -= 1
+                    conn.sendall(b'HTTP/1.1 407 Proxy Authentication Required\r\n'
+                                 b'Content-Length: 0\r\n\r\n')
+                    conn.close()
+                    return
                 if refuse_connect:
                     conn.sendall(b'HTTP/1.1 403 Forbidden\r\n'
                                  b'Content-Length: 0\r\n\r\n')
@@ -142,7 +150,7 @@ def upstream_conn(conn, refuse_connect=False, dawdle=0):
     conn.close()
 
 
-def start_upstream(refuse_connect=False, dawdle=0):
+def start_upstream(refuse_connect=False, dawdle=0, stingy=None):
     s = socket.socket()
     s.bind(('127.0.0.1', 0))
     s.listen(8)
@@ -151,7 +159,7 @@ def start_upstream(refuse_connect=False, dawdle=0):
         while True:
             conn, _ = s.accept()
             threading.Thread(target=upstream_conn,
-                             args=(conn, refuse_connect, dawdle),
+                             args=(conn, refuse_connect, dawdle, stingy),
                              daemon=True).start()
     threading.Thread(target=loop, daemon=True).start()
     return s.getsockname()[1]
@@ -297,6 +305,29 @@ def test_connect_refused():
     time.sleep(0.3)
     check('the refusal is passed on rather than swallowed',
           first_line(c.recv(4096)), 'HTTP/1.1 403 Forbidden')
+    c.close()
+
+
+def test_connect_407():
+    print('\nCONNECT an exit turns away mid-session with 407')
+    port = start_proxy(start_upstream(stingy={'n': 1}))
+    c = socket.create_connection(('127.0.0.1', port), timeout=5)
+    c.settimeout(5)
+    c.sendall(b'CONNECT example.com:443 HTTP/1.1\r\n'
+              b'Host: example.com:443\r\n\r\n')
+    time.sleep(0.4)
+    check('one 407 is asked again, and the second answer goes through',
+          first_line(c.recv(4096)), 'HTTP/1.1 200 Connection established')
+    c.close()
+
+    port = start_proxy(start_upstream(stingy={'n': 9}))
+    c = socket.create_connection(('127.0.0.1', port), timeout=5)
+    c.settimeout(5)
+    c.sendall(b'CONNECT example.com:443 HTTP/1.1\r\n'
+              b'Host: example.com:443\r\n\r\n')
+    time.sleep(0.4)
+    check('a 407 that stays is a 502 to the browser, never a password prompt',
+          first_line(c.recv(4096)), 'HTTP/1.1 502 Bad Gateway')
     c.close()
 
 
@@ -508,11 +539,87 @@ def test_ledger():
     check('and goes when the proxy does', px.read_hosts(port), None)
 
 
+def test_via():
+    """--via: the exit is reached through somebody's own HTTP proxy.
+
+    A fake proxy that answers CONNECT and then echoes, and one that wants a
+    password. What is asserted is what the exit-facing code sees: a socket
+    already past the proxy's `200`, with nothing of the head left in it.
+    """
+    print('\nreaching the exit through a proxy of your own')
+    seen = []
+
+    def serve(answer):
+        srv = socket.socket()
+        srv.bind(('127.0.0.1', 0))
+        srv.listen(4)
+
+        def run():
+            while True:
+                try:
+                    conn, _ = srv.accept()
+                except OSError:
+                    return
+                head = b''
+                while b'\r\n\r\n' not in head:
+                    chunk = conn.recv(1)
+                    if not chunk:
+                        break
+                    head += chunk
+                seen.append(head.split(b'\r\n', 1)[0].decode())
+                conn.sendall(answer)
+                if answer.startswith(b'HTTP/1.1 200'):
+                    data = conn.recv(100)
+                    conn.sendall(b'echo:' + data)
+                conn.close()
+        threading.Thread(target=run, daemon=True).start()
+        return srv
+
+    good = serve(b'HTTP/1.1 200 Connection established\r\n\r\n')
+    shut = serve(b'HTTP/1.1 407 Proxy Authentication Required\r\n\r\n')
+    try:
+        px.VIA = good.getsockname()
+        sock = px.dial('203.0.113.7', 443, 5)
+        sock.sendall(b'hello')
+        check('it asks the proxy for the exit', seen[-1],
+              'CONNECT 203.0.113.7:443 HTTP/1.1')
+        check('and hands back the pipe past the 200', sock.recv(100),
+              b'echo:hello')
+        sock.close()
+
+        px.VIA = shut.getsockname()
+        try:
+            px.dial('203.0.113.7', 443, 5)
+            said = None
+        except OSError as e:
+            said = str(e)
+        check('a 407 says the proxy wants a password',
+              bool(said and 'wants a password' in said), True)
+
+        free = socket.socket()
+        free.bind(('127.0.0.1', 0))
+        nobody = free.getsockname()
+        free.close()
+        px.VIA = nobody
+        try:
+            px.dial('203.0.113.7', 443, 2)
+            said = None
+        except OSError as e:
+            said = str(e)
+        check('nothing listening says so',
+              bool(said and 'not answering' in said), True)
+    finally:
+        px.VIA = None
+        good.close()
+        shut.close()
+
+
 def main():
     for test in (test_keepalive, test_body, test_pipelining, test_connect,
-                 test_connect_refused, test_long_poll, test_dead_exit,
+                 test_connect_refused, test_connect_407, test_long_poll,
+                 test_dead_exit,
                  test_chunked, test_socks5, test_socks5_refused, test_meter,
-                 test_ledger):
+                 test_ledger, test_via):
         test()
     print()
     if failed:

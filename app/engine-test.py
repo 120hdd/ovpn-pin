@@ -225,6 +225,249 @@ def test_two_folders():
               next(s for s in e.servers() if s.file == one).path.startswith(a))
 
 
+def test_city_names_from_notes():
+    section('a city the table does not know')
+    import json
+    import surfshark as ss
+    with tempfile.TemporaryDirectory() as tmp:
+        sur = 'ar-xyz.prod.surfshark.com_tcp_1.2.3.4.ovpn'
+        win = 'ar-qqq' + ws.MARK + 'ar-001.totallyacdn.com_1.2.3.5.ovpn'
+        for name in (sur, win):
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write('# h -> 1.2.3.4\nclient\nremote 1.2.3.4 443\n')
+        smeta = os.path.join(tmp, 'ss.json')
+        wmeta = os.path.join(tmp, 'ws.json')
+        with open(smeta, 'w', encoding='utf-8') as f:
+            json.dump({'servers': {'ar-xyz.prod.surfshark.com':
+                                   {'place': 'Testopolis'}}}, f)
+        # Windscribe names a different server in that city, not this one.
+        with open(wmeta, 'w', encoding='utf-8') as f:
+            json.dump({'ar-qqq' + ws.MARK + 'ar-009.totallyacdn.com':
+                       {'city': 'Testopolis'}}, f)
+        old = ss.META_PATH, ws.META_PATH
+        ss.META_PATH, ws.META_PATH = smeta, wmeta
+        engine._PLACES['stamp'] = None
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            got = {s.provider: e.city_of(s) for s in e.servers()}
+            check("Surfshark's own notes name its city",
+                  got.get('surfshark') == ('testopolis', 'Testopolis'), str(got))
+            check("Windscribe's name borrowed from a server in the same city",
+                  got.get('windscribe') == ('testopolis', 'Testopolis'), str(got))
+            check('so the two are one city',
+                  len(e.candidates('ar', city='testopolis')) == 2)
+            check('a pick saved under the old code finds the whole city',
+                  len(e.candidates('ar', city='xyz')) == 2)
+            check('and is told the key to move to',
+                  e.renamed_cities().get(('ar', 'xyz')) == 'testopolis')
+            # 2026-11-14 16:53: Surfshark off while its account was being
+            # replaced, a pick saved under Surfshark's code - "no-servers",
+            # with Windscribe's half of the city sitting right there.
+            e.providers = {'windscribe'}
+            check("with that code's provider off, the other's half is found",
+                  len(e.candidates('ar', city='xyz')) == 1)
+            check('and the code is still read, with its provider off',
+                  e.renamed_cities().get(('ar', 'xyz')) == 'testopolis')
+            e.providers = {'surfshark'}
+            os.remove(os.path.join(tmp, sur))
+            check('a place only a switched-off provider has says so',
+                  e.why_none('ar', city='testopolis') == 'provider-off: windscribe',
+                  e.why_none('ar', city='testopolis'))
+            check('and a place nobody has is still no-servers',
+                  e.why_none('zz') == 'no-servers')
+        finally:
+            ss.META_PATH, ws.META_PATH = old
+            engine._PLACES['stamp'] = None
+
+
+def test_one_city_two_names():
+    section('one city the providers name differently')
+
+    class S:
+        def __init__(self, file, provider, city):
+            self.file, self.provider, self.city = file, provider, city
+    a = engine.place_of(S('in-del.prod.surfshark.com_tcp_1.2.3.4.ovpn',
+                          'surfshark', 'del'), {'city': 'Delhi'})
+    b = engine.place_of(S('in-del.ws.in-001.totallyacdn.com_1.2.3.5.ovpn',
+                          'windscribe', 'del'), {'city': 'New Delhi'})
+    check('New Delhi and Delhi are one city', a == b == 'Delhi', f'{a} / {b}')
+
+
+def test_old_failures_forgotten():
+    section('failures that stopped being true')
+    import json
+    with tempfile.TemporaryDirectory() as tmp:
+        auth = os.path.join(tmp, 'auth')
+        with open(auth, 'w', encoding='utf-8') as f:
+            f.write('u\np\n')
+        now = time.time()
+        os.utime(auth, (now - 3600, now - 3600))   # account changed an hour ago
+        found = {
+            'a.ovpn': {'ok': False, 'why': engine.REFUSED, 'at': now - 7200},
+            'b.ovpn': {'ok': False, 'why': engine.REFUSED, 'at': now - 60},
+            'c.ovpn': {'ok': False, 'why': 'timed out', 'at': now - 8 * 86400},
+            'd.ovpn': {'ok': False, 'why': 'timed out', 'at': now - 86400},
+            'e.ovpn': {'ok': True, 'ms': 90, 'at': now - 30 * 86400},
+        }
+        path = os.path.join(tmp, 'reach.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(found, f)
+        old = engine.REACH_PATH
+        engine.REACH_PATH = path
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp, auth_file=auth)
+            got = e.fresh_reach()
+            check("a refusal of the account before it changed is dropped",
+                  'a.ovpn' not in got)
+            check('a refusal of the account in use now stays', 'b.ovpn' in got)
+            check('a failure older than a week is dropped', 'c.ovpn' not in got)
+            check('a recent failure stays', 'd.ovpn' in got)
+            check('an old success stays', 'e.ovpn' in got)
+            check('and the file itself is untouched', len(e.reach()) == 5)
+        finally:
+            engine.REACH_PATH = old
+
+
+def test_race_says_why_and_learns():
+    section('a connect that finds nothing says why, and keeps what it found')
+    names = [f'tr-ist.prod.surfshark.com_tcp_1.2.3.{i}.ovpn' for i in range(4)]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in names:
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write('# h -> 1.2.3.4\nclient\nremote 1.2.3.4 443\n')
+        old = engine.REACH_PATH
+        engine.REACH_PATH = os.path.join(tmp, 'reach.json')
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            e.with_credentials = lambda pool: (pool, {})
+            said = {names[0]: 'timed out', names[1]: 'timed out',
+                    names[2]: 'filtered here - TCP answers, TLS gets nothing back',
+                    names[3]: 'timed out'}
+
+            def nobody(s, creds, timeout=6):
+                raise OSError(said[s.file])
+            e.ask_exit = nobody
+            try:
+                e.find_exit('tr', lambda p: None)
+                got = ''
+            except RuntimeError as err:
+                got = str(err)
+            check('every failure counted by kind',
+                  got == 'all-refused: 3 timed out, 1 filtered', got)
+            kept = e.reach()
+            check('filtering is kept for the list', kept.get(names[2], {}).get('ok') is False)
+            check('a timeout in the race is not', names[0] not in kept)
+
+            def one(s, creds, timeout=6):
+                if s.file == names[2]:
+                    return 0.4, '1.2.3.2', 'h'
+                raise OSError('timed out')
+            e.ask_exit = one
+            e.find_exit('tr', lambda p: None)
+            rec = e.reach().get(names[2], {})
+            check('the winner is kept as answering, its old reason gone',
+                  rec.get('ok') is True and not rec.get('why'), str(rec))
+        finally:
+            engine.REACH_PATH = old
+
+
+def test_place_is_not_the_account():
+    section('every server in one place refusing the account')
+    here = [f'ar-bua.prod.surfshark.com_tcp_1.2.3.{i}.ovpn' for i in range(5)]
+    there = ['de-fra.prod.surfshark.com_tcp_5.6.7.8.ovpn',
+             'nl-ams.prod.surfshark.com_tcp_5.6.7.9.ovpn']
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in here + there:
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write('# h -> 1.2.3.4\nclient\nremote 1.2.3.4 443\n')
+        old = engine.REACH_PATH
+        engine.REACH_PATH = os.path.join(tmp, 'reach.json')
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            e.with_credentials = lambda pool: (pool, {})
+
+            def only_there(s, creds, timeout=6):
+                if s.file == there[1]:
+                    return 0.5, '5.6.7.9', 'h'
+                raise OSError(engine.REFUSED)
+            e.ask_exit = only_there
+            try:
+                e.find_exit('ar', lambda p: None, city='bua')
+                got = ''
+            except RuntimeError as err:
+                got = str(err)
+            check('another country taking it makes it the place, not the account',
+                  got.startswith('place-refused: 5 of 5'), got)
+
+            # Taken elsewhere is remembered for ten minutes; this is a
+            # different moment.
+            e.taken_at = {}
+
+            asked = []
+
+            def nobody(s, creds, timeout=6):
+                asked.append(s.file)
+                raise OSError(engine.REFUSED)
+            e.ask_exit = nobody
+            try:
+                e.find_exit('ar', lambda p: None, city='bua')
+                got = ''
+            except RuntimeError as err:
+                got = str(err)
+            check('nobody anywhere taking it is still the account',
+                  got.startswith('credentials-refused: 5 of 5'), got)
+
+            # And then it is left alone: a second press asks nobody.
+            asked.clear()
+            try:
+                e.find_exit('ar', lambda p: None, city='bua')
+                got = ''
+            except RuntimeError as err:
+                got = str(err)
+            check('pressed again, a turned-away account signs in nowhere',
+                  not asked and 'left alone' in got, f'{len(asked)} asked: {got}')
+            check('and the spare-account switch still sees it as refused',
+                  got.startswith('credentials-refused') and bool(e.refused_by))
+        finally:
+            engine.REACH_PATH = old
+
+
+def test_signin_budget():
+    section('sign-ins to a provider are rationed')
+    b = engine.SignInBudget(burst=3, every=0.2)
+    t0 = time.monotonic()
+    for _ in range(3):
+        b.take('a')
+    quick = time.monotonic() - t0
+    b.take('a')
+    slow = time.monotonic() - t0
+    check('the burst goes at once', quick < 0.05, f'{quick:.3f}s')
+    check('past it, each waits its turn', 0.15 < slow < 0.6, f'{slow:.3f}s')
+    check('another account has its own', (lambda t: (b.take('b'),
+          time.monotonic() - t)[1])(time.monotonic()) < 0.05)
+    import threading as _t
+    stop = _t.Event()
+    stop.set()
+    for _ in range(5):
+        b.take('c')
+    check('a cancelled wait gives up', b.take('c', stop) is False)
+
+    section('a turned-away account stays held when the spare is tried')
+    with tempfile.TemporaryDirectory() as tmp:
+        auth = os.path.join(tmp, 'auth')
+
+        def put(text):
+            with open(auth, 'w', encoding='utf-8') as f:
+                f.write(text)
+        e = engine.Engine(_NoProxy(), folder=tmp, auth_file=auth)
+        put('first\npw\n')
+        e._keep(e.turned_away, auth)
+        put('spare\npw\n')
+        check('the spare is not held for the first one', not e._still(e.turned_away, auth))
+        put('first\npw\n')
+        check('back to the first, it is still held', e._still(e.turned_away, auth))
+
+
 def main():
     print(__doc__.strip().splitlines()[0])
     test_alive()
@@ -232,6 +475,12 @@ def main():
     test_missing_credential_is_quiet()
     test_provider_routing()
     test_two_folders()
+    test_city_names_from_notes()
+    test_one_city_two_names()
+    test_old_failures_forgotten()
+    test_race_says_why_and_learns()
+    test_place_is_not_the_account()
+    test_signin_budget()
     print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
     for name in FAIL:
         print(f'  failed: {name}')

@@ -226,21 +226,10 @@ TIME_PREFIX = re.compile(r'^\d{1,3}(?:\.\d+)?s-')
 
 SCOPES = ('all', 'location', 'company-location', 'company')
 
-# Which leg gets timed. Not three flavours of one measurement: dialled from
-# here, an exit is being asked whether it answers *this* line, and traffic
-# has not left that way since the tunnel went in. The two disagree in
-# practice - the same exit refused six uploads straight from this line in the
-# minute it carried them at 1.2-1.8 MB/s through the server.
-ROUTES = ('provider', 'server', 'server+exit')
+# Which leg gets timed: straight at the exit, from this line. (Routes through
+# a server of the user's own went with that feature.)
+ROUTES = ('provider',)
 
-# Seconds a tunnel-route row costs: the exit is set on the server, then the
-# trace is fetched, then each named site. Measured at about two seconds for
-# the pair and a second a site, sequential because the server holds one exit
-# chain. Against the provider route's quarter-minute per server, which is
-# what dialling OpenVPN costs whatever else is true.
-TUNNEL_SECONDS = 2.0
-TUNNEL_SITE_SECONDS = 1.0
-TUNNEL_TIMEOUT = 20
 
 
 def owners_path():
@@ -421,11 +410,6 @@ def estimate_minutes(count, sites=0, through='provider'):
     costs; SECONDS_PER_SITE is deliberately generous, because an estimate that
     runs over is worse than one that comes in early.
     """
-    if through != 'provider':
-        # No tunnel to raise and none to take down: what a row costs here is
-        # one request to set the exit and one or two to measure it.
-        each = (TUNNEL_SECONDS + sites * TUNNEL_SITE_SECONDS) / 60
-        return max(1, math.ceil((1 if through == 'server' else count) * each))
     each = MINUTES_EACH + sites * (SECONDS_PER_SITE / 60)
     return max(1, math.ceil(count * each))
 
@@ -616,8 +600,6 @@ class Sweep:
         """
         folder = folder or engine.folder
         out = []
-        if through != 'provider':
-            return self._tunnel_blockers(folder, through)
         if os.name != 'nt':
             out.append({'kind': 'windows',
                         'say': 'This test only runs on Windows.'})
@@ -656,42 +638,6 @@ class Sweep:
                                    f'off as dead.'})
         return out
 
-    def _tunnel_blockers(self, folder, through):
-        """What would stop a run through the tunnel.
-
-        A shorter list than the other route's, and that is the point of it:
-        nothing is elevated, no driver is involved, no adapter is taken over,
-        and another VPN holding the default route does not matter because the
-        exit is reached through a socket on this machine. What is needed is
-        a tunnel that exists and a client that is up.
-        """
-        import engine as engine_mod                      # noqa: E402
-        px = engine_mod.px
-        out = []
-        try:
-            px.tunnel_settings()
-        except SystemExit:
-            out.append({'kind': 'no-tunnel',
-                        'say': 'No tunnel is set up, and this route measures '
-                               'what happens on the far side of one. Fill in '
-                               'the domain and the two passwords above.'})
-            return out
-        if not px.tunnel_listening('single' if through == 'server' else 'multi'):
-            out.append({'kind': 'tunnel-down',
-                        'say': 'The tunnel client is not running. Press Test '
-                               'in the tunnel pane above - it starts it and '
-                               'says whether the far end answers.'})
-        if through != 'server' and not configs_in(folder):
-            out.append({'kind': 'no-configs',
-                        'say': 'No .ovpn files in that folder, so there is '
-                               'nothing to test.'})
-        if not os.path.isfile(paths.AUTH_FILE):
-            out.append({'kind': 'no-auth',
-                        'say': 'No provider credentials on file. The server '
-                               'signs in to each exit with them on your '
-                               'behalf, so it cannot do it without them.'})
-        return out
-
     def plan(self, engine, folder=None, sites=None, scope='all', chosen=None,
              first=0, ask_windows=True, through='provider'):
         folder = folder or engine.folder
@@ -716,9 +662,8 @@ class Sweep:
                 # What each route would cost, for the same reason the scope
                 # counts are here: the price of the other choice belongs next
                 # to the choice and not one click behind it.
-                'routeMinutes': {r: estimate_minutes(
-                    1 if r == 'server' else count, len(named), r)
-                    for r in ROUTES},
+                'routeMinutes': {r: estimate_minutes(count, len(named), r)
+                                 for r in ROUTES},
                 'siteTestDir': sitetest_dir(),
                 'siteFolders': site_folders(),
                 'scope': scope if scope in SCOPES else 'all',
@@ -751,11 +696,7 @@ class Sweep:
 
             named = clean_sites(sites)
             chosen = list(chosen or [])
-            # One row, and it is the server: there is nothing in the folder
-            # to iterate, because the folder is full of exits and this route
-            # does not go out at one.
-            total = (1 if through == 'server'
-                     else selection(folder, scope, chosen, first))
+            total = selection(folder, scope, chosen, first)
             if not total:
                 return {'ok': False,
                         'error': 'Those choices leave no servers to test.'}
@@ -767,17 +708,16 @@ class Sweep:
             self.into = engine.folder
             self.sites = named
             # The stop file is how the elevated run is asked to stop and it
-            # is checked by the tunnel run too. Left behind by a cancelled
+            # Left behind by a cancelled
             # run, it would stop the next one before its first row.
             try:
                 os.remove(self._stop_path())
             except OSError:
                 pass
             self.thread = threading.Thread(
-                target=self._run if through == 'provider' else self._run_tunnel,
+                target=self._run,
                 args=(folder, engine.folder, total, named, scope, chosen,
-                      first, emit) + ((through,) if through != 'provider'
-                                      else ()),
+                      first, emit),
                 daemon=True)
             self.thread.start()
         return {'ok': True, 'count': total, 'sites': named, 'route': through,
@@ -903,87 +843,6 @@ class Sweep:
             return
 
         self._read_along(total, emit)
-
-    def _run_tunnel(self, folder, into, total, sites, scope, chosen, first,
-                    emit, through):
-        """The same table, measured through the tunnel instead of by dialling.
-
-        Nothing is elevated, nothing is connected and nothing goes down: the
-        exits are reached through the local end of the tunnel, which is a
-        socket on this machine. So this is an ordinary thread rather than an
-        elevated PowerShell being read through its own log file, and it stops
-        when it is asked to stop rather than when the file appears.
-
-        One at a time, and not as a limitation of the code. The server holds
-        a single exit chain, so two measurements at once would each be
-        reading the exit the other had just set.
-        """
-        import engine as engine_mod                      # noqa: E402
-        px = engine_mod.px
-        try:
-            saved = px.tunnel_settings()
-        except SystemExit:
-            self._finish(emit, error='This machine has not been told where '
-                                     'your tunnel is. Fill the domain and the '
-                                     'passwords in above.')
-            return
-
-        mode = 'single' if through == 'server' else 'multi'
-        if not px.tunnel_listening(mode):
-            self._finish(emit, error='The tunnel client is not running, and '
-                                     'this route measures what happens on the '
-                                     'far side of it. Test it above first.')
-            return
-
-        auth = px.read_auth(paths.AUTH_FILE)
-        names = ([None] if through == 'server'
-                 else selected_names(folder, scope, chosen, first))
-        done = 0
-        for name in names:
-            if os.path.isfile(self._stop_path()):
-                self._finish(emit, cancelled=True)
-                return
-            done += 1
-            self.progress = {'done': done, 'total': len(names),
-                             'name': name or 'your server', 'ip': ''}
-            emit({'phase': 'testing', **self.progress})
-            try:
-                row = px.sweep_one(
-                    os.path.join(folder, name) if name else None,
-                    auth, sites, TUNNEL_TIMEOUT, False, None, through, saved)
-            except Exception as e:                       # noqa: BLE001
-                row = {'name': name or 'your server', 'verdict': str(e)[:60],
-                       'ttfb': None, 'exit': '', 'sites': {}}
-            self._tunnel_result(emit, row, folder, into, sites)
-        self._finish(emit)
-
-    def _tunnel_result(self, emit, row, folder, into, sites):
-        """One measured exit, filed where the other engine files them.
-
-        The window and the folders have to look the same whichever route
-        took the measurement. What differs is which leg was timed, and that
-        belongs in the number rather than in where the file went.
-        """
-        good = row.get('verdict') == 'ok'
-        served = [s for s, v in row.get('sites', {}).items() if v == 'ok']
-        kept = None
-        if good and len(served) == len(sites) and row.get('name'):
-            kept = self._keep(folder, row, into)
-            for host in served:
-                self._keep(folder, row,
-                           os.path.join(sitetest_dir(), name_tag(host)))
-        said = row.get('verdict') or ''
-        outcome = ('up' if good
-                   else 'noconnect' if 'no proxy' in said
-                   else 'unreachable')
-        entry = {'name': row.get('name') or 'your server', 'outcome': outcome,
-                 'seconds': row.get('ttfb'), 'kept': kept,
-                 'detail': None if good else said,
-                 'verdict': said, 'exit': row.get('exit'),
-                 'sites': [{'host': h, 'served': v == 'ok'}
-                           for h, v in row.get('sites', {}).items()]}
-        self.results.append(entry)
-        emit({'phase': 'result', **entry})
 
     def _keep(self, folder, row, into):
         """Copy the config in under its measured time, named the way the

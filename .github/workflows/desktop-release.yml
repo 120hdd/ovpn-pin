@@ -86,10 +86,8 @@ jobs:
             'app/pin-test.py',
             'app/sweep-test.py',
             'app/tun-test.py',
-            'app/key-test.py',
             'app/split-test.py',
-            'app/share-test.py',
-            'app/export-test.py',
+            'app/connect-test.py',
             'core/ovpn-proxy-test.py'
           )
           foreach ($test in $tests) {

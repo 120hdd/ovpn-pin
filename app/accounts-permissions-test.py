@@ -81,6 +81,35 @@ def test_locked_roster():
                 os.environ['USERNAME'] = old_username
 
 
+def test_health():
+    """What the servers said about an account is kept with it, shown in the
+    listing, and not rewritten on every connect."""
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Path(tmp) / 'accounts.json'
+        store.write_text(json.dumps({
+            'accounts': [{'id': 'a1', 'provider': 'surfshark',
+                          'label': 'One', 'username': 'one'}],
+            'active': {'surfshark': 'a1'},
+        }), encoding='utf-8')
+        old_store = accounts.STORE
+        accounts.STORE = str(store)
+        try:
+            accounts.mark_health('a1', 'refused')
+            got = accounts.listing()[0]['health']
+            assert got and got['state'] == 'refused', got
+            stamp = store.stat().st_mtime_ns
+            accounts.mark_health('a1', 'refused')
+            assert store.stat().st_mtime_ns == stamp, 'rewritten for nothing'
+            accounts.mark_health('a1', 'ok')
+            assert accounts.listing()[0]['health']['state'] == 'ok'
+            accounts.mark_health('a1', 'bogus')
+            assert accounts.listing()[0]['health']['state'] == 'ok'
+        finally:
+            accounts.STORE = old_store
+
+
 if __name__ == '__main__':
     test_locked_roster()
     print('ok test_locked_roster')
+    test_health()
+    print('ok test_health')

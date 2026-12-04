@@ -67,3 +67,6 @@ tunnel/gost
 tunnel/sing-box.exe
 tunnel/sing-box
 tunnel/sing-box-LICENSE.txt
+
+# The demo copy's own data folder (python app/main.py --demo).
+.demo/

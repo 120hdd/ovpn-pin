@@ -194,6 +194,56 @@ for typed, want in [(4, 4), ('2', 2), (0, 1), (99, 32), (None, 4), ('x', 4)]:
     check(f'addresses per config {typed!r}', pin.clean_max_ips(typed), want)
 
 
+#------------------------------------------------- Windows' proxy, as written
+
+print()
+print("Windows' ProxyServer value, read")
+
+for typed, want in [('127.0.0.1:10809', ('127.0.0.1', 10809)),
+                    ('http://127.0.0.1:7890', ('127.0.0.1', 7890)),
+                    ('http=1.2.3.4:80;https=127.0.0.1:2080',
+                     ('127.0.0.1', 2080)),
+                    (':8080', ('127.0.0.1', 8080)),
+                    ('nonsense', None), ('', None), (None, None)]:
+    check(f'ProxyServer {typed!r}', pin.parse_proxy_server(typed), want)
+
+
+#-------------------------------------------- which way the app's fetches go
+
+print()
+print("the app's own requests: the route chosen goes first")
+
+import urllib.request  # noqa: E402
+import upstream  # noqa: E402
+
+real = urllib.request.getproxies
+try:
+    urllib.request.getproxies = lambda: {'https': 'http://127.0.0.1:10809'}
+    upstream.choose('system')
+    check('System: the system proxy, then direct',
+          [l for l, _ in upstream.openers()],
+          ['via the system proxy', 'direct'])
+    upstream.choose('proxy', 2080)
+    check('Proxy: that port, then the others',
+          [l for l, _ in upstream.openers()],
+          ['via 127.0.0.1:2080', 'via the system proxy', 'direct'])
+    upstream.choose('proxy', 10809)
+    check('Proxy on the same port as Windows: asked once',
+          [l for l, _ in upstream.openers()],
+          ['via 127.0.0.1:10809', 'direct'])
+    upstream.choose('direct')
+    check('Direct: direct first',
+          [l for l, _ in upstream.openers()],
+          ['direct', 'via the system proxy'])
+    urllib.request.getproxies = lambda: {}
+    upstream.choose('system')
+    check('System with no proxy set: direct alone',
+          [l for l, _ in upstream.openers()], ['direct'])
+finally:
+    urllib.request.getproxies = real
+    upstream.choose('system')
+
+
 print()
 print(', '.join(failed) + ' failed' if failed else 'all pass')
 raise SystemExit(1 if failed else 0)

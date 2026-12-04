@@ -408,11 +408,14 @@ def test_accounts():
             a = accounts.put('surfshark', 'Main', 'ss_user', password='ss_pass')
             b = accounts.put('windscribe', 'Work', 'ws_user', password='ws_pass',
                              session='188:2:x', proxy=('pu', 'pp'))
-            c = accounts.put('windscribe', 'Spare', 'other', password='p2')
+            c = accounts.put('windscribe', 'Spare', 'other', password='p2',
+                             proxy=('pu2', 'pp2'))
             check('three accounts', len(accounts.listing()) == 3)
-            # Adding the third made it active; the second is not.
-            check('the newest of a provider takes over',
-                  accounts.active('windscribe')['id'] == c['id'])
+            # The first of a provider stays in use; a later one waits as a
+            # spare, to be switched to or tried when the first is refused.
+            check('a later account of a provider is a spare',
+                  accounts.active('windscribe')['id'] == b['id']
+                  and [x['id'] for x in accounts.spares('windscribe')] == [c['id']])
             check('and the other provider is untouched',
                   accounts.active('surfshark')['id'] == a['id'])
 

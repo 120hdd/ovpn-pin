@@ -132,6 +132,54 @@ def _picker(p):
     p.click('#pick', 0.8)
 
 
+def _states(p):
+    """The list with every state a country row can be in, whatever this
+    copy's own tests found.
+
+    The scenes above read the results this copy has, and those go stale: a
+    failure is forgotten after a week, and when they all had been, no row
+    said "Blocked here" and the check measured none - the line that had been
+    cut off twice was simply not on screen. So the first rows are given
+    states here: blocked by the line, turned away for the account (one
+    provider and two), partly answering.
+    """
+    p.do("""(() => {
+      const say = [
+        { tested: 'all', ok: 0, refused: 0 },
+        { tested: 'all', ok: 0, refused: 'all' },
+        { tested: 'all', ok: 0, refused: 'all', both: true },
+        { tested: 1, ok: 0, refused: 0 },
+      ];
+      state.countries.slice(0, say.length).forEach((c, i) => {
+        const s = say[i];
+        if (s.both) c.by = { surfshark: Math.ceil(c.count / 2) || 1,
+                             windscribe: Math.floor(c.count / 2) || 1 };
+        c.tested = s.tested === 'all' ? c.count : s.tested;
+        c.ok = s.ok;
+        c.refused = s.refused === 'all' ? c.tested : s.refused;
+        c.ping = null;
+      });
+      document.getElementById('list').dataset.key = '';
+      drawList('');
+      window.__states = state.countries.slice(0, say.length).map((c) => c.name);
+    })()""", 0.5)
+    # A country nothing answers sorts to the bottom, so that is where they
+    # are: brought into view, a few rows at a time as the list builds them.
+    for _ in range(20):
+        if p.ask("""(() => {
+          const rows = [...document.querySelectorAll('#list .group > .row')];
+          const hit = rows.find((r) => (window.__states || []).includes(
+            (r.querySelector('.row__name') || {}).textContent));
+          if (!hit) { const l = document.getElementById('list');
+                      l.scrollTop = l.scrollHeight; return false; }
+          hit.scrollIntoView({ block: 'start' });
+          return true;
+        })()"""):
+            break
+        time.sleep(0.25)
+    time.sleep(0.4)
+
+
 def _shut_picker(p):
     p.do("document.getElementById('picker').close()")
 
@@ -176,7 +224,7 @@ def _exits(p):
 def _sorted(p):
     """The sort strip on a choice that has no data behind it.
 
-    Two of the three sorts read a figure the list may not have - nothing has
+    One of the two sorts reads a figure the list may not have - nothing has
     a time until a test is run, and only some providers say how loaded a
     server is - so pressing them puts the note underneath into a sentence
     the other states never show. It is also the only state where the lit
@@ -191,7 +239,7 @@ def _sorted(p):
 
 
 def _unsorted(p):
-    p.do("document.querySelector('#sortBy [data-sort=\"ping\"]').click()", 0.5)
+    p.do("document.querySelector('#sortBy [data-sort=\"name\"]').click()", 0.5)
 
 
 def _prefs(p):
@@ -219,22 +267,15 @@ def _prefs_working(p):
     longer produce.
     """
     p.click('#settings', 1.0)
-    p.click('.menu__row[data-goto="connection"]', 0.5)
-    p.do("document.getElementById('prefsBody').scrollTop = 720", 0.2)
-    p.do("busy(document.getElementById('tunnelTest'), true);"
-         "said(document.getElementById('tunnelSaid'),"
-         "     'Starting the client and asking the server…', 'work');"
-         "var pill = document.getElementById('tunnelPill');"
-         "pill.dataset.state = 'work'; pill.textContent = 'asking'", 0.5)
+    p.click('.menu__row[data-goto="servers"]', 0.5)
+    p.do("busy(document.getElementById('pinGo'), true);"
+         "said(document.getElementById('pinSaid'),"
+         "     'Looking the names up over DoH…', 'work')", 0.5)
 
 
 def _shut_prefs_working(p):
-    p.do("busy(document.getElementById('tunnelTest'), false);"
-         "said(document.getElementById('tunnelSaid'), '');"
-         # Put the pill back from where it came, rather than from a guess:
-         # paintTunnel on an empty object would leave it reading "no client"
-         # for every state after this one.
-         "if (state.tunnel) paintTunnel(state.tunnel);"
+    p.do("busy(document.getElementById('pinGo'), false);"
+         "said(document.getElementById('pinSaid'), '');"
          "showScreen(null);"
          "document.getElementById('prefs').close()")
 
@@ -354,6 +395,7 @@ SCENES = [
     ('picker-scrolled', lambda p: (_picker(p), _scrolled(p)),
      lambda p: (_unscroll(p), _shut_picker(p))),
     ('picker-exits', lambda p: (_picker(p), _exits(p)), _shut_picker),
+    ('picker-states', lambda p: (_picker(p), _states(p)), _shut_picker),
     ('picker-sorted', lambda p: (_picker(p), _sorted(p)),
      lambda p: (_unsorted(p), _shut_picker(p))),
     ('prefs', _prefs, _shut_prefs),

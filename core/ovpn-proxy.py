@@ -307,6 +307,63 @@ def read_auth(path):
 
 #------------------------------------------------------------------- upstream
 
+# A proxy of the person's own that every exit is reached through, as
+# (host, port), or None to dial exits straight from this line.
+#
+# For a line that blocks the exits' addresses outright but leaves a tool
+# like v2rayN working: this one then asks that one to open the road, and
+# everything above it - the TLS to the exit, the certificate check, the
+# CONNECT with the account - travels inside, end to end, exactly as it does
+# without it. The proxy in between sees a TCP stream to an address and
+# nothing more.
+#
+# HTTP CONNECT only, because that is the port every one of those tools
+# serves without a password and the one the window's port check asks.
+VIA = None
+
+
+def dial(ip, port, timeout=20, bind=None):
+    """A TCP connection to ip:port - straight, or through VIA when it is set.
+
+    Through VIA it is the proxy's own socket, past its `200`, which from here
+    on is a byte pipe to the exit: wrapped in TLS by the caller as if it had
+    been dialled directly.
+    """
+    if not VIA:
+        return socket.create_connection(
+            (ip, port), timeout=timeout,
+            source_address=(bind, 0) if bind else None)
+    where = f'{VIA[0]}:{VIA[1]}'
+    try:
+        sock = socket.create_connection(VIA, timeout=timeout)
+    except OSError as e:
+        raise OSError(f'the proxy {where} is not answering ({e})') from None
+    try:
+        sock.settimeout(timeout)
+        sock.sendall(f'CONNECT {ip}:{port} HTTP/1.1\r\n'
+                     f'Host: {ip}:{port}\r\n\r\n'.encode())
+        head = b''
+        while b'\r\n\r\n' not in head:
+            chunk = sock.recv(1)       # one byte: nothing past the head is ours
+            if not chunk:
+                raise OSError(f'the proxy {where} hung up on CONNECT')
+            head += chunk
+            if len(head) > 16384:
+                raise OSError(f'the proxy {where} answered CONNECT with '
+                              f'nothing usable')
+        line = head.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
+        code = line.split(' ')[1] if ' ' in line else '?'
+        if code == '407':
+            raise OSError(f'the proxy {where} wants a password')
+        if not code.startswith('2'):
+            raise OSError(f'the proxy {where} would not open the way: '
+                          f'{line.strip()}')
+        return sock
+    except OSError:
+        sock.close()
+        raise
+
+
 def name_matches(cert, host):
     """Hostname verification, done here because OpenSSL was not given the
     name to do it with. Same rule it would have applied: a wildcard covers
@@ -368,9 +425,7 @@ class Exit:
         self.tally = collections.Counter()
 
     def connect(self):
-        raw = socket.create_connection(
-            (self.ip, self.port), timeout=20,
-            source_address=(self.bind, 0) if self.bind else None)
+        raw = dial(self.ip, self.port, 20, self.bind)
         raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         try:
             tls = self.ctx.wrap_socket(raw)      # no server_hostname: no SNI
@@ -1850,6 +1905,13 @@ def open_tunnel(exit_, target, head=None):
     has reached the client yet, and a CONNECT that was never answered left no
     state behind to confuse. That is the same idempotent-retry rule keep-alive
     has always relied on.
+
+    And one more for a 407, on a new connection. This exit took the account
+    to be connected at all, so a refusal now is the exit having a moment
+    rather than the account being wrong: on 2026-11-12 two Windscribe exits
+    each turned away a handful of CONNECTs minutes into a session that went
+    on working. Asked again, the next one usually goes through - and a
+    refusal that is not a moment comes back the second time as well.
     """
     if head is None:
         # A tunnel's local end needs no credentials, and sending them to
@@ -1860,19 +1922,34 @@ def open_tunnel(exit_, target, head=None):
                 f'{credentials}\r\n').encode()
 
     upstream, warm = exit_.take()
-    for attempt in (1, 2):
+    again = True
+    while True:
         try:
             upstream.sendall(head)
             reply, spare = read_head(upstream, who='exit')
             if reply is None:
                 raise OSError('the exit closed the connection on CONNECT')
-            return upstream, reply, spare
         except (OSError, ssl.SSLError) as e:
             shut(upstream)
-            if attempt == 2 or not warm:
+            if not warm:
                 raise
             log('WARN', f'a connection held ready had died ({e}) - dialling')
             upstream, warm = exit_._dial(), False
+            continue
+        if again and status_of(reply) == '407':
+            again = False
+            shut(upstream)
+            log('WARN', f'the exit refused {target} with 407 mid-session'
+                        ' - asking once more on a new connection')
+            upstream, warm = exit_._dial(), False
+            continue
+        return upstream, reply, spare
+
+
+def status_of(reply):
+    """The status code of a response head, as text: '200', '407', or '?'."""
+    line = reply.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
+    return (line.split(' ') + ['?', '?'])[1]
 
 
 def serve_socks(client, exit_, quiet, note):
@@ -1974,9 +2051,27 @@ def serve_http(client, exit_, quiet, first, note):
                 pass
             client.close()
             return
+        said = reply.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
+        if status_of(reply) == '407':
+            # Never handed on as it is. A 407 to a browser is a request for
+            # the proxy's password, and it asks for one - a sign-in box for
+            # Relay, which has no password and would not know what to do
+            # with one. The exit refused twice; to the browser that is a
+            # gateway that failed, which is what it is.
+            log('FAIL', f'CONNECT {target}: the exit said {said}')
+            if not quiet:
+                print(f'  CONNECT  the exit said {said}',
+                      file=sys.stderr, flush=True)
+            try:
+                client.sendall(b'HTTP/1.1 502 Bad Gateway\r\n'
+                               b'Connection: close\r\n'
+                               b'Content-Length: 0\r\n\r\n')
+            except OSError:
+                pass
+            shut(client, upstream)
+            return
         try:
             client.sendall(reply + HEAD_END + spare)
-            said = reply.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
             if not (said.split(' ') + [''])[1].startswith('2'):
                 log('FAIL', f'CONNECT {target}: the exit said {said}')
                 if not quiet:
@@ -2836,6 +2931,8 @@ def do_detach(args, exit_):
                 '--auth', args.auth, '--warm', str(exit_.warm)]
     if exit_.bind:
         argv += ['--bind', exit_.bind]
+    if getattr(args, 'via', None):
+        argv += ['--via', args.via]
     if args.quiet:
         argv.append('--quiet')
 
@@ -4595,6 +4692,10 @@ def main():
                         'machine - the local end of a tunnel to your own server -\n'
                         'instead of dialling an exit. No certificate check and no\n'
                         'credentials: that hop does not leave the machine.')
+    p.add_argument('--via', metavar='HOST:PORT',
+                   help='reach the exit through an HTTP proxy of your own - '
+                        'v2rayN, Clash, Nekoray - for a line that blocks the '
+                        "exits' addresses. TLS to the exit stays end to end")
     p.add_argument('--auth', default=os.path.join(ROOT, '.ovpn-auth'),
                    help='file holding username and password, one per line')
     # OVPN_OUT_DIR is how the rest of the repo is told which folder to act on
@@ -4697,6 +4798,15 @@ def main():
             f'    ovpn proxy connect --port 8899  puts this one beside it')
 
     SPLIT.path = args.split
+
+    if args.via:
+        global VIA
+        vhost, _, vport = args.via.rpartition(':')
+        if not vport.isdigit():
+            die(f'{args.via!r} is not a host and port',
+                'It looks like  --via 127.0.0.1:10809  - the HTTP port of '
+                'your own proxy.')
+        VIA = (vhost or '127.0.0.1', int(vport))
 
     # A tunnel is already up and already abroad; there is no exit to choose,
     # no certificate to pin and no account to authenticate. Everything the

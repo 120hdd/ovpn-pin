@@ -40,6 +40,15 @@ else:
     DATA_DIR = os.path.dirname(APP_DIR)
     PROXY_PY = os.path.join(DATA_DIR, 'core', 'ovpn-proxy.py')
 
+# The demo copy: the same app with stand-ins for everything that leaves the
+# machine (see demo.py), and a data folder of its own so the real copy's
+# accounts and settings are never read or written by it.
+DEMO = ('--demo' in sys.argv
+        or os.path.isfile(os.path.join(APP_DIR, 'demo.flag')))
+if DEMO:
+    DATA_DIR = (os.path.join(os.path.dirname(DATA_DIR), 'RelayDemo') if FROZEN
+                else os.path.join(DATA_DIR, '.demo'))
+
 UI_DIR = os.path.join(RES_DIR, 'ui')
 ICON = os.path.join(RES_DIR, 'assets', 'app.ico')
 ICON_PNG = os.path.join(RES_DIR, 'assets', 'app.png')
@@ -49,33 +58,14 @@ STATE_DIR = os.path.join(DATA_DIR, '.state')
 AUTH_FILE = os.path.join(DATA_DIR, '.ovpn-auth')
 SAVED_PROXY = os.path.join(STATE_DIR, 'system-proxy-before.json')
 
-# The tunnel client and installer are shipped beside the exe. Its mutable
-# configuration and log live under TUNNEL_STATE, in the user's data folder.
-# PATH last, so a developer who already has one does not need a second copy.
+# sing-box ships beside the exe; from the repo it is in tunnel/. PATH last,
+# so a developer who already has one does not need a second copy.
 TUNNEL_DIR = APP_DIR if FROZEN else os.path.join(DATA_DIR, 'tunnel')
-TUNNEL_STATE = os.path.join(STATE_DIR, 'tunnel')
-
-
-INSTALLER = os.path.join(TUNNEL_DIR, 'install-server.sh')
-
-
-def gost_exe():
-    """The tunnel client binary, or None if there is not one to run."""
-    name = 'gost.exe' if os.name == 'nt' else 'gost'
-    for folder in (DATA_DIR, TUNNEL_DIR):
-        path = os.path.join(folder, name)
-        if os.path.isfile(path):
-            return path
-    for folder in os.environ.get('PATH', '').split(os.pathsep):
-        path = os.path.join(folder.strip('"'), name)
-        if os.path.isfile(path):
-            return path
-    return None
 
 
 def singbox_exe():
-    """What brings up the adapter in tunnel mode, or None. Looked for where
-    gost is, because it ships the same way: beside the exe, or in tunnel/."""
+    """What brings up the adapter in tunnel mode, or None: beside the exe,
+    or in tunnel/."""
     name = 'sing-box.exe' if os.name == 'nt' else 'sing-box'
     for folder in (DATA_DIR, TUNNEL_DIR):
         path = os.path.join(folder, name)
@@ -126,8 +116,37 @@ def prepare_data():
     if not FROZEN:
         return DATA_DIR
 
+    # Every name ever offered from the app folder, so each is offered once.
+    # "Copy what is missing" ran on every launch, and missing is also what a
+    # person makes a file by removing it: the last Surfshark account taken
+    # out deleted .ovpn-auth, and the next start put the build's copy back;
+    # a dead server set aside came back from the starters beside the exe.
+    # An install that already has its data but no ledger is an upgrade, and
+    # takes everything there now as already offered, copying nothing - its
+    # own removals stand, at the cost of starter names new in this release.
+    ledger_path = os.path.join(STATE_DIR, 'imported.json')
+    try:
+        with open(ledger_path, encoding='utf-8') as f:
+            offered = set(json.load(f))
+        upgrade = False
+    except (OSError, ValueError, TypeError):
+        offered = set()
+        upgrade = os.path.isfile(os.path.join(STATE_DIR, 'settings.json'))
+    before = set(offered)
+
     def copy_missing(source, target):
-        if not os.path.isfile(source) or os.path.exists(target):
+        if not os.path.isfile(source):
+            return False
+        key = os.path.relpath(target, DATA_DIR).replace(os.sep, '/')
+        if key in offered:
+            return False
+        offered.add(key)
+        if upgrade:
+            return False
+        return _copy_file(source, target)
+
+    def _copy_file(source, target):
+        if os.path.exists(target):
             return False
         parent = os.path.dirname(target)
         os.makedirs(parent, exist_ok=True)
@@ -250,6 +269,14 @@ def prepare_data():
                     rewrite_json(file, move_dropped)
     for name in ('servers', 'configs'):
         os.makedirs(os.path.join(DATA_DIR, name), exist_ok=True)
+    if offered != before:
+        try:
+            fd, tmp = tempfile.mkstemp(prefix='.imported-', dir=STATE_DIR)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                json.dump(sorted(offered), f)
+            os.replace(tmp, ledger_path)
+        except OSError:
+            pass
     return DATA_DIR
 
 
@@ -271,26 +298,25 @@ LOOPBACK_HOST = '127.0.0.1'
 LAN_HOST = '0.0.0.0'
 
 
-def worker_argv(ip, host, port, auth, tunnel=None, listen=LOOPBACK_HOST):
+def worker_argv(ip, host, port, auth, listen=LOOPBACK_HOST, via=None):
     """What to run to get a proxy process, on either side of freezing.
-
-    With `tunnel` set the worker carries traffic through a proxy already
-    running on this machine instead of dialling an exit, so the address is
-    the whole of what it needs: no config, no certificate name, no account.
 
     `listen` is the address it binds. The loopback unless the person has
     turned on sharing, in which case LAN_HOST; the worker then refuses
     anything that is not a local-network address on its own (see
     client_allowed in core/ovpn-proxy.py). Always passed explicitly, even for
     the loopback, so the command line says what the process is doing.
+
+    `via` is (host, port) of the person's own proxy when the exit is to be
+    reached through it rather than straight from this line.
     """
     head = [sys.executable] + ([WORKER_FLAG] if FROZEN else [PROXY_PY])
     # Split tunnelling's rules, which the window rewrites and the worker
     # reads again on its own - see app/split.py.
     rules = ['--split', os.path.join(STATE_DIR, 'split.json'),
              '--listen', listen or LOOPBACK_HOST]
-    if tunnel:
-        return head + ['--tunnel', tunnel, '--port', str(port), '--quiet'] + rules
+    if via:
+        rules += ['--via', f'{via[0]}:{via[1]}']
     return head + [ip, '--host', host,
                    '--port', str(port), '--auth', auth, '--quiet'] + rules
 
@@ -315,5 +341,3 @@ def point_proxy_module_at_data(px):
     px.AUTH_DEFAULT = AUTH_FILE
     px.STATE_PATH = os.path.join(STATE_DIR, 'proxy.state')
     px.LOG_PATH = os.path.join(STATE_DIR, 'proxy.log')
-    px.TUNNEL_SETTINGS = os.path.join(STATE_DIR, 'tunnel.json')
-    px.TUNNEL_STATE = TUNNEL_STATE
