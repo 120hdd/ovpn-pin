@@ -59,6 +59,27 @@ if '--ui-drive' in sys.argv:
                                      'system-proxy-before.json')
     paths.DROPPED_INDEX = os.path.join(paths.STATE_DIR, 'dropped.json')
 
+# Opened from inside the downloaded zip or rar, never extracted: the archive
+# tool deletes Relay's files from under the open window, and the first Connect
+# fails on a missing ovpn-proxy.py (paths.opened_from_archive). Said now,
+# before anything is copied out of that folder, rather than as a traceback
+# later.
+if paths.FROZEN and paths.WORKER_FLAG not in sys.argv:
+    _archive_tool = paths.opened_from_archive()
+    if _archive_tool:
+        ctypes.windll.user32.MessageBoxW(
+            None,
+            'Relay was opened from inside the archive it was downloaded in, '
+            'without extracting it.\n\n'
+            f'{_archive_tool} runs it from a temporary folder and deletes '
+            'those files while Relay is still open, so connecting fails.\n\n'
+            'Extract the whole archive to a folder first (right-click it, '
+            'Extract All / Extract here), then open Relay.exe from that '
+            'folder.',
+            'Extract Relay first',
+            0x30 | 0x10000 | 0x40000)   # warning, foreground, topmost
+        raise SystemExit(1)
+
 # A packaged app keeps its executable and scripts read-only. Import the
 # shipped starter files and any state left by older portable builds before
 # engine, accounts and the worker resolve their paths.
@@ -1943,8 +1964,17 @@ class Api:
         problem = self._write_active(account)
         if problem:
             return {'ok': False, 'error': problem}
-        return {'ok': True, 'label': account['label'],
-                'provider': account['provider']}
+        out = {'ok': True, 'label': account['label'],
+               'provider': account['provider']}
+        if account['provider'] == accounts.WINDSCRIBE:
+            # A free account put in use over a Pro one's servers (or the
+            # other way round) would race exits that refuse it. What it was
+            # told at sign-in is enough to know - no need to ask again here.
+            plan = account.get('plan')
+            out['refetch'] = bool(plan) and (
+                windscribe.tier_of(plan) != windscribe.fleet_tier())
+            out['limit'] = windscribe.limit_said(plan) or ''
+        return out
 
     def accountRemove(self, account_id):
         gone = accounts.remove(account_id)
@@ -1982,8 +2012,19 @@ class Api:
         try:
             who = windscribe.finish_login(
                 pending['username'], pending['password'], token, solution,
-                trailX or [], trailY or [], (code2fa or '').strip())
+                trailX or [], trailY or [],
+                # "123 456" is how authenticator apps show it.
+                ''.join((code2fa or '').split()))
         except windscribe.ApiError as e:
+            if e.code in windscribe.TWO_FACTOR:
+                # The password was right - two-factor is what is missing, or
+                # the code had already rolled over. So the name and password
+                # are kept for windscribeRestart, which starts a fresh login
+                # with the code once it is typed: the token is spent, and
+                # Windscribe's own client starts over here the same way.
+                return {'ok': False, 'error': str(e), 'code': e.code,
+                        'need2fa': True,
+                        'bad2fa': e.code == windscribe.BAD_2FA}
             # Spent either way - the token is single-use and so is the
             # puzzle - so it is dropped rather than left for a retry that
             # would be refused for a reason nobody could see.
@@ -2007,7 +2048,8 @@ class Api:
             # Saving a password before it has worked is how a wrong one gets
             # remembered and quietly reused until the account locks.
             password=pending['password'],
-            session=who['session_auth_hash'], proxy=proxy)
+            session=who['session_auth_hash'], proxy=proxy,
+            plan=who.get('plan'))
         self._ws_pending = None
 
         if not proxy:
@@ -2017,6 +2059,10 @@ class Api:
         else:
             problem = None
         self._sync_providers()
+        plan = who.get('plan') or {}
+        limit = windscribe.limit_said(plan)
+        if limit:
+            self._log_account(account, limit)
         return {'ok': True, 'username': who['username'],
                 'credentials': bool(proxy) and not problem,
                 # From what put() just returned rather than looked up again -
@@ -2024,7 +2070,120 @@ class Api:
                 # out of a sign-in that had actually worked.
                 'remembered': account.get('password') is not None,
                 'error': problem or trouble or '',
-                'premium': who['premium']}
+                'premium': who['premium'],
+                'tier': windscribe.tier_of(plan),
+                'usage': windscribe.usage_said(plan),
+                'limit': limit or ''}
+
+    def windscribeRestart(self):
+        """Start the sign-in waiting for a two-factor code over again.
+
+        The name and password stayed on this side when Windscribe answered
+        that a code was needed; the token that answer spent cannot be used
+        twice, so this asks for a new one - and a new puzzle, when Windscribe
+        wants one. Only ever run by the person pressing Continue: still one
+        attempt per press, never a loop.
+        """
+        pending = getattr(self, '_ws_pending', None)
+        if not pending:
+            return {'ok': False,
+                    'error': 'That sign-in expired. Start it again.'}
+        try:
+            out = windscribe.begin_login(pending['username'],
+                                         pending['password'])
+        except windscribe.ApiError as e:
+            self._ws_pending = None
+            return {'ok': False, 'error': str(e), 'code': e.code}
+        return {'ok': True, 'token': out['token'], 'captcha': out['captcha']}
+
+    def windscribeCancel(self):
+        """Forget a sign-in left waiting for its two-factor code."""
+        self._ws_pending = None
+        return {'ok': True}
+
+    # -- what a Windscribe account is allowed ------------------------------
+
+    def _log_account(self, account, said):
+        """Written down as well as shown: a used-up month is the kind of
+        thing somebody asks about the next day, after the message is gone."""
+        try:
+            path = os.path.join(paths.STATE_DIR, 'connect-errors.log')
+            who = (account or {}).get('label') or (account or {}).get(
+                'username') or 'Windscribe'
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(time.strftime('%Y-%m-%d %H:%M:%S ')
+                        + f'windscribe-limit [{who}]: {said}\n')
+        except OSError:
+            pass
+
+    def _ws_session(self, account):
+        secrets = accounts.secrets(account['id']) if account else None
+        return (secrets or {}).get('session') or (
+            (windscribe.load_token() or {}).get('session_auth_hash'))
+
+    def _ws_plan(self, account=None, ask=True):
+        """What Windscribe says this account is allowed: asked now when it
+        can be, or what it said last time. None when neither is known.
+
+        Asking can fail on this line - their API turns away some addresses
+        that the server list does not - so the answer kept from the last
+        time is the fallback rather than nothing."""
+        account = account or accounts.active(accounts.WINDSCRIBE)
+        if not account:
+            return None
+        if ask:
+            session = self._ws_session(account)
+            if session:
+                try:
+                    plan = windscribe.account_status(session)
+                    accounts.set_plan(account['id'], plan)
+                    return plan
+                except windscribe.ApiError:
+                    pass
+                except Exception:
+                    pass
+        return account.get('plan') or None
+
+    # Warned at this share of a free month, once a day per account.
+    WS_WARN_AT = 0.9
+
+    def _ws_watch(self, result):
+        """After a connect through Windscribe, how much of a free month is
+        left - said before it runs out rather than after.
+
+        Asked in the background and at most every half hour: the traffic is
+        leaving through this app by now, so their API answers, and the
+        connection does not wait on it.
+        """
+        if not isinstance(result, dict) or \
+                result.get('provider') != accounts.WINDSCRIBE:
+            return
+
+        def work():
+            account = accounts.active(accounts.WINDSCRIBE)
+            if not account:
+                return
+            kept = account.get('plan') or {}
+            plan = (kept if time.time() - (kept.get('at') or 0) < 1800
+                    else self._ws_plan(account))
+            if not plan or plan.get('premium'):
+                return
+            most, used = plan.get('max') or 0, plan.get('used') or 0
+            if most <= 0 or used < self.WS_WARN_AT * most:
+                return
+            today = time.strftime('%Y-%m-%d')
+            warned = getattr(self, '_ws_warned', {})
+            if warned.get(account['id']) == today:
+                return
+            warned[account['id']] = today
+            self._ws_warned = warned
+            self._emit('Notice', {
+                'text': (f"Windscribe ({account.get('label') or 'free'}): "
+                         f"{windscribe.usage_said(plan).replace('Free · ', '')}"
+                         ' this month. When the free data runs out, every '
+                         'server turns the account away until it resets.'),
+                'bad': False})
+        threading.Thread(target=work, daemon=True).start()
 
     def windscribeRefresh(self):
         """The whole of what this app does on its own: token in, working
@@ -2032,9 +2191,7 @@ class Api:
         open question in windscribe.md - if this still works in a month, the
         sign-in was a one-time thing."""
         account = accounts.active(accounts.WINDSCRIBE)
-        secrets = accounts.secrets(account['id']) if account else None
-        session = (secrets or {}).get('session') or (
-            (windscribe.load_token() or {}).get('session_auth_hash'))
+        session = self._ws_session(account)
         if not session:
             return {'ok': False, 'error': 'Not signed in to Windscribe.'}
         try:
@@ -2046,7 +2203,14 @@ class Api:
             accounts.put(accounts.WINDSCRIBE, account.get('label'),
                          account.get('username'), proxy=(user, password),
                          account_id=account['id'])
-        return {'ok': True, 'proxyUser': user}
+        # And how much of the month is left, while the API is answering.
+        plan = self._ws_plan(account) if account else None
+        return {'ok': True, 'proxyUser': user,
+                'usage': windscribe.usage_said(plan),
+                'limit': windscribe.limit_said(plan) or '',
+                'tier': windscribe.tier_of(plan),
+                'refetch': windscribe.tier_of(plan) != windscribe.fleet_tier()
+                if plan else False}
 
     def windscribeServers(self, freeOnly=False):
         """Fetch the published fleet and write it out as configs to pin.
@@ -2054,9 +2218,20 @@ class Api:
         Unpinned on purpose. These are hostnames, and a hostname is the thing
         this line answers dishonestly - so they go through the same pinning
         the rest of the app uses rather than being resolved here.
+
+        Which fleet is the account's business: a free account is given the
+        free list and a Pro one the Pro list, and the two share no server.
+        Asked of Windscribe now where it answers, else what it said at
+        sign-in; freeOnly asks for the free list whatever the account is.
         """
+        plan = self._ws_plan()
+        premium = False if freeOnly else windscribe.tier_of(plan) == windscribe.PRO
         try:
-            out = windscribe.write_configs(free_only=bool(freeOnly))
+            out = windscribe.write_configs(
+                premium=premium,
+                # Where the old list's pinned copies would be: the app's own
+                # pinned folder, and wherever Settings sends pins instead.
+                prune_in=[pin.out_dir(), self._settings.get('pinOut')])
         except windscribe.ApiError as e:
             return {'ok': False, 'error': str(e)}
         except OSError as e:
@@ -2077,6 +2252,7 @@ class Api:
 
         out['ok'] = True
         out['pinFolder'] = windscribe.CONFIG_DIR
+        out['limit'] = windscribe.limit_said(plan) or ''
         return out
 
     def surfsharkServers(self):
@@ -3282,7 +3458,9 @@ class Api:
                 webview.SAVE_DIALOG,
                 directory=os.path.join(os.path.expanduser('~'), 'Downloads'),
                 save_filename=stem + '.json',
-                file_types=('sing-box config (*.json)',))
+                # Letters, digits and spaces only before the bracket:
+                # pywebview refuses "sing-box" for its hyphen.
+                file_types=('Sing box config (*.json)',))
         except Exception as e:
             return {'ok': False, 'error': f'Could not open the Save dialog: {e}'}
         if not picked:
@@ -3496,6 +3674,15 @@ class Api:
                 continue
             for spare in accounts.spares(provider, skip=tried):
                 tried.add(spare['id'])
+                if provider == accounts.WINDSCRIBE:
+                    plan = spare.get('plan')
+                    # Known to be used up, or on the other list's servers
+                    # from the ones on disk: either is a spare every exit
+                    # here would turn away, and trying it costs a full race.
+                    if windscribe.limit_said(plan) or (
+                            plan and windscribe.tier_of(plan)
+                            != windscribe.fleet_tier()):
+                        continue
                 accounts.activate(spare['id'])
                 if self._write_active(spare) is None:
                     return spare
@@ -3604,27 +3791,46 @@ class Api:
                         result = attempt()
                         break
                     except Exception as e:
+                        ws_refused = (
+                            str(e).startswith('credentials-refused')
+                            and accounts.WINDSCRIBE in (
+                                getattr(self._engine, 'refused_by', None)
+                                or {}))
+                        limit = None
                         # Windscribe's proxy credential is handed out by its
                         # API against the saved session, and it can change
                         # under us. Turned away everywhere, the first thing
                         # to try is a fresh one - no captcha, one request -
-                        # before the account is called dead or swapped.
-                        if (not refreshed
-                                and str(e).startswith('credentials-refused')
-                                and accounts.WINDSCRIBE in (
-                                    getattr(self._engine, 'refused_by', None)
-                                    or {})):
+                        # before the account is called dead or swapped. The
+                        # same trip asks what the account is allowed, and an
+                        # account past its allowance is not raced again: a
+                        # used-up free month is refused with the same 407 a
+                        # wrong password gets, and only the API can say which.
+                        if ws_refused and not refreshed:
                             refreshed = True
                             self._emit('Progress', {'phase': 'refreshing'})
                             try:
                                 got = self.windscribeRefresh()
                             except Exception:
                                 got = {}
-                            if got.get('ok'):
+                            limit = got.get('limit') or None
+                            if got.get('ok') and not limit:
                                 continue
+                        if ws_refused and not limit:
+                            # Refused again with a fresh credential, or the
+                            # API could not be asked: what it said last.
+                            plan = self._ws_plan(ask=False)
+                            if windscribe.still_true(plan):
+                                limit = windscribe.limit_said(plan)
+                        if limit:
+                            self._log_account(
+                                accounts.active(accounts.WINDSCRIBE), limit)
                         self._note_health(e)
                         spare = self._next_account(e, tried)
                         if not spare:
+                            if limit:
+                                raise RuntimeError(
+                                    f'windscribe-limit: {limit}') from e
                             raise
                         self._emit('Progress', {
                             'phase': 'account',
@@ -3642,6 +3848,7 @@ class Api:
                 # connected, because it is a round trip to somebody else's
                 # server and the connection does not depend on it.
                 self._confirm()
+                self._ws_watch(result)
             except Exception as e:
                 kind = str(e).split(':')[0] if str(e) else e.__class__.__name__
                 # Written down, because the window shows one sentence and a

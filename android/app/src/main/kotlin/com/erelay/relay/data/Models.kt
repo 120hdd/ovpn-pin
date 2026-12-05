@@ -175,6 +175,10 @@ data class Account(
     val username: String,
     val active: Boolean,
     val signedIn: Boolean,
+    /** Windscribe: "Free · 3.2 of 10 GB used", "Pro", or "" when not known. */
+    val usage: String = "",
+    /** Windscribe: why every server turns it away, when its allowance is spent. */
+    val limit: String = "",
 )
 
 data class ProviderCard(
@@ -547,6 +551,8 @@ fun parseAccounts(array: JSONArray): List<Account> = array.objects().map { a ->
         username = a.optString("username"),
         active = a.optBoolean("active"),
         signedIn = a.optBoolean("signedIn"),
+        usage = a.optString("usage"),
+        limit = a.optString("limit"),
     )
 }
 

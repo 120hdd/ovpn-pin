@@ -378,6 +378,96 @@ def _shut_dropped(p):
     p.do("document.getElementById('dropDlg').close()")
 
 
+def _captcha_2fa(p):
+    """Windscribe's puzzle for an account with two-factor on: the code
+    field above the picture, the piece over the gap.
+
+    The pictures are drawn here rather than fetched - the real ones come
+    from a sign-in, which costs an attempt on somebody's account - at the
+    shape theirs are: a 280-wide background and a piece about a fifth of it.
+    Shown through the page's own wsShowCaptcha, so a dialog that stops
+    matching the app fails here rather than being photographed as it was.
+    """
+    p.do("""(() => {
+      const draw = (w, h, fill) => {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const g = c.getContext('2d');
+        g.fillStyle = fill; g.fillRect(0, 0, w, h);
+        return c.toDataURL('image/png').split(',')[1];
+      };
+      ws.need2fa = true;
+      ws.token = 'ui-layout';
+      wsShowCaptcha({kind: 'slider', background: draw(280, 160, '#3a5f7a'),
+                     slider: draw(56, 56, '#d9c27a'), top: 40});
+    })()""", 1.0)
+
+
+def _shut_captcha_2fa(p):
+    p.do("wsHideCaptcha(); ws.need2fa = false;")
+
+
+def _accounts_plan(p):
+    """The Accounts screen with Windscribe rows that say what they are
+    allowed: a Pro one, a free one partway through its month, and a free one
+    past it, whose second line is the longest thing a row can carry.
+
+    Stubbed rows, painted by the page's own acctPaint: the demo's accounts
+    were never told a plan, and this is about the row, not the roster.
+    """
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("""(() => {
+      const gb = 1024 ** 3;
+      acct.rows = [
+        {id: 'a1', provider: 'surfshark', providerName: 'Surfshark',
+         label: 'Surfshark', username: 'svc-user', active: true,
+         hasPassword: true, signedIn: true, health: null},
+        {id: 'w1', provider: 'windscribe', providerName: 'Windscribe',
+         label: 'Pro account', username: 'someone', active: false,
+         hasPassword: true, signedIn: true, health: null,
+         plan: {premium: true, status: 1}, usage: 'Pro', limit: null},
+        {id: 'w2', provider: 'windscribe', providerName: 'Windscribe',
+         label: 'Free, partway', username: 'free-one', active: false,
+         hasPassword: true, signedIn: true, health: null,
+         plan: {premium: false, status: 1, used: 3.2 * gb, max: 10 * gb},
+         usage: 'Free · 3.2 of 10 GB used', limit: null},
+        {id: 'w3', provider: 'windscribe', providerName: 'Windscribe',
+         label: 'Free, used up', username: 'free-two', active: true,
+         hasPassword: true, signedIn: true,
+         health: {state: 'refused', at: Math.floor(Date.now() / 1000) - 120},
+         plan: {premium: false, status: 2, used: 10 * gb, max: 10 * gb},
+         usage: 'Free · 10 of 10 GB used',
+         limit: 'This Windscribe account has used up its free data for the '
+           + 'month - 10 of 10 GB, so every server turns it away until it '
+           + 'resets on 20 Dec 2026. Use another account, or upgrade it to Pro.'},
+      ];
+      acctPaint();
+      // The rows are on Windscribe's own page, one in from the list.
+      showScreen('windscribe');
+    })()""", 0.8)
+
+
+def _shut_accounts_plan(p):
+    p.do("acctRefresh(); showScreen(null);"
+         "document.getElementById('prefs').close()", 0.4)
+
+
+def _orb_lost(p):
+    """The GPU going away under a running orb, as a driver reset does: the
+    still image is meant to take the canvas's place, not Chromium's white box.
+    Last in the list, because nothing puts the canvas back."""
+    p.do("""(() => {
+      const c = document.getElementById('orbCanvas');
+      const gl = c && c.getContext('webgl2');
+      const lose = gl && gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+    })()""", 0.8)
+    _out('  orb-lost               ' + str(p.ask(
+        "JSON.stringify({canvas: !!document.getElementById('orbCanvas'),"
+        " img: !!document.querySelector('#hero img[src$=\"orb.png\"]')})")))
+
+
 SCENES = [
     ('main', None, None),
     ('main-dead', _dead_mark, _no_dead_mark),
@@ -417,6 +507,9 @@ SCENES = [
     ('setup', *_first('setupDlg')),
     ('source', _source, _shut_source),
     ('dropped', _dropped, _shut_dropped),
+    ('captcha-2fa', _captcha_2fa, _shut_captcha_2fa),
+    ('accounts-plan', _accounts_plan, _shut_accounts_plan),
+    ('orb-lost', _orb_lost, None),
 ]
 
 

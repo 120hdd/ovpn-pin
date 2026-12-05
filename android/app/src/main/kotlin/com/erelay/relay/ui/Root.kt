@@ -327,10 +327,11 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
             onClose = { over2 = Over2.NONE })
 
         AddAccount(over2 == Over2.ADD_ACCOUNT, provider = addFor,
-            taken = accounts.map { it.provider }.toSet(),
             onClose = { over2 = Over2.NONE },
             addSurfshark = { label, user, pass -> core.addSurfshark(label, user, pass) },
             beginWindscribe = { label, user, pass -> core.beginWindscribe(label, user, pass) },
+            restartWindscribe = { core.restartWindscribe() },
+            cancelWindscribe = { core.cancelWindscribe() },
             finishWindscribe = { token, solution, xs, ys, code -> core.finishWindscribe(token, solution, xs, ys, code) },
             onDone = { msg, added ->
                 // A new account is fetched and pinned at once. On a first run
@@ -346,6 +347,10 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
 
 
     LaunchedEffect(Unit) { scope.launch { core.refreshList() } }
+    // An account swapped for the next one, said as it happens.
+    LaunchedEffect(Unit) {
+        core.events.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
 }
 
 /**
@@ -394,9 +399,23 @@ fun failureSaid(why: String, picked: String, names: Map<String, String>): String
         "whichever answers first."
     why.startsWith("credentials-refused") ->
         "${why.removePrefix("credentials-refused").trimStart(':', ' ').ifEmpty { "Every server turned this account away" }}. " +
-            "So this is the account rather than the servers. Check the service username and " +
-            "password on the provider's manual-setup page — they are not the email you log in " +
-            "with, and they change when you reset them there."
+            "So this is the account rather than the servers. " +
+            if ("Windscribe" in why && "Surfshark" !in why)
+                "Sign in to it again under Settings → Accounts, or add another account."
+            else "Check the service username and password on the provider's manual-setup page " +
+                "— they are not the email you log in with, and they change when you reset them " +
+                "there. Another account added under Settings → Accounts is tried next."
+    // Turned away here while the provider's other exits took the account:
+    // the account is fine, this place is not having it.
+    why.startsWith("place-refused") ->
+        "The ${nameOfPick(picked, names)} servers turned this account away, but the " +
+            "provider's other servers took it, so the account is fine. Pick another place, " +
+            "or try this one again later."
+    // Windscribe's API said why every server refused: a used-up free month,
+    // a lapsed Pro plan, a ban. The sentence is the core's, numbers and all.
+    why.startsWith("windscribe-limit") ->
+        why.removePrefix("windscribe-limit").trimStart(':', ' ')
+            .ifEmpty { "This Windscribe account has used up what it is allowed." }
     why.startsWith("no-servers") -> "No servers for that country."
     why.startsWith("no-credentials") || why.startsWith("no credentials") ->
         "There is no account to sign in with. Add one under Settings → Accounts."

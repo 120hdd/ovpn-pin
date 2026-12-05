@@ -16,6 +16,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -265,6 +266,12 @@ func (c *Client) race(servers []core.Server, timeoutMs int, width int, p Progres
 	w, err := core.Race(ctx, servers, logins,
 		time.Duration(timeoutMs)*time.Millisecond, width, progress)
 	if err != nil {
+		var refused *core.RefusedError
+		if errors.As(err, &refused) && ctx.Err() == nil &&
+			c.acceptedElsewhere(ctx, refused, servers, logins, timeoutMs, width) {
+			return nil, fmt.Errorf("place-refused: %d of %d exits here turned this account away",
+				refused.Refused, refused.Asked)
+		}
 		return nil, err
 	}
 	return &Result{
@@ -275,6 +282,59 @@ func (c *Client) race(servers []core.Server, timeoutMs int, width int, p Progres
 		File:     w.Server.File,
 		Provider: w.Server.Provider,
 	}, nil
+}
+
+// placeSample is how many of a provider's other exits are asked before an
+// account is blamed for what one place said.
+const placeSample = 24
+
+// acceptedElsewhere is the desktop's account_elsewhere: a place is not the
+// fleet. Roughly one exit in twenty takes an account at any moment, so a
+// city of seven all saying 407 is what a good account gets as often as not -
+// and calling that the account would swap in a spare that was not needed.
+// So before the account is blamed, the same providers' other exits are
+// asked; one taking it means the account is fine and this place is not.
+//
+// Only for a narrowed pick: a race over everything already was the fleet.
+func (c *Client) acceptedElsewhere(ctx context.Context, refused *core.RefusedError,
+	asked []core.Server, logins core.Logins, timeoutMs, width int) bool {
+
+	c.mu.Lock()
+	cat := c.cat
+	c.mu.Unlock()
+	if cat == nil {
+		return false
+	}
+	here := map[string]bool{}
+	for _, s := range asked {
+		here[s.File] = true
+	}
+	var others []core.Server
+	for _, s := range cat.Everything() {
+		p := s.Provider
+		if p == "" {
+			p = "surfshark"
+		}
+		if refused.By[p] == 0 || here[s.File] {
+			continue
+		}
+		others = append(others, s)
+	}
+	if len(others) == 0 {
+		return false
+	}
+	// Spread over the list rather than its first few, which are one
+	// country's worth of the same neighbourhood.
+	if len(others) > placeSample {
+		spread := make([]core.Server, 0, placeSample)
+		for i := 0; i < placeSample; i++ {
+			spread = append(spread, others[i*len(others)/placeSample])
+		}
+		others = spread
+	}
+	_, err := core.Race(ctx, others, logins,
+		time.Duration(timeoutMs)*time.Millisecond, width, nil)
+	return err == nil
 }
 
 // HostsJSON is what went where while this tunnel has been up, in the shape

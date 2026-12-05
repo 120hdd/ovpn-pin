@@ -32,6 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.offset
+import com.erelay.relay.data.PROVIDERS
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -128,7 +131,7 @@ fun Prefs(
         when (screen) {
             Screen.MENU -> Menu(core, cards, accounts, tunnel, serverCount, feel) { screen = it }
             Screen.ACCOUNTS -> if (prov.isEmpty()) {
-                AccountsList(accounts, cards, onAddAccount) { prov = it }
+                AccountsList(core, accounts, cards, onAddAccount) { prov = it }
             } else {
                 ProviderPage(core, prov, cards[prov] ?: ProviderCard(), accounts.filter { it.provider == prov },
                     pinRun, onAddAccount, notice)
@@ -345,34 +348,134 @@ private fun providerLine(card: ProviderCard, accounts: List<Account>): String {
  */
 @Composable
 private fun AccountsList(
-    accounts: List<Account>, cards: Map<String, ProviderCard>, onAddAccount: (String) -> Unit,
-    open: (String) -> Unit,
+    core: RelayCore, accounts: List<Account>, cards: Map<String, ProviderCard>,
+    onAddAccount: (String) -> Unit, open: (String) -> Unit,
 ) {
-    SetCap("Providers")
-    SetGroup {
-        listOf(Accounts.SURFSHARK, Accounts.WINDSCRIBE).forEachIndexed { i, p ->
-            if (i > 0) RowLine()
+    val scope = rememberCoroutineScope()
+    val on by core.providersOn.collectAsStateWithLifecycle()
+    var said by remember { mutableStateOf<Said?>(null) }
+    var busy by remember { mutableStateOf("") }
+    fun act(provider: String, action: String) {
+        if (busy.isNotEmpty()) return
+        busy = "$provider:$action"
+        said = null
+        scope.launch {
+            said = when (action) {
+                "servers" -> if (provider == Accounts.SURFSHARK) core.surfsharkServers()
+                             else core.windscribeServers()
+                "refresh" -> core.windscribeRefresh()
+                else -> null
+            }
+            busy = ""
+        }
+    }
+
+    SetCap("Your accounts")
+    // The desktop's list: a card per provider with its mark hung off the left
+    // edge and the one step to take at the bottom - and a switch where the
+    // desktop has a tick, for whether exits are drawn from it at all.
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Tone.card)
+            .border(1.dp, Tone.line, RoundedCornerShape(16.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("CONNECT THROUGH", style = Type.cap, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
+        PROVIDERS.forEach { p ->
             val card = cards[p] ?: ProviderCard()
-            val mine = accounts.filter { it.provider == p }
-            Row(
-                Modifier.fillMaxWidth().press { open(p) }.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ProviderBadge(p, 42.dp)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(providerName(p), style = Type.rowName)
-                    Text(providerLine(card, mine), style = Type.rowNote, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ProviderTile(
+                provider = p, line = providerLine(card, accounts.filter { it.provider == p }),
+                on = on[p] ?: true,
+                servers = when {
+                    busy == "$p:servers" -> "Downloading…"
+                    card.servers == 0 && card.waiting == 0 -> "Get servers"
+                    else -> "Update servers"
+                },
+                refreshing = busy == "$p:refresh",
+                canRefresh = p == Accounts.WINDSCRIBE && card.account,
+                onOpen = { open(p) },
+                onToggle = { want -> scope.launch { said = core.setProviderOn(p, want) } },
+                onServers = { act(p, "servers") },
+                onRefresh = { act(p, "refresh") },
+            )
+        }
+        AddTile { onAddAccount("") }
+    }
+    said?.let { SaidLine(it.text, bad = !it.ok) }
+    Text("Either one is enough to connect. With both on, the location list offers every exit of the two.",
+        style = Type.rowNote, modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp))
+}
+
+/**
+ * One provider in Connect through: `.prov` on the desktop. Its mark large and
+ * cut by the card's left edge, the name and how it stands, Update servers,
+ * and the switch in the corner. Windscribe's refresh sits bottom right.
+ */
+@Composable
+private fun ProviderTile(
+    provider: String, line: String, on: Boolean, servers: String, refreshing: Boolean,
+    canRefresh: Boolean, onOpen: () -> Unit, onToggle: (Boolean) -> Unit,
+    onServers: () -> Unit, onRefresh: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val wind = provider == Accounts.WINDSCRIBE
+    Box(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(Tone.card2)
+            .border(1.dp, if (on) Tone.teal.copy(alpha = 0.75f) else Tone.border, shape)
+            .press(shape = shape, onClick = onOpen),
+    ) {
+        // The mark, cut by the edge as the desktop's is.
+        Icon(if (wind) Glyph.windscribe else Glyph.surfshark, null,
+            Modifier.align(Alignment.CenterStart).offset(x = (-22).dp).size(92.dp),
+            tint = Tone.teal.copy(alpha = if (on) 0.85f else 0.3f))
+        Column(Modifier.fillMaxWidth().padding(start = 88.dp, end = 14.dp, top = 16.dp, bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(providerName(provider), style = Type.title.copy(fontSize = 18.sp,
+                    color = if (on) Tone.text else Tone.textMuted), modifier = Modifier.weight(1f))
+                Toggle(on, onToggle)
+            }
+            Text(if (on) line else "off · $line", style = Type.rowNote, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, end = 50.dp))
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Btn(servers, onServers, enabled = !servers.endsWith("…"))
+                Spacer(Modifier.weight(1f))
+                if (canRefresh) {
+                    // Windscribe's proxy credential, fetched again with the
+                    // session already held: no puzzle.
+                    Box(
+                        Modifier.size(36.dp).press(shape = CircleShape, sink = true, onClick = onRefresh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Glyph.refresh, "Refresh the Windscribe credential", Modifier.size(20.dp),
+                            tint = if (refreshing) Tone.teal else Tone.textMuted)
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                Tag(if (card.usable) "ready" else "set up", teal = card.usable)
-                Spacer(Modifier.width(8.dp))
-                Icon(Glyph.chevRight, null, Modifier.size(15.dp), tint = Tone.textOff)
             }
         }
     }
-    Text("Either one is enough to connect. With both, the location list offers every exit of the two.",
-        style = Type.rowNote, modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp))
+}
+
+/** `+ Add account`, on a dashed outline: the desktop's last tile in the list. */
+@Composable
+private fun AddTile(onClick: () -> Unit) {
+    val dash = Tone.border
+    Row(
+        Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(16.dp))
+            .press(shape = RoundedCornerShape(16.dp), onClick = onClick)
+            .drawBehind {
+                drawRoundRect(dash, cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(),
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                            floatArrayOf(6.dp.toPx(), 5.dp.toPx()))))
+            }
+            .padding(horizontal = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Glyph.plus, null, Modifier.size(22.dp), tint = Tone.textMuted)
+        Spacer(Modifier.width(20.dp))
+        Text("Add account", style = Type.rowName.copy(fontSize = 17.sp, color = Tone.textMuted))
+    }
 }
 
 /**
@@ -387,6 +490,8 @@ private fun ProviderPage(
     val scope = rememberCoroutineScope()
     var said by remember { mutableStateOf<Said?>(null) }
     var busy by remember { mutableStateOf("") }
+    val providersOn by core.providersOn.collectAsStateWithLifecycle()
+    val failover by core.failover.collectAsStateWithLifecycle()
     val name = providerName(provider)
     val brand = if (provider == Accounts.WINDSCRIBE) Tone.windscribe else Tone.surfshark
     fun act(action: String) {
@@ -395,7 +500,7 @@ private fun ProviderPage(
         scope.launch {
             said = when (action) {
                 "servers" -> if (provider == Accounts.SURFSHARK) core.surfsharkServers()
-                             else core.windscribeServers(freeOnly = false)
+                             else core.windscribeServers()
                 "pin" -> core.pinFor(provider).let { if (it.ok) core.startPin().takeIf { s -> !s.ok } else it }
                 "refresh" -> core.windscribeRefresh()
                 else -> null
@@ -417,6 +522,12 @@ private fun ProviderPage(
         }
         Spacer(Modifier.width(8.dp))
         Tag(if (card.usable) "ready" else "set up", teal = card.usable)
+        Spacer(Modifier.width(10.dp))
+        // Whether exits are drawn from it at all - the same switch as its
+        // card in the list.
+        Toggle(providersOn[provider] ?: true, { want ->
+            scope.launch { said = core.setProviderOn(provider, want) }
+        })
     }
     Spacer(Modifier.height(8.dp))
     Steps(card)
@@ -440,6 +551,14 @@ private fun ProviderPage(
             Text(if (accounts.isEmpty()) "Add a $name account" else "Add another account",
                 style = Type.rowName.copy(color = Tone.teal))
         }
+    }
+
+    // When every exit turns the account in use away, the next one of this
+    // provider is put in use and the same pick connected again.
+    Spacer(Modifier.height(10.dp))
+    SetGroup {
+        SRow("Try the next account", "when this one is turned away", Glyph.swap,
+            end = { Toggle(failover[provider] ?: true, { core.setFailover(provider, it) }) })
     }
 
     SetCap("Servers")
@@ -523,11 +642,28 @@ private fun AccountLine(a: Account, brand: Color, onUse: () -> Unit, onRemove: (
             Text(title, style = Type.rowName.copy(fontWeight = FontWeight.W500), maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(if (a.signedIn) Tone.teal else Tone.work))
+                Box(Modifier.size(6.dp).clip(CircleShape).background(when {
+                    a.limit.isNotEmpty() -> Tone.fail
+                    a.signedIn -> Tone.teal
+                    else -> Tone.work
+                }))
                 Spacer(Modifier.width(6.dp))
+                // "Free · 3.2 of 10 GB used" or "Pro" for Windscribe: which
+                // server list it gets, and how much of a free month is gone.
                 Text(listOfNotNull(a.username.takeIf { a.label.isNotEmpty() },
-                    if (a.signedIn) "signed in" else "not signed in").joinToString(" · "),
+                    a.usage.takeIf { it.isNotEmpty() },
+                    when {
+                        a.usage.isNotEmpty() -> null
+                        a.signedIn -> "signed in"
+                        else -> "not signed in"
+                    }).joinToString(" · "),
                     style = Type.rowNote, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            // Past its allowance: every server turns it away, and only
+            // Windscribe can say why - so it is said here, before Connect.
+            if (a.limit.isNotEmpty()) {
+                Text(a.limit, style = Type.rowNote.copy(color = Tone.fail),
+                    modifier = Modifier.padding(top = 2.dp))
             }
         }
         when {

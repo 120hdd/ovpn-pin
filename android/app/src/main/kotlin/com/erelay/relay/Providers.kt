@@ -79,10 +79,12 @@ object Providers {
         val creds = credentials(hash)
         if (!creds.optBoolean("ok")) return creds
 
+        val plan = session.optJSONObject("plan")
         Accounts.put(
             ctx, Accounts.WINDSCRIBE, label, session.optString("username", username),
             password = password, session = hash,
             proxyUser = creds.optString("user"), proxyPass = creds.optString("password"),
+            plan = plan,
         )
 
         return JSONObject().apply {
@@ -92,7 +94,29 @@ object Providers {
             put("remembered", true)
             put("error", "")
             put("premium", session.optBoolean("premium"))
+            put("usage", plan?.optString("usage").orEmpty())
+            put("limit", Accounts.liveLimit(plan))
         }
+    }
+
+    /** What a session's account is allowed right now, as the core words it. */
+    fun status(session: String): JSONObject =
+        JSONObject(Relay.windscribeStatusJSON(session, PATIENCE))
+
+    /**
+     * Ask Windscribe about the account in use and keep the answer: its
+     * plan, or null when there is no session or the API did not answer -
+     * which on a filtered line it may not, so the kept one is the fallback.
+     */
+    fun checkPlan(ctx: Context): JSONObject? {
+        val account = Accounts.active(ctx, Accounts.WINDSCRIBE) ?: return null
+        val id = account.optString("id")
+        val hash = Secrets.get(ctx, "session:$id")
+        if (hash.isNullOrEmpty()) return null
+        val got = try { status(hash) } catch (e: Exception) { return null }
+        val plan = if (got.optBoolean("ok")) got.optJSONObject("plan") else null
+        if (plan != null) Accounts.setPlan(ctx, id, plan)
+        return plan
     }
 
     /**
@@ -120,7 +144,14 @@ object Providers {
             account.optString("username"), session = hash,
             proxyUser = creds.optString("user"), proxyPass = creds.optString("password"),
         )
+        // A credential that refreshes is not an account that can connect: a
+        // used-up free month refreshes perfectly and is refused everywhere.
+        val plan = checkPlan(ctx)
         return JSONObject().put("ok", true).put("proxyUser", creds.optString("user"))
+            .put("usage", plan?.optString("usage").orEmpty())
+            .put("limit", Accounts.liveLimit(plan))
+            .put("refetch", plan != null &&
+                (if (Accounts.isFree(plan)) "free" else "pro") != Relay.windscribeFleetTier())
     }
 
     /**

@@ -456,8 +456,164 @@ def test_accounts():
             accounts.STORE = was
 
 
+# -- free and Pro --------------------------------------------------------
+
+def test_free_fleet(pro):
+    section('the free list is its own fleet')
+    try:
+        free = ws.servers(premium=False)
+    except ws.ApiError as e:
+        check('free list fetched', False, str(e))
+        return
+    check('free list fetched', len(free) > 10, f'{len(free)} hosts')
+    check('nothing on it is marked premium',
+          not any(s['premium'] for s in free))
+    if pro:
+        # Measured 2026-12-05: 61 free hosts, 358 Pro, none in common. The
+        # whole fix rests on this - a free account given the Pro list is
+        # dialling machines that answer it 407.
+        shared = {s['hostname'] for s in free} & {s['hostname'] for s in pro}
+        check('no host is on both lists', not shared,
+              f'{len(shared)} shared' if shared else '')
+
+
+def test_tier_switch():
+    section('moving between the lists')
+    real_servers = ws.servers
+    pro_list = [{'country': 'de', 'city': 'Frankfurt', 'code': 'fra',
+                 'hostname': 'de-042.totallyacdn.com', 'nick': '', 'load': 1,
+                 'gbps': 1, 'p2p': True, 'premium': False, 'health': 1}]
+    free_list = [dict(pro_list[0], hostname='de-040.totallyacdn.com')]
+    ws.servers = lambda *a, premium=True, **k: pro_list if premium else free_list
+    try:
+        with tempfile.TemporaryDirectory() as dest, \
+                tempfile.TemporaryDirectory() as pinned:
+            got = ws.write_configs(dest=dest, premium=True)
+            check('a Pro account is given the Pro list', got['tier'] == ws.PRO)
+            check('and it is remembered', ws.fleet_tier() == ws.PRO)
+            # What an older install has: Pro exits pinned, and Surfshark's
+            # beside them in the same folder.
+            stale = 'de-fra.ws.de-042.totallyacdn.com_135.136.0.2.ovpn'
+            theirs = 'de-fra.prod.surfshark.com_1.2.3.4.ovpn'
+            for n in (stale, theirs):
+                open(os.path.join(pinned, n), 'w').close()
+
+            got = ws.write_configs(dest=dest, premium=False,
+                                   prune_in=[pinned, None])
+            left = sorted(os.listdir(dest))
+            check('a free account is given the free list',
+                  got['tier'] == ws.FREE and ws.fleet_tier() == ws.FREE)
+            check('the Pro exits are taken out of the inbox',
+                  left == ['de-fra.ws.de-040.totallyacdn.com.ovpn'], str(left))
+            check('and out of the pinned folder',
+                  not os.path.exists(os.path.join(pinned, stale)))
+            check("Surfshark's exits are left alone",
+                  os.path.exists(os.path.join(pinned, theirs)))
+            check('it says how many went', got['pruned'] == 2,
+                  str(got['pruned']))
+
+            again = ws.write_configs(dest=dest, premium=False,
+                                     prune_in=[pinned])
+            check('the same list again takes nothing away',
+                  again['pruned'] == 0)
+            check('free_only still asks for the free list',
+                  ws.write_configs(dest=dest, free_only=True)['tier']
+                  == ws.FREE)
+    finally:
+        ws.servers = real_servers
+
+
+def test_plan():
+    section('what the account is allowed')
+    gb = 1024 ** 3
+    free = ws.plan_of({'is_premium': 0, 'status': 1, 'traffic_used': 3.2 * gb,
+                       'traffic_max': 10 * gb, 'last_reset': '2026-11-20'})
+    check('a free account is read as free', free['premium'] is False)
+    check('it belongs on the free list', ws.tier_of(free) == ws.FREE)
+    check('its use is said in GB', ws.usage_said(free)
+          == 'Free · 3.2 of 10 GB used', ws.usage_said(free))
+    check('in good standing is no limit', ws.limit_said(free) is None)
+
+    out = dict(free, status=ws.STATUS_OUT, used=10 * gb)
+    said = ws.limit_said(out) or ''
+    check('a used-up month says so', 'used up its free data' in said, said)
+    check('with the numbers', '10 of 10 GB' in said, said)
+    check('and the day it comes back', '20 Dec 2026' in said, said)
+
+    pro = ws.plan_of({'is_premium': 1, 'status': 2, 'traffic_max': -1,
+                      'premium_expiry_date': '2026-11-30'})
+    check('a Pro account is Pro', ws.usage_said(pro) == 'Pro')
+    check('it belongs on the Pro list', ws.tier_of(pro) == ws.PRO)
+    check('a run-out Pro plan says so',
+          'Pro plan has run out' in (ws.limit_said(pro) or ''))
+    check('a ban says so', 'disabled' in (ws.limit_said(
+        dict(free, status=ws.STATUS_BANNED)) or ''))
+    check('nothing known is the Pro list, as it always was',
+          ws.tier_of(None) == ws.PRO and ws.usage_said(None) == '')
+
+    check('31 January resets on the last day of February',
+          ws._next_reset('2026-01-31') == '28 Feb 2026',
+          ws._next_reset('2026-01-31'))
+    check('December resets in January', ws._next_reset('2026-12-15')
+          == '15 Jan 2027')
+    check('a missing date is no date', ws._next_reset('') == '')
+
+    import datetime
+    recent = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+    check('a used-up month is believed until it resets',
+          ws.still_true(dict(out, reset=recent)))
+    check('and not after', not ws.still_true(dict(out, reset='2020-01-01')))
+    check('a run-out Pro plan stays true', ws.still_true(pro))
+
+
+def test_error_wording():
+    section('what a refusal is called')
+    import json as _json
+
+    class Reply:
+        def __init__(self, body):
+            self.body = _json.dumps(body).encode()
+            self.status = 403
+            self.headers = {'Content-Type': 'application/json'}
+
+        def read(self):
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    real = ws._routes
+    try:
+        for code, word in ((ws.NEED_2FA, 'two-factor'),
+                           (ws.BAD_2FA, '30 seconds'),
+                           (ws.BAD_LOGIN, 'username and password'),
+                           (706, 'disabled')):
+            body = {'errorCode': code, 'errorMessage': 'theirs'}
+            ws._routes = lambda b=body: [('stub', lambda req, timeout=0:
+                                          Reply(b))]
+            try:
+                ws._post('Session', {})
+                check(f'{code} is an error', False)
+            except ws.ApiError as e:
+                check(f'{code} keeps its number', e.code == code)
+                check(f'{code} says what to do', word in str(e), str(e))
+    finally:
+        ws._routes = real
+
+
 def main():
     print(__doc__.strip().splitlines()[0])
+    # Never the real record of which list is on disk: a test that wrote it
+    # would decide the next real fetch's pruning.
+    state = tempfile.mkdtemp(prefix='ws-test-')
+    ws.FLEET_PATH = os.path.join(state, 'windscribe-fleet.json')
+    ws.META_PATH = os.path.join(state, 'windscribe-meta.json')
+    test_plan()
+    test_error_wording()
+    test_tier_switch()
     test_hashes()
     test_trail()
     test_request_shape()
@@ -465,6 +621,7 @@ def main():
     test_filenames_round_trip()
     test_config_text()
     fleet = test_fleet()
+    test_free_fleet(fleet)
     test_written_configs(fleet)
     test_credential_routing()
     test_liveness_is_not_a_200()

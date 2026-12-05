@@ -48,8 +48,12 @@ import relay.PinProgress
 import relay.ReachProgress
 import relay.Relay
 
-/** A yes or a sentence: what every action hands back to the screen. */
-data class Said(val ok: Boolean, val text: String = "") {
+/**
+ * A yes or a sentence: what every action hands back to the screen. [code] is
+ * the provider's own number when it has one - Windscribe's 1340 and 1341 ask
+ * for a two-factor code, which the sign-in answers differently from a no.
+ */
+data class Said(val ok: Boolean, val text: String = "", val code: Int = 0) {
     companion object {
         val OK = Said(true)
         fun no(why: String) = Said(false, why)
@@ -58,6 +62,20 @@ data class Said(val ok: Boolean, val text: String = "") {
 
 /** Where a phone with nothing chosen connects: the desktop's default too. */
 const val DEFAULT_PICK = "de"
+
+/** Windscribe's "two-factor code needed" and "that code was wrong". */
+/** A name the core matches to no file: "offer nothing", where "" would mean everything. */
+private const val NOTHING = "\u0000none"
+
+/** Whose exit a config is, from its name - Windscribe's carry ".ws.". */
+fun providerOfFile(name: String): String =
+    if (name.contains(".ws.")) com.erelay.relay.Accounts.WINDSCRIBE else com.erelay.relay.Accounts.SURFSHARK
+
+/** The two providers, in the order every list shows them. */
+val PROVIDERS = listOf(com.erelay.relay.Accounts.SURFSHARK, com.erelay.relay.Accounts.WINDSCRIBE)
+
+const val WS_NEED_2FA = 1340
+const val WS_BAD_2FA = 1341
 
 /**
  * Everything the window knows and can do, in one place.
@@ -178,6 +196,61 @@ class RelayCore(private val app: Application) {
         Accounts.SURFSHARK to ProviderCard(), Accounts.WINDSCRIBE to ProviderCard()))
     val cards: StateFlow<Map<String, ProviderCard>> = _cards.asStateFlow()
 
+    // -- which providers, and what to do when an account is turned away ---------
+
+    /**
+     * Whether exits are drawn from a provider at all - the desktop's tick on
+     * each provider, a switch here. Separate from whether it has an account:
+     * an account can be signed in and still be one you want no exits from
+     * today. Off means its exits leave the list and the race, and its
+     * credential is not handed to the service.
+     */
+    fun providerOn(provider: String): Boolean =
+        provider !in (prefs.getStringSet("providersOff", emptySet()) ?: emptySet())
+
+    private fun readProvidersOn(): Map<String, Boolean> =
+        PROVIDERS.associateWith { providerOn(it) }
+
+    private val _providersOn = MutableStateFlow(readProvidersOn())
+    val providersOn: StateFlow<Map<String, Boolean>> = _providersOn.asStateFlow()
+
+    suspend fun setProviderOn(provider: String, on: Boolean): Said = withContext(io) {
+        val off = (prefs.getStringSet("providersOff", emptySet()) ?: emptySet()).toMutableSet()
+        if (!on && PROVIDERS.all { it == provider || it in off }) {
+            return@withContext Said.no("Keep one provider on: with both off there is " +
+                "nothing to connect through.")
+        }
+        if (on) off.remove(provider) else off.add(provider)
+        prefs.edit().putStringSet("providersOff", off).apply()
+        _providersOn.value = readProvidersOn()
+        refreshList()
+        refreshAccounts()
+        Said(true, "${Accounts.title(provider)} is ${if (on) "on" else "off"}." +
+            if (on) "" else " Its exits are left out until it is on again.")
+    }
+
+    /** A provider's credential, when it is on - what connecting may use. */
+    private fun usable(provider: String) = if (providerOn(provider)) credentials(provider) else null
+
+    /**
+     * Try the next account when the one in use is turned away: per provider,
+     * on unless turned off - the desktop's default.
+     */
+    private fun readFailover(): Map<String, Boolean> =
+        PROVIDERS.associateWith { prefs.getBoolean("failover:$it", true) }
+
+    private val _failover = MutableStateFlow(readFailover())
+    val failover: StateFlow<Map<String, Boolean>> = _failover.asStateFlow()
+
+    fun setFailover(provider: String, on: Boolean) {
+        prefs.edit().putBoolean("failover:$provider", on).apply()
+        _failover.value = readFailover()
+    }
+
+    /** Something worth a toast: an account swapped for the next one. */
+    private val _events = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: kotlinx.coroutines.flow.SharedFlow<String> = _events
+
     private val _quickAt = MutableStateFlow(prefs.getLong("quickAt", 0L))
     /** When one exit per country was last timed, in epoch milliseconds; 0 for never. */
     val quickAt: StateFlow<Long> = _quickAt.asStateFlow()
@@ -221,7 +294,7 @@ class RelayCore(private val app: Application) {
         }
         for (p in todo) {
             _setup.value = Setup(running = true, step = "servers", provider = p)
-            val got = if (p == Accounts.SURFSHARK) surfsharkServers() else windscribeServers(freeOnly = false)
+            val got = if (p == Accounts.SURFSHARK) surfsharkServers() else windscribeServers()
             if (!got.ok) {
                 _setup.value = Setup(step = "failed", provider = p, error = got.text)
                 return@withContext got
@@ -280,8 +353,8 @@ class RelayCore(private val app: Application) {
     val hasCredentials: StateFlow<Boolean> = _hasCredentials.asStateFlow()
 
     private fun readHasCredentials() {
-        _hasCredentials.value = credentials(Accounts.SURFSHARK) != null ||
-            credentials(Accounts.WINDSCRIBE) != null
+        _hasCredentials.value = usable(Accounts.SURFSHARK) != null ||
+            usable(Accounts.WINDSCRIBE) != null
     }
 
     // -- the service ------------------------------------------------------------
@@ -316,11 +389,21 @@ class RelayCore(private val app: Application) {
     private fun readService() {
         val note = RelayVpnService.status
         val up = RelayVpnService.exitAddress.isNotEmpty()
-        val failed = note.startsWith("failed")
-        val busy = !up && !failed && (RelayVpnService.total > 0 ||
+        var failed = note.startsWith("failed")
+        // Turned away everywhere: the next account first, and busy meanwhile
+        // rather than a failure that is about to stop being true.
+        if (failed && !up) {
+            val why = note.removePrefix("failed: ").removePrefix("failed")
+            if (swapping) failed = false
+            else if (answered != attempt && why.startsWith("credentials-refused")) {
+                answered = attempt
+                if (failOver(why)) failed = false
+            }
+        }
+        val busy = !up && (swapping || (!failed && !note.startsWith("failed") && (RelayVpnService.total > 0 ||
             note.startsWith("racing") || note.startsWith("asked") ||
             note.startsWith("opening") || note.startsWith("finding") ||
-            note.startsWith("checking"))
+            note.startsWith("checking"))))
         val mode = when {
             // Up, but its exit stopped carrying and another is being found.
             // Shown as working rather than as on: "connected" here is the
@@ -347,7 +430,7 @@ class RelayCore(private val app: Application) {
             exitName = RelayVpnService.exitName,
             exitProvider = RelayVpnService.exitProvider,
             since = RelayVpnService.since,
-            failure = if (failed) note.removePrefix("failed: ").removePrefix("failed") else null,
+            failure = if (failed) whyFailed(note.removePrefix("failed: ").removePrefix("failed")) else null,
         )
         if (up && was.exitAddress != RelayVpnService.exitAddress) startSeenAs()
         if (!up) {
@@ -358,6 +441,106 @@ class RelayCore(private val app: Application) {
     }
 
     @Volatile private var connecting = false
+
+    // -- the next account, when this one is turned away --------------------------
+
+    /** What the last connect was toward, for the same pick again on another account. */
+    @Volatile private var lastCode: String? = null
+    /** Counts connects, so one failure is answered once however often it is broadcast. */
+    @Volatile private var attempt = 0
+    @Volatile private var answered = -1
+    /** Between choosing the next account and its race starting: busy, not failed. */
+    @Volatile private var swapping = false
+    /** Accounts already tried since Connect was pressed - each one once. */
+    private val tried: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+    /**
+     * Every exit turned the account away: put the next account of the
+     * provider that refused in use and connect again, the desktop's
+     * _next_account. Only where "Try the next account" is on, only with a
+     * spare that can be used without typing anything, and each account once
+     * per press of Connect. True when another attempt is under way.
+     *
+     * Which provider refused is in the core's sentence ("... of 6 Windscribe
+     * exits ..."). A place that refused while the rest of the fleet took the
+     * account is "place-refused" instead, and swaps nothing.
+     */
+    private fun failOver(why: String): Boolean {
+        val code = lastCode ?: return false
+        val who = PROVIDERS.filter {
+            why.contains(Accounts.title(it)) && providerOn(it) && (_failover.value[it] ?: true)
+        }
+        for (provider in who) {
+            val current = Accounts.active(app, provider) ?: continue
+            tried.add(current.optString("id"))
+            val spare = Accounts.spares(app, provider, tried.toSet()).firstOrNull { fitsFleet(it) } ?: continue
+            tried.add(spare.optString("id"))
+            swapping = true
+            scope.launch {
+                Accounts.activate(app, spare.optString("id"))
+                forget()
+                refreshAccounts()
+                _events.tryEmit("${nameOf(current)} was turned away by every exit. " +
+                    "Trying ${nameOf(spare)}.")
+                val r = try { start(code) } catch (e: Exception) { Said.no(e.message ?: e.toString()) }
+                swapping = false
+                if (!r.ok) {
+                    _events.tryEmit(r.text)
+                    readService()
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun nameOf(a: org.json.JSONObject) = a.optString("label").ifEmpty { a.optString("username") }
+
+    /**
+     * A Windscribe spare whose plan is on the other list's servers from the
+     * ones on the phone would be turned away by every one of them; trying it
+     * costs a whole race. One nothing is known about is tried.
+     */
+    private fun fitsFleet(a: org.json.JSONObject): Boolean {
+        if (a.optString("provider") != Accounts.WINDSCRIBE) return true
+        val plan = a.optJSONObject("plan") ?: return true
+        val tier = try { Relay.windscribeFleetTier() } catch (e: Exception) { return true }
+        return tier.isEmpty() || (if (Accounts.isFree(plan)) "free" else "pro") == tier
+    }
+
+    /** When Windscribe was last asked why every server refused, in ms. */
+    @Volatile private var limitAskedAt = 0L
+
+    /**
+     * The core's word for why, with the one thing it cannot know put in.
+     *
+     * Every exit refusing a Windscribe account looks the same from the exits,
+     * whether the password is wrong or the free month is used up - the proxy
+     * answers 407 either way. Windscribe's API can tell them apart, so a
+     * refusal is turned into "windscribe-limit: <why>" when the account in
+     * use is past its allowance: as it was last described, and asked again
+     * in the background (once a minute at most), which repaints this.
+     */
+    private fun whyFailed(why: String): String {
+        if (!why.startsWith("credentials-refused")) return why
+        if (Accounts.active(app, Accounts.WINDSCRIBE) == null) return why
+        val plan = Accounts.activePlan(app, Accounts.WINDSCRIBE)
+        val now = System.currentTimeMillis()
+        if (now - limitAskedAt > 60_000) {
+            limitAskedAt = now
+            scope.launch(io) {
+                val fresh = Providers.checkPlan(app)
+                if (fresh != null && Accounts.liveLimit(fresh) != Accounts.liveLimit(plan)) {
+                    refreshAccounts()
+                    readService()
+                }
+            }
+        }
+        val limit = Accounts.liveLimit(plan)
+        if (limit.isEmpty()) return why
+        Log.w(RelayVpnService.TAG, "windscribe-limit: $limit")
+        return "windscribe-limit: $limit"
+    }
 
     // -- addresses ----------------------------------------------------------------
 
@@ -481,8 +664,10 @@ class RelayCore(private val app: Application) {
     private fun catalogue(): Client {
         cat?.let { return it }
         val c = Relay.newClient("", "")
-        for (name in listOf(Accounts.SURFSHARK, Accounts.WINDSCRIBE)) {
-            credentials(name)?.let { (user, password) -> c.setCredentials(name, user, password) }
+        // Only the providers that are on: one switched off has no exits in
+        // the list and none in a race.
+        for (name in PROVIDERS) {
+            usable(name)?.let { (user, password) -> c.setCredentials(name, user, password) }
         }
         try {
             c.load()
@@ -491,12 +676,20 @@ class RelayCore(private val app: Application) {
             // the window has a whole screen for.
             Log.i(RelayVpnService.TAG, "nothing to read yet: ${e.message}")
         }
+        var only: List<String>? = null
         if (_source.value == "starred") {
             val files = starredFiles(c)
-            if (files.isNotEmpty()) {
-                try { c.setOnly(files) } catch (e: Exception) {
-                    Log.w(RelayVpnService.TAG, "starred: ${e.message}")
-                }
+            if (files.isNotEmpty()) only = files.lines().filter { it.isNotBlank() }
+        }
+        if (PROVIDERS.any { !providerOn(it) }) {
+            only = (only ?: c.everythingFiles().lines().filter { it.isNotBlank() })
+                .filter { providerOn(providerOfFile(it)) }
+        }
+        if (only != null) {
+            // Empty would read as "everything" to the core, so a name that
+            // matches nothing stands for "nothing".
+            try { c.setOnly(only.joinToString("\n").ifEmpty { NOTHING }) } catch (e: Exception) {
+                Log.w(RelayVpnService.TAG, "narrowing: ${e.message}")
             }
         }
         cat = c
@@ -854,8 +1047,10 @@ class RelayCore(private val app: Application) {
             AppFiles.count(AppFiles.pinned(app)) == 0 ->
                 Said.no("No servers yet. Get them under Settings → Accounts, " +
                     "or import a folder of configs under Settings → Servers.")
-            credentials(Accounts.SURFSHARK) == null && credentials(Accounts.WINDSCRIBE) == null ->
-                Said.no("No account yet. Add one under Settings → Accounts.")
+            usable(Accounts.SURFSHARK) == null && usable(Accounts.WINDSCRIBE) == null ->
+                Said.no(if (credentials(Accounts.SURFSHARK) == null && credentials(Accounts.WINDSCRIBE) == null)
+                    "No account yet. Add one under Settings → Accounts."
+                    else "The providers with an account are switched off. Turn one on under Settings → Accounts.")
             else -> Said.OK
         }
         else -> if (_tunnel.value.ready) Said.OK
@@ -863,6 +1058,12 @@ class RelayCore(private val app: Application) {
     }
 
     fun connect(code: String): Said {
+        // A press of Connect starts the accounts tried over again.
+        tried.clear()
+        return start(code)
+    }
+
+    private fun start(code: String): Said {
         ready().let { if (!it.ok) return it }
         val intent = Intent(app, RelayVpnService::class.java)
             .setAction(RelayVpnService.ACTION_START)
@@ -876,8 +1077,8 @@ class RelayCore(private val app: Application) {
             // every Surfshark exit was asked with the wrong one and refused -
             // hidden in a country race by the Windscribe exits beside it, and
             // the whole answer for a Surfshark city or server picked alone.
-            val surfshark = credentials(Accounts.SURFSHARK)
-            val windscribe = credentials(Accounts.WINDSCRIBE)
+            val surfshark = usable(Accounts.SURFSHARK)
+            val windscribe = usable(Accounts.WINDSCRIBE)
             if (surfshark == null && windscribe == null) {
                 return Said.no("No account yet. Add one under Settings → Accounts.")
             }
@@ -896,7 +1097,14 @@ class RelayCore(private val app: Application) {
             val only = when {
                 code != "auto" -> try { c.poolFiles(code) } catch (e: Exception) { "" }
                 _source.value == "starred" -> starredFiles(c)
+                // A provider switched off: "everything" is the rest.
+                PROVIDERS.any { !providerOn(it) } -> c.everythingFiles().lines()
+                    .filter { it.isNotBlank() && providerOn(providerOfFile(it)) }.joinToString("\n")
                 else -> ""
+            }.lines().filter { it.isNotBlank() && providerOn(providerOfFile(it)) }.joinToString("\n")
+            if (only.isBlank() && PROVIDERS.any { !providerOn(it) }) {
+                return Said.no("Nothing to connect through from the providers that are on. " +
+                    "Turn the other one on under Settings → Accounts, or get its servers.")
             }
             if (code != "auto" && only.isBlank()) {
                 return Said.no("Nothing is left behind that pick - its servers were re-pinned " +
@@ -941,6 +1149,8 @@ class RelayCore(private val app: Application) {
             }
         }
         connecting = true
+        lastCode = code
+        attempt++
         // This one is built from the split as it is now.
         _splitPending.value = false
         _conn.update { it.copy(mode = Mode.BUSY, failure = null, asked = 0, total = 0) }
@@ -1121,45 +1331,85 @@ class RelayCore(private val app: Application) {
 
     @Volatile private var pending: Signin? = null
 
-    /** Half one of a Windscribe sign-in: fetch the puzzle. */
+    /**
+     * Half one of a Windscribe sign-in: a token, and the puzzle when there is
+     * one. Windscribe does not always ask for a puzzle - and then its own
+     * client goes straight on to the login with the token alone, which is
+     * what a null captcha here means. Refusing it ("sent no puzzle") was the
+     * whole of the sign-in failing for those accounts.
+     */
     suspend fun beginWindscribe(label: String, user: String, password: String):
-        Pair<Said, Pair<String, Captcha>?> = withContext(io) {
+        Pair<Said, Pair<String, Captcha?>?> = withContext(io) {
         val username = user.trim()
         if (username.isEmpty()) return@withContext Said.no("Enter the username.") to null
         if (password.isEmpty()) return@withContext Said.no("Enter the password.") to null
         val begun = Providers.begin(username, password)
         if (!begun.optBoolean("ok")) {
-            return@withContext Said.no(begun.optString("error", "Windscribe did not answer.")) to null
+            return@withContext Said(false, begun.optString("error", "Windscribe did not answer."),
+                begun.optInt("code")) to null
         }
-        val captcha = parseCaptcha(begun.optJSONObject("captcha"))
-            ?: return@withContext Said.no("Windscribe sent no puzzle.") to null
         pending = Signin(username, password, label.trim())
-        Said.OK to (begun.optString("token") to captcha)
+        Said.OK to (begun.optString("token") to parseCaptcha(begun.optJSONObject("captcha")))
     }
 
     /**
-     * Half two, sent the moment the puzzle is released. One attempt: a token
-     * is spent whether the answer was right or not, and asking again with it
-     * is how an account gets rate-limited - so the pending sign-in is dropped
-     * either way.
+     * Start again a sign-in that Windscribe answered with "two-factor code
+     * needed". The name and password were kept for this; the token that
+     * answer spent cannot be used twice, so this is a new one - and a new
+     * puzzle, if they want one. Run only by the person pressing Continue.
+     */
+    suspend fun restartWindscribe(): Pair<Said, Pair<String, Captcha?>?> = withContext(io) {
+        val waiting = pending ?: return@withContext Said.no(
+            "Start the sign-in again - the first half of it has been forgotten.") to null
+        val begun = Providers.begin(waiting.username, waiting.password)
+        if (!begun.optBoolean("ok")) {
+            pending = null
+            return@withContext Said.no(begun.optString("error", "Windscribe did not answer.")) to null
+        }
+        Said.OK to (begun.optString("token") to parseCaptcha(begun.optJSONObject("captcha")))
+    }
+
+    /** Forget a sign-in left waiting for its two-factor code. */
+    fun cancelWindscribe() { pending = null }
+
+    /**
+     * Half two, sent the moment the puzzle is released - or at once, when
+     * there was none. One attempt: a token is spent whether the answer was
+     * right or not, and asking again with it is how an account gets
+     * rate-limited - so the pending sign-in is dropped, unless what was
+     * missing is a two-factor code (1340, 1341): then the password was right,
+     * and it is kept for [restartWindscribe]. The [Said] carries the code.
      */
     suspend fun finishWindscribe(
         token: String, solution: String, trailX: List<Int>, trailY: List<Int>, code2fa: String,
     ): Said = withContext(io) {
         val waiting = pending ?: return@withContext Said.no(
             "Start the sign-in again - the first half of it has been forgotten.")
+        var keep = false
         try {
             val out = Providers.signIn(app, waiting.username, waiting.password, waiting.label,
-                token, solution, trailX.joinToString(","), trailY.joinToString(","), code2fa)
+                token, solution, trailX.joinToString(","), trailY.joinToString(","),
+                code2fa.filterNot { it.isWhitespace() })
             if (!out.optBoolean("ok")) {
-                Said.no(out.optString("error").ifEmpty { "Windscribe said no." })
+                val code = out.optInt("code")
+                keep = code == WS_NEED_2FA || code == WS_BAD_2FA
+                Said(false, out.optString("error").ifEmpty { "Windscribe said no." }, code)
             } else {
                 forget()
                 refreshAccounts()
-                Said.OK
+                // Free or Pro decides which servers it gets; a used-up month
+                // is worth saying now rather than at the first Connect.
+                // Signed in either way, so ok either way; the text says it.
+                val limit = out.optString("limit")
+                val usage = out.optString("usage")
+                Said(true, when {
+                    limit.isNotEmpty() -> "Signed in to Windscribe. $limit"
+                    usage.isNotEmpty() -> "Signed in to Windscribe ($usage). Now get its servers."
+                    else -> ""
+                })
             }
         } finally {
-            pending = null
+            if (!keep) pending = null
         }
     }
 
@@ -1167,7 +1417,15 @@ class RelayCore(private val app: Application) {
         val a = Accounts.activate(app, id) ?: return@withContext Said.no("No such account.")
         forget()
         refreshAccounts()
-        Said(true, "Using ${a.optString("label")}.")
+        // A free account put in use over a Pro one's servers, or the other
+        // way round: those servers turn it away, so its own list is fetched.
+        val plan = a.optJSONObject("plan")
+        if (a.optString("provider") == Accounts.WINDSCRIBE && plan != null &&
+            (if (Accounts.isFree(plan)) "free" else "pro") != Relay.windscribeFleetTier()
+        ) scope.launch { prepareServers(Accounts.WINDSCRIBE) }
+        val limit = Accounts.liveLimit(plan)
+        Said(limit.isEmpty(), "Using ${a.optString("label")}." +
+            (if (limit.isNotEmpty()) " $limit" else ""))
     }
 
     /** The configs stay: they cost nothing and are worth having if it comes back. */
@@ -1181,7 +1439,17 @@ class RelayCore(private val app: Application) {
     suspend fun windscribeRefresh(): Said = withContext(io) {
         val o = Providers.refresh(app)
         forget()
-        if (o.optBoolean("ok")) Said(true, "Fresh credential.") else Said.no(o.optString("error"))
+        if (!o.optBoolean("ok")) return@withContext Said.no(o.optString("error"))
+        refreshAccounts()
+        // Gone free or gone Pro since the servers were fetched: its own list.
+        if (o.optBoolean("refetch")) scope.launch { prepareServers(Accounts.WINDSCRIBE) }
+        val limit = o.optString("limit")
+        val usage = o.optString("usage")
+        when {
+            limit.isNotEmpty() -> Said(false, limit)
+            usage.isNotEmpty() -> Said(true, "Fresh credential - $usage.")
+            else -> Said(true, "Fresh credential.")
+        }
     }
 
     // -- providers' server lists --------------------------------------------------------
@@ -1196,13 +1464,26 @@ class RelayCore(private val app: Application) {
         Said(true, "${o.optInt("added")} new, ${o.optInt("total")} in all. Pin them next.")
     }
 
-    suspend fun windscribeServers(freeOnly: Boolean): Said = withContext(io) {
-        val o = Providers.windscribe(freeOnly)
+    /**
+     * Windscribe's fleet for the account in use: the free list for a free
+     * account, the Pro list otherwise. They are different machines - a free
+     * account given the Pro list is refused by every one of them - so this is
+     * not a preference. [freeOnly] overrides it; null asks the account, as
+     * Windscribe described it last (asked again here, where it answers).
+     */
+    suspend fun windscribeServers(freeOnly: Boolean? = null): Said = withContext(io) {
+        val free = freeOnly ?: Accounts.isFree(
+            Providers.checkPlan(app) ?: Accounts.activePlan(app, Accounts.WINDSCRIBE))
+        val o = Providers.windscribe(free)
         if (!o.optBoolean("ok")) return@withContext Said.no(o.optString("error", "Windscribe did not answer."))
         Pin.rememberInbox(app, AppFiles.windscribe(app))
         refreshList()
         refreshPinPlan()
-        Said(true, "${o.optInt("written")} written. Pin them next.")
+        val pruned = o.optInt("pruned")
+        Said(true, "${o.optInt("written")} written" +
+            (if (free) " - the free servers, for a free account" else "") +
+            (if (pruned > 0) "; $pruned this account cannot use were taken away" else "") +
+            ". Pin them next.")
     }
 
     // -- pinning ---------------------------------------------------------------------

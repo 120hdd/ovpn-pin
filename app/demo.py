@@ -280,17 +280,23 @@ def _install_providers(surfshark, windscribe):
         time.sleep(0.6)
         name = (username or 'demo').strip().lower()
         return {'session_auth_hash': f'demo-session-{name}', 'username': name,
-                'premium': True}
+                'premium': True, 'plan': account_status(None)}
 
     def proxy_credentials(session_auth_hash):
         name = str(session_auth_hash or '').replace('demo-session-', '') or 'demo'
         return (f'{name}-proxy', 'demo-password')
+
+    def account_status(session_auth_hash):
+        # Pro, so the demo's fleet is the one it already seeds.
+        return {'premium': True, 'status': 1, 'used': 0, 'max': -1,
+                'reset': '', 'expires': '', 'at': int(time.time())}
 
     surfshark.servers = ss_servers
     windscribe.servers = ws_servers
     windscribe.begin_login = begin_login
     windscribe.finish_login = finish_login
     windscribe.proxy_credentials = proxy_credentials
+    windscribe.account_status = account_status
 
 
 # ---------------------------------------------------------------- pinning

@@ -36,8 +36,10 @@ is how that happens. One attempt, then say what went wrong and stop.
 """
 
 import base64
+import calendar
 import csv
 import ctypes
+import datetime
 import hashlib
 import json
 import os
@@ -53,7 +55,23 @@ import paths
 import upstream
 
 API = 'https://api.windscribe.com'
-SERVER_LIST = 'https://assets.windscribe.com/serverlist/firefox/1/1'
+
+# Two lists, not one list with a flag on it. The number after the platform is
+# whether the asker is Pro, and the two answers share no hostname at all -
+# measured 2026-12-05: 61 free hosts, 358 Pro hosts, none in common, and the
+# same city on different machines (Frankfurt free de-040 146.70.62.66, Pro
+# de-042 135.136.0.2). A free account dialled at a Pro host is answered 407,
+# which is what "no proxy for this account" was for every free user while
+# this was hard-coded to 1. wsnet builds the same path:
+# serverlist/<platform>/<0|1>/<revision>.
+SERVER_LIST = 'https://assets.windscribe.com/serverlist/firefox/{pro}/1'
+
+FREE, PRO = 'free', 'pro'
+
+# Which of the two lists the configs on disk came from. Kept because the two
+# fleets are disjoint: an account that moves between them has to have the
+# other list's exits taken away, or it goes on racing hosts that refuse it.
+FLEET_PATH = os.path.join(paths.STATE_DIR, 'windscribe-fleet.json')
 
 # src/settings.h, Windscribe/wsnet: serverSharedKey() and signatureToken().
 # The second one is spelled the way they spell it.
@@ -112,10 +130,35 @@ MARK = '.ws.'
 
 TIMEOUT = 30
 
-# The two error codes worth telling apart from every other failure, because
-# each has a different thing for the person to do about it.
+# The error codes worth telling apart from every other failure, because each
+# has a different thing for the person to do about it. The meanings are the
+# ones Windscribe's own client gives them (Desktop-App, sessionstatus.cpp).
+SESSION_INVALID = 701     # the saved session is gone: sign in again
+BAD_LOGIN = 702           # wrong username or password
+DISABLED = (703, 706)     # the account is disabled; their message says why
 RATE_LIMITED = 707        # wait; do not try again in a loop
 CAPTCHA_REQUIRED = 708    # solve the slider
+NEED_2FA = 1340           # two-factor is on and no code was sent
+BAD_2FA = 1341            # a code was sent and it was not the current one
+TWO_FACTOR = (NEED_2FA, BAD_2FA)
+
+# What /Session says about the account itself: `status` 1 is in good
+# standing, 2 is out of data (free) or expired (Pro), 3 is banned. Their
+# client blocks connecting on 2 and 3, and so does their proxy - with the
+# same 407 a wrong password gets, which is why this has to be asked rather
+# than guessed from the refusal.
+STATUS_OK, STATUS_OUT, STATUS_BANNED = 1, 2, 3
+
+# What the sentences below say, so the page and the log word it one way.
+SAID_FOR_CODE = {
+    BAD_LOGIN: 'Windscribe did not accept that username and password.',
+    NEED_2FA: ('This account has two-factor sign-in on. Enter the code from '
+               'your authenticator app to finish.'),
+    BAD_2FA: ('Windscribe did not accept that two-factor code. Codes change '
+              'every 30 seconds - enter the one showing now.'),
+    SESSION_INVALID: ('The saved Windscribe sign-in is no longer valid - it '
+                      'was signed out on their side. Sign in again.'),
+}
 
 
 class ApiError(RuntimeError):
@@ -269,8 +312,19 @@ def _call(url, payload=None):
 
     if isinstance(body, dict) and body.get('errorCode') is not None:
         code = body.get('errorCode')
-        raise ApiError(body.get('errorMessage') or f'error {code}',
-                       code, body.get('errorDescription'))
+        try:
+            code = int(code)
+        except (TypeError, ValueError):
+            pass
+        message = body.get('errorMessage') or f'error {code}'
+        # Their wording for these is written for their own app's screens
+        # ("Please enter your 2FA code") and says nothing about what to do
+        # here; the disabled one is theirs to explain, so it is kept.
+        if code in SAID_FOR_CODE:
+            message = SAID_FOR_CODE[code]
+        elif code in DISABLED:
+            message = f'Windscribe has disabled this account: {message}'
+        raise ApiError(message, code, body.get('errorDescription'))
     return body
 
 
@@ -366,7 +420,10 @@ def finish_login(username, password, token, solution,
         'session_type_id': SESSION_TYPE_EXTENSION,
         'secure_token': token,
         'secure_token_sig': _signature(token),
-        'captcha_solution': str(solution),
+        # Empty when no puzzle was asked, which is what Windscribe's own
+        # client sends then too (wsnet, buildCaptchaParams) - not "0", which
+        # is an answer to a puzzle nobody was shown.
+        'captcha_solution': '' if solution is None else str(solution),
         'captcha_trail': _trail(trail_x, trail_y),
     }
     if code2fa:
@@ -377,10 +434,145 @@ def finish_login(username, password, token, solution,
     session_hash = data.get('session_auth_hash')
     if not session_hash:
         raise ApiError('Windscribe accepted the login but returned no session.')
+    plan = plan_of(data)
     return {'session_auth_hash': session_hash,
             'username': data.get('username') or username,
-            'premium': bool(data.get('is_premium')),
+            'premium': plan['premium'],
+            'plan': plan,
             'user_id': data.get('user_id')}
+
+
+# -- what the account is allowed -----------------------------------------
+
+
+def plan_of(data):
+    """The part of a /Session answer that says what the account may use.
+
+    The same fields come back from the login and from asking about a session
+    later, so one reader serves both. Bytes, as Windscribe counts them;
+    `max` of -1 is unlimited, which is what a Pro account has.
+    """
+    def number(key, default=0):
+        try:
+            return int(float(data.get(key)))
+        except (TypeError, ValueError):
+            return default
+
+    return {'premium': number('is_premium') == 1,
+            'status': number('status', STATUS_OK) or STATUS_OK,
+            'used': number('traffic_used'),
+            'max': number('traffic_max', -1),
+            'reset': data.get('last_reset') or '',
+            'expires': data.get('premium_expiry_date') or '',
+            'at': int(time.time())}
+
+
+def account_status(session_auth_hash):
+    """Ask Windscribe what this session's account is allowed right now.
+
+    One GET, no puzzle - the same call their own client makes on a timer.
+    It is the only way to tell "out of data" from every other reason the
+    proxy says 407, because the proxy says 407 for all of them.
+    """
+    body = _get('Session', {'session_auth_hash': session_auth_hash})
+    data = (body or {}).get('data') or {}
+    if not data:
+        raise ApiError('Windscribe said nothing about this account.')
+    return plan_of(data)
+
+
+def tier_of(plan):
+    """Which server list an account belongs on. Pro unless known otherwise,
+    because that is the list every account was given before this knew."""
+    if isinstance(plan, dict) and plan.get('premium') is False:
+        return FREE
+    return PRO
+
+
+def _gb(n):
+    gb = n / 1024 ** 3
+    return f'{gb:.1f}'.rstrip('0').rstrip('.') if gb < 10 else f'{gb:.0f}'
+
+
+def _reset_day(last_reset):
+    """The day the free allowance comes back - a month after the last reset
+    - or None when the date is missing or not one."""
+    try:
+        y, m, d = (int(x) for x in str(last_reset).split('-')[:3])
+        datetime.date(y, m, d)
+    except ValueError:
+        return None
+    y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    # 31 January resets on the last day of February, not on 3 March.
+    return datetime.date(y, m, min(d, calendar.monthrange(y, m)[1]))
+
+
+def _next_reset(last_reset):
+    day = _reset_day(last_reset)
+    return f'{day.day} {calendar.month_abbr[day.month]} {day.year}' if day else ''
+
+
+def still_true(plan):
+    """Whether a kept answer about the allowance can still be believed.
+
+    A used-up free month stops being true on the day it resets, whether or
+    not anybody asked again; a run-out Pro plan or a ban stays true until
+    somebody does something about it.
+    """
+    if not isinstance(plan, dict):
+        return False
+    if plan.get('status') != STATUS_OUT or plan.get('premium'):
+        return True
+    back = _reset_day(plan.get('reset'))
+    if not back:
+        # No date to go by: a day, which is about how stale a guess about
+        # a monthly allowance can get before it misleads.
+        return time.time() - (plan.get('at') or 0) < 24 * 3600
+    return datetime.date.today() < back
+
+
+def usage_said(plan):
+    """The account's allowance as a phrase for the roster: "Free · 3.2 of 10
+    GB used", "Pro". '' when nothing is known yet."""
+    if not isinstance(plan, dict) or 'premium' not in plan:
+        return ''
+    if plan.get('premium'):
+        return 'Pro'
+    most = plan.get('max', -1)
+    if most is None or most <= 0:
+        return 'Free'
+    return f"Free · {_gb(plan.get('used') or 0)} of {_gb(most)} GB used"
+
+
+def limit_said(plan):
+    """A sentence when the account is past what it is allowed, else None.
+
+    This is the answer to "every server turned this account away" that the
+    servers themselves cannot give: their 407 is the same for a used-up
+    allowance as for a wrong password.
+    """
+    if not isinstance(plan, dict):
+        return None
+    status = plan.get('status')
+    if status == STATUS_BANNED:
+        return ('Windscribe has disabled this account, so every server turns '
+                'it away. Their support can say why.')
+    if status != STATUS_OUT:
+        return None
+    if plan.get('premium'):
+        when = plan.get('expires') or ''
+        return ('This Windscribe Pro plan has run out'
+                + (f' (it ended {when})' if when else '')
+                + ', so every server turns it away. Renew it, or use another '
+                  'account.')
+    most = plan.get('max') or 0
+    used = (f" - {_gb(plan.get('used') or 0)} of {_gb(most)} GB"
+            if most > 0 else '')
+    back = _next_reset(plan.get('reset'))
+    return ('This Windscribe account has used up its free data for the month'
+            + used + ', so every server turns it away until it resets'
+            + (f' on {back}' if back else '')
+            + '. Use another account, or upgrade it to Pro.')
 
 
 def proxy_credentials(session_auth_hash):
@@ -648,13 +840,19 @@ def _city_codes(pairs):
     return out
 
 
-def servers(timeout=TIMEOUT):
-    """Every exit Windscribe publishes, flattened.
+def servers(timeout=TIMEOUT, premium=True):
+    """Every exit Windscribe publishes for one kind of account, flattened.
 
     The list carries hostnames and no addresses, which is exactly the shape
     this repo is built for: resolving them honestly and pinning the result is
     machinery that already exists.
+
+    premium picks the list, and it is not a filter over one list: see
+    SERVER_LIST. In the free one only the groups marked pro=0 have hosts in
+    them; the rest are listed by name, empty, so a free app can draw them
+    locked.
     """
+    url = SERVER_LIST.format(pro=1 if premium else 0)
     # Both ways out, for the reason in _routes, and measured here rather than
     # assumed: on the line this was written on the proxied request answers
     # 403 and the direct one answers 200 - the reverse of the login, which is
@@ -668,7 +866,7 @@ def servers(timeout=TIMEOUT):
     trouble = None
     for _label, opener in _routes():
         request = urllib.request.Request(
-            SERVER_LIST, headers={'Accept': 'application/json'})
+            url, headers={'Accept': 'application/json'})
         try:
             with opener(request, timeout=timeout) as response:
                 body = json.loads(response.read().decode('utf-8', 'replace'))
@@ -686,6 +884,11 @@ def servers(timeout=TIMEOUT):
         if len(code) != 2:
             continue
         for group in country.get('groups') or []:
+            # A free account is let into pro=0 groups only. The free list
+            # leaves the others' hosts out already; this says so rather than
+            # leaning on it.
+            if not premium and str(group.get('pro')) == '1':
+                continue
             entries.append((code, country, group,
                             group.get('city') or group.get('nick') or 'city'))
     codes = _city_codes({(code, city) for code, _c, _g, city in entries})
@@ -709,12 +912,13 @@ def servers(timeout=TIMEOUT):
                         'gbps': 10 if str(group.get('link_speed')) == '10000'
                         else 1,
                         'p2p': bool(country.get('p2p')),
-                        # The country's flag and not the group's. Every group
-                        # in the list carries pro=1, including the ones in the
-                        # thirteen countries a free account can reach, so
-                        # reading it would mark the whole fleet premium and
-                        # make free_only return nothing at all.
-                        'premium': bool(country.get('premium_only')),
+                        # Off the free list, nothing is premium. On the Pro
+                        # list every group says pro=1 - that list is the Pro
+                        # one, so the group flag says nothing - and the
+                        # country's flag is the only hint left of where a
+                        # free account could go too.
+                        'premium': bool(premium
+                                        and country.get('premium_only')),
                         'health': host.get('health')})
     return out
 
@@ -735,7 +939,58 @@ def config_text(hostname):
             f'remote {hostname} 443\n')
 
 
-def write_configs(dest=None, free_only=False, per_city=None):
+def fleet_tier():
+    """Which list the configs on disk came from: FREE or PRO.
+
+    PRO when nothing was recorded, because before there was a record every
+    fetch was of the Pro list - so a free account on an older install is
+    holding Pro exits, and its first fetch has to take them away.
+    """
+    try:
+        with open(FLEET_PATH, encoding='utf-8') as f:
+            got = json.load(f)
+        return FREE if (got or {}).get('tier') == FREE else PRO
+    except (OSError, ValueError, AttributeError):
+        return PRO
+
+
+def _note_fleet(tier):
+    try:
+        os.makedirs(paths.STATE_DIR, exist_ok=True)
+        with open(FLEET_PATH, 'w', encoding='utf-8') as f:
+            json.dump({'tier': tier, 'at': int(time.time())}, f)
+    except OSError:
+        pass
+
+
+def prune(keep, folders):
+    """Take away the Windscribe exits that are not in `keep` (config stems).
+
+    Only `.ws.` files, and only these folders: Surfshark's exits share the
+    pinned folder and are none of this function's business. Run when the
+    account moves between the free and the Pro list, which share no host -
+    an exit from the other list is one that turns this account away every
+    time it is raced.
+    """
+    gone = 0
+    for folder in folders:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            if (name.endswith('.ovpn') and is_windscribe(name)
+                    and config_stem(name) not in keep):
+                try:
+                    os.remove(os.path.join(folder, name))
+                    gone += 1
+                except OSError:
+                    pass
+    return gone
+
+
+def write_configs(dest=None, free_only=False, per_city=None, premium=None,
+                  prune_in=()):
     """Turn the published list into unpinned configs the rest of the app
     already understands.
 
@@ -743,12 +998,20 @@ def write_configs(dest=None, free_only=False, per_city=None):
     catalogue its country and its city, and the `.ws.` in the middle is what
     later tells the app to use the Windscribe credential and to distrust a
     bare `200`. Pinning appends the address and keeps the rest.
+
+    premium says which list: the account's own, when the caller knows it.
+    free_only is the older way of asking for the free one and means the same.
+    When the list is not the one the folder holds, the old list's exits are
+    taken out of `dest` and every folder in `prune_in` - the pinned copies
+    too, or the race goes on finding them.
     """
     dest = dest or CONFIG_DIR
     os.makedirs(dest, exist_ok=True)
-    fleet = servers()
-    if free_only:
-        fleet = [s for s in fleet if not s['premium']]
+    if premium is None:
+        premium = not free_only
+    tier = PRO if premium else FREE
+    was = fleet_tier()
+    fleet = servers(premium=premium)
 
     if per_city:
         capped, seen = [], {}
@@ -787,9 +1050,14 @@ def write_configs(dest=None, free_only=False, per_city=None):
     except OSError:
         pass
 
+    pruned = 0
+    if tier != was:
+        pruned = prune(set(note), [dest] + [f for f in prune_in if f])
+    _note_fleet(tier)
+
     return {'folder': dest, 'written': len(written),
             'countries': len({s['country'] for s in fleet}),
-            'total': len(fleet)}
+            'total': len(fleet), 'tier': tier, 'pruned': pruned}
 
 
 # -- proving a tunnel actually carries -----------------------------------

@@ -30,6 +30,9 @@ object Accounts {
 
     private val LABELS = mapOf(SURFSHARK to "Surfshark", WINDSCRIBE to "Windscribe")
 
+    /** "Surfshark", "Windscribe". */
+    fun title(provider: String): String = LABELS[provider] ?: provider
+
     private fun store(ctx: Context) = File(AppFiles.state(ctx), "accounts.json")
 
     // -- the file --------------------------------------------------------------
@@ -176,6 +179,9 @@ object Accounts {
                 put("hasPassword", hasPassword)
                 put("signedIn", signedIn)
                 put("added", a.optLong("added"))
+                val plan = a.optJSONObject("plan")
+                put("usage", plan?.optString("usage").orEmpty())
+                put("limit", liveLimit(plan))
             })
         }
         out.sortWith(compareBy({ it.optString("provider") },
@@ -184,6 +190,68 @@ object Accounts {
         val array = JSONArray()
         for (a in out) array.put(a)
         return array
+    }
+
+    // -- what a Windscribe account is allowed ------------------------------------
+
+    /**
+     * A kept plan's limit sentence, while it is still true: a used-up free
+     * month stops being so on the day it resets, whether or not anybody asked
+     * again (`limitUntil`, from the core; 0 means until somebody acts).
+     */
+    fun liveLimit(plan: JSONObject?): String {
+        val limit = plan?.optString("limit").orEmpty()
+        if (limit.isEmpty()) return ""
+        val until = plan?.optLong("limitUntil") ?: 0L
+        return if (until == 0L || System.currentTimeMillis() / 1000 < until) limit else ""
+    }
+
+    /** What Windscribe last said about this provider's account in use. */
+    fun activePlan(ctx: Context, provider: String): JSONObject? =
+        active(ctx, provider)?.optJSONObject("plan")
+
+    /**
+     * Whether the account in use gets Windscribe's free list. Only when it is
+     * known to be free: an account nothing is known about keeps the Pro list
+     * every account was given before this knew the difference.
+     */
+    fun isFree(plan: JSONObject?): Boolean =
+        plan != null && plan.has("premium") && !plan.optBoolean("premium")
+
+    /** Keep what Windscribe said about an account's allowance. */
+    fun setPlan(ctx: Context, id: String, plan: JSONObject) {
+        val state = load(ctx)
+        val a = row(state, id) ?: return
+        a.put("plan", plan)
+        save(ctx, state)
+    }
+
+    /**
+     * This provider's accounts other than the one in use that could be put
+     * in use without typing anything, in the order they were added - the
+     * desktop's spares(). Surfshark needs its password kept; Windscribe its
+     * proxy credential, and not to be known to be past its allowance.
+     */
+    fun spares(ctx: Context, provider: String, skip: Set<String>): List<JSONObject> {
+        val state = load(ctx)
+        val current = state.optJSONObject("active")?.optString(provider).orEmpty()
+        val all = rows(state)
+        val out = ArrayList<JSONObject>()
+        for (i in 0 until all.length()) {
+            val a = all.getJSONObject(i)
+            val id = a.optString("id")
+            if (a.optString("provider") != provider || id == current || id in skip) continue
+            val ready = if (provider == WINDSCRIBE) {
+                !Secrets.get(ctx, "proxyUser:$id").isNullOrEmpty() &&
+                    !Secrets.get(ctx, "proxyPass:$id").isNullOrEmpty() &&
+                    liveLimit(a.optJSONObject("plan")).isEmpty()
+            } else {
+                a.optBoolean("hasPassword") && !Secrets.get(ctx, "pw:$id").isNullOrEmpty()
+            }
+            if (ready) out.add(a)
+        }
+        out.sortBy { it.optLong("added") }
+        return out
     }
 
     // -- changing it -----------------------------------------------------------
@@ -199,6 +267,7 @@ object Accounts {
         ctx: Context, provider: String, label: String, username: String,
         password: String? = null, session: String? = null,
         proxyUser: String? = null, proxyPass: String? = null,
+        plan: JSONObject? = null,
     ): JSONObject {
         val state = load(ctx)
         val all = rows(state)
@@ -230,6 +299,7 @@ object Accounts {
         if (!session.isNullOrEmpty()) Secrets.put(ctx, "session:$id", session)
         if (!proxyUser.isNullOrEmpty()) Secrets.put(ctx, "proxyUser:$id", proxyUser)
         if (!proxyPass.isNullOrEmpty()) Secrets.put(ctx, "proxyPass:$id", proxyPass)
+        if (plan != null) found.put("plan", plan)
 
         state.optJSONObject("active")?.put(provider, id)
         state.put("adopted", true)

@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,18 +67,24 @@ private enum class Who(val key: String, val label: String) {
  * by the exits themselves, so it is two writes. Windscribe is a login behind
  * a puzzle: this fetches the puzzle and [Captcha] finishes it.
  *
- * One account per provider: a provider that already has one is shown as
- * added and cannot be picked, so the way to change it is to remove it first.
+ * As many accounts per provider as you like, as on the desktop: a second one
+ * is put in use and the first kept, to switch back to or to be tried next
+ * when this one is turned away. The same username again updates the one
+ * already there rather than adding a twin.
+ *
+ * [provider] is "" from the list's own Add account: then the sheet asks which.
  */
 @Composable
 fun AddAccount(
     open: Boolean,
     provider: String,
-    /** Providers that already have an account. */
-    taken: Set<String>,
     onClose: () -> Unit,
     addSurfshark: suspend (String, String, String) -> Said,
-    beginWindscribe: suspend (String, String, String) -> Pair<Said, Pair<String, Captcha>?>,
+    /** A token, and the puzzle - or a null puzzle when Windscribe asked for none. */
+    beginWindscribe: suspend (String, String, String) -> Pair<Said, Pair<String, Captcha?>?>,
+    /** The same, again, for a sign-in that is waiting for its two-factor code. */
+    restartWindscribe: suspend () -> Pair<Said, Pair<String, Captcha?>?>,
+    cancelWindscribe: () -> Unit,
     finishWindscribe: suspend (String, String, List<Int>, List<Int>, String) -> Said,
     /** The line to show, and which provider the new account is for. */
     onDone: (String, String) -> Unit,
@@ -90,42 +97,100 @@ fun AddAccount(
     var said by remember { mutableStateOf<Said?>(null) }
     var busy by remember { mutableStateOf(false) }
     var puzzle by remember { mutableStateOf<Pair<String, Captcha>?>(null) }
+    // Windscribe answered that this account has two-factor on: the name and
+    // password are held by the core, and Continue starts again with the code.
+    var need2fa by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    fun drop2fa() {
+        if (need2fa) { need2fa = false; cancelWindscribe() }
+    }
 
     LaunchedEffect(open, provider) {
         if (open) who = if (provider == Who.WINDSCRIBE.key) Who.WINDSCRIBE else Who.SURFSHARK
     }
     LaunchedEffect(open) {
         if (!open) {
+            drop2fa()
             user = ""; password = ""; twoFa = ""; label = ""; said = null; busy = false; puzzle = null
         }
     }
 
-    // Its own page per provider: opened from that provider's card, for that
-    // provider, with nothing to switch.
-    Sheet(open, "Accounts", "Add a ${who.label} account", onClose) {
-        Spacer(Modifier.height(4.dp))
-        ProviderHero(who)
-        if (who.key in taken) {
-            Spacer(Modifier.height(14.dp))
-            Pane {
-                Text("${who.label} already has its account.", style = Type.strong)
-                Text("Each provider takes one account. Remove it in Accounts to add a different one.",
-                    style = Type.small, modifier = Modifier.padding(top = 4.dp))
+    /** The login itself; [solution] is "" when no puzzle was asked. */
+    suspend fun finish(token: String, solution: String, xs: List<Int>, ys: List<Int>) {
+        val r = finishWindscribe(token, solution, xs, ys, twoFa.trim())
+        puzzle = null
+        busy = false
+        when {
+            r.ok -> {
+                need2fa = false
+                onDone(r.text.ifEmpty { "Signed in to Windscribe. Now get its servers." },
+                    Who.WINDSCRIBE.key)
             }
-            return@Sheet
+            // The password was right; a code is what is missing, or the one
+            // sent had rolled over. Asked for, and Continue goes on with it.
+            r.code == com.erelay.relay.data.WS_NEED_2FA ||
+                r.code == com.erelay.relay.data.WS_BAD_2FA -> {
+                need2fa = true
+                twoFa = ""
+                said = Said(false, r.text)
+            }
+            else -> { need2fa = false; said = r }
         }
+    }
+
+    /** Half one answered: draw the puzzle, or - with none asked - log in. */
+    suspend fun begun(r: Said, got: Pair<String, Captcha?>?) {
+        if (!r.ok || got == null) {
+            busy = false
+            if (need2fa) need2fa = false
+            said = r
+            return
+        }
+        val (token, captcha) = got
+        if (captcha != null) puzzle = token to captcha
+        else finish(token, "", emptyList(), emptyList())
+    }
+
+    // Opened from a provider's page it is for that provider, with nothing to
+    // switch; opened from the list's Add account it asks which first.
+    Sheet(open, "Accounts", if (provider.isEmpty()) "Add an account" else "Add a ${who.label} account", onClose) {
+        Spacer(Modifier.height(4.dp))
+        if (provider.isEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Who.entries.forEach { w ->
+                    val picked = w == who
+                    val shape = RoundedCornerShape(12.dp)
+                    Box(
+                        Modifier.weight(1f).height(44.dp).clip(shape)
+                            .background(if (picked) Tone.teal.copy(alpha = 0.14f) else Tone.card2)
+                            .border(1.dp, if (picked) Tone.teal else Tone.border, shape)
+                            .then(if (busy) Modifier else Modifier.press(shape = shape) {
+                                if (w != who) { drop2fa(); who = w; said = null }
+                            }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(w.label, style = Type.rowName.copy(color = if (picked) Tone.teal else Tone.text))
+                    }
+                }
+            }
+        }
+        ProviderHero(who)
 
         Spacer(Modifier.height(18.dp))
         Eyebrow(if (who == Who.SURFSHARK) "Service username" else "Username or email")
-        Field(user, { user = it }, if (who == Who.SURFSHARK) "From the manual-setup page" else "Your Windscribe login")
+        // Another name or password is another sign-in: one held for its code
+        // is let go rather than finished under the wrong name.
+        Field(user, { user = it; drop2fa() }, if (who == Who.SURFSHARK) "From the manual-setup page" else "Your Windscribe login")
         Spacer(Modifier.height(12.dp))
         Eyebrow("Password")
-        Field(password, { password = it }, "Password", secret = true)
+        Field(password, { password = it; drop2fa() }, "Password", secret = true)
         if (who == Who.WINDSCRIBE) {
             Spacer(Modifier.height(12.dp))
-            Eyebrow("Two-factor code", hint = "optional")
-            Field(twoFa, { twoFa = it }, "Only if it is on", keyboard = androidx.compose.ui.text.input.KeyboardType.Number)
+            Eyebrow("Two-factor code", hint = if (need2fa) "needed for this account" else "optional")
+            Field(twoFa, { twoFa = it }, if (need2fa) "From your authenticator app" else "Only if it is on",
+                keyboard = androidx.compose.ui.text.input.KeyboardType.Number)
         }
         Spacer(Modifier.height(12.dp))
         Eyebrow("Name", hint = "optional")
@@ -148,10 +213,14 @@ fun AddAccount(
         Btn(
             when {
                 busy -> "Working…"
-                who == Who.SURFSHARK -> "Save account"
-                else -> "Continue to the puzzle"
+                need2fa -> "Continue with the code"
+                else -> "Save account"
             },
             {
+                if (who == Who.WINDSCRIBE && need2fa && twoFa.isBlank()) {
+                    said = Said(false, "Type the code from your authenticator app.")
+                    return@Btn
+                }
                 busy = true
                 said = null
                 scope.launch {
@@ -159,37 +228,43 @@ fun AddAccount(
                         val r = addSurfshark(label, user, password)
                         busy = false
                         if (r.ok) onDone("Surfshark account saved. Now get its servers.", who.key) else said = r
+                    } else if (need2fa) {
+                        val (r, got) = restartWindscribe()
+                        begun(r, got)
                     } else {
                         val (r, got) = beginWindscribe(label, user, password)
-                        if (!r.ok || got == null) {
-                            busy = false
-                            said = r
-                        } else {
-                            puzzle = got
-                        }
+                        begun(r, got)
                     }
                 }
             },
             modifier = Modifier.fillMaxWidth().height(52.dp), strong = true,
-            enabled = !busy && who.key !in taken && user.isNotBlank() && password.isNotEmpty(),
-            icon = if (who == Who.SURFSHARK) Glyph.check else Glyph.chevRight,
+            enabled = !busy && user.isNotBlank() && password.isNotEmpty(),
+            icon = Glyph.check,
         )
+        // The desktop's quiet Cancel under the button.
+        Box(
+            Modifier.fillMaxWidth().padding(top = 6.dp).height(44.dp)
+                .press(shape = RoundedCornerShape(12.dp)) { drop2fa(); onClose() },
+            contentAlignment = Alignment.Center,
+        ) { Text("Cancel", style = Type.rowName.copy(color = Tone.textMuted)) }
         said?.let { SaidLine(it.text, bad = !it.ok) }
     }
 
     CaptchaSheet(
         puzzle = puzzle,
+        // The code rides on the same request as the answer, so it is typed
+        // beside the puzzle - seconds before the piece is let go, where one
+        // typed on the form may roll over while the puzzle is being solved.
+        askCode = need2fa || twoFa.isNotBlank(),
+        code = twoFa,
+        onCode = { twoFa = it },
         onClose = {
             puzzle = null
             busy = false
             said = Said(false, "Sign-in stopped. Nothing was sent.")
         },
         submit = { solution, xs, ys ->
-            val token = puzzle?.first.orEmpty()
-            val r = finishWindscribe(token, solution, xs, ys, twoFa.trim())
-            puzzle = null
-            busy = false
-            if (r.ok) onDone("Signed in to Windscribe. Now get its servers.", Who.WINDSCRIBE.key) else said = r
+            finish(puzzle?.first.orEmpty(), solution, xs, ys)
         },
     )
 }
@@ -268,17 +343,36 @@ private fun decode(b64: String): ImageBitmap? = try {
 @Composable
 private fun CaptchaSheet(
     puzzle: Pair<String, Captcha>?,
+    /** Whether the account wants a two-factor code with the answer. */
+    askCode: Boolean,
+    code: String,
+    onCode: (String) -> Unit,
     onClose: () -> Unit,
     submit: suspend (String, List<Int>, List<Int>) -> Unit,
 ) {
     val captcha = puzzle?.second
     var sending by remember(puzzle) { mutableStateOf(false) }
     var answer by remember(puzzle) { mutableStateOf("") }
+    // Let go without the code: nothing is sent, so the token is still good.
+    var noCode by remember(puzzle) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // Shown from when the sheet opens, not from when a code is first typed -
+    // otherwise typing into it would make it appear.
+    val showCode = remember(puzzle) { askCode }
+    // Read through this, not as `code`: the drag handler is built once per
+    // puzzle, and would otherwise see the code as it was when the sheet opened.
+    val codeNow by rememberUpdatedState(code)
 
     Sheet(captcha != null, "Windscribe", "Prove you are there", onClose) {
         if (captcha == null) return@Sheet
         Spacer(Modifier.height(6.dp))
+        if (showCode) {
+            Eyebrow("Two-factor code")
+            Field(code, { onCode(it); noCode = false }, "From your authenticator app",
+                keyboard = androidx.compose.ui.text.input.KeyboardType.Number)
+            if (noCode) SaidLine("Type the code first, then try the puzzle again.", bad = true)
+            Spacer(Modifier.height(12.dp))
+        }
         if (captcha.kind == "ascii") {
             Text("Type what the drawing says.", style = Type.small)
             Spacer(Modifier.height(10.dp))
@@ -290,6 +384,7 @@ private fun CaptchaSheet(
             Field(answer, { answer = it }, "Answer")
             ButtonRow {
                 Btn(if (sending) "Checking…" else "Send", {
+                    if (showCode && codeNow.isBlank()) { noCode = true; return@Btn }
                     sending = true
                     scope.launch { submit(answer.trim(), emptyList(), emptyList()) }
                 }, strong = true, enabled = !sending && answer.isNotBlank())
@@ -326,6 +421,11 @@ private fun CaptchaSheet(
             }
             fun release() {
                 if (sending) return
+                if (showCode && codeNow.isBlank()) {
+                    noCode = true
+                    left = 0f
+                    return
+                }
                 sending = true
                 val solution = (left / scale).roundToInt().toString()
                 scope.launch { submit(solution, xs.toList(), ys.toList()) }
@@ -383,7 +483,8 @@ private fun CaptchaSheet(
                 }
             }
         }
-        Text("One try. If it is refused, nothing is retried - close this and sign in again.",
+        Text("One try. If it is refused, nothing is retried - close this and sign in again. " +
+            "A two-factor code that is refused is asked for again.",
             style = Type.small, modifier = Modifier.padding(top = 12.dp))
     }
 }

@@ -20,6 +20,7 @@ becomes the proxy for that run.
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -61,6 +62,31 @@ SAVED_PROXY = os.path.join(STATE_DIR, 'system-proxy-before.json')
 # sing-box ships beside the exe; from the repo it is in tunnel/. PATH last,
 # so a developer who already has one does not need a second copy.
 TUNNEL_DIR = APP_DIR if FROZEN else os.path.join(DATA_DIR, 'tunnel')
+
+
+# The folders an archive tool unpacks into when Relay.exe is double-clicked
+# inside a zip or rar that was never extracted. The window starts from there,
+# then the tool cleans the folder up under it: what is open (the exe, its
+# DLLs) survives, what is only read now and then does not - ovpn-proxy.py
+# among them - and the first Connect dies with FileNotFoundError.
+#   WinRAR    %TEMP%\Rar$EXa1480.2560.rartemp\
+#   7-Zip     %TEMP%\7zO1A2B3C4D\
+#   Explorer  %TEMP%\Temp1_Relay-windows-x64.zip\
+_ARCHIVE_TEMP = (
+    (re.compile(r'^Rar\$[A-Z]{2}', re.I), 'WinRAR'),
+    (re.compile(r'^7z[A-Z][0-9A-F]{4,}$', re.I), '7-Zip'),
+    (re.compile(r'^Temp\d+_.+\.(?:zip|rar|7z)$', re.I), 'Windows'),
+)
+
+
+def opened_from_archive(where=None):
+    """The tool whose temporary folder `where` (this copy's folder) is in -
+    Relay opened from inside an archive without extracting it - or ''."""
+    for part in re.split(r'[\\/]+', os.path.abspath(where or APP_DIR)):
+        for pattern, tool in _ARCHIVE_TEMP:
+            if pattern.match(part):
+                return tool
+    return ''
 
 
 def singbox_exe():

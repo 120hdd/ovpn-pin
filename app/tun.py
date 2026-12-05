@@ -415,9 +415,11 @@ def build_config(port, keep=(), own=(), carriers=(), log_path=None,
 #   what "until Relay opens again" means - and README says how to lift it by
 #   hand if Relay is gone for good.
 #
-#   The LEGACY_ names are kept from the copy this came from, where the app
-#   had been renamed and a hold under the old name was still its to lift.
-#   Here the two names are the same, so lifting removes one thing twice.
+#   There is one key and one group of rules, and no "legacy" pair. The copy
+#   this came from had been renamed and kept a second pair for the hold its
+#   old name left. Carried over here, both pairs named the same key, and
+#   "remove the old key" removed the hold's own: the lock could never be
+#   placed, and a block was left with nothing on record to put back.
 #
 # The lock - "internet only through Relay" - is the same hold made the
 # resting state of the machine instead of an emergency measure:
@@ -467,15 +469,11 @@ def build_config(port, keep=(), own=(), carriers=(), log_path=None,
 # run on its own by Tun.release_firewall and Tun.set_lock.
 KILL_GROUP = 'Relay kill switch'
 KILL_KEY = r'SOFTWARE\Relay\KillSwitch'
-LEGACY_KILL_GROUP = 'Relay kill switch'
-LEGACY_KILL_KEY = r'SOFTWARE\Relay\KillSwitch'
 LOCK_VALUE = 'Lock'
 LOCK_PROGRAMS = 'Programs'
 KILL_PS = hold.HOLD_PS + r'''
 $RelayKillGroup = 'Relay kill switch'
 $RelayKillKey = 'HKLM:\SOFTWARE\Relay\KillSwitch'
-$LegacyKillGroup = 'Relay kill switch'
-$LegacyKillKey = 'HKLM:\SOFTWARE\Relay\KillSwitch'
 # The adapter's own address (tun.ADDRESS), and every address a connection
 # can leave from that is not in the adapter's subnet, 198.18.0.0/30.
 $RelayTunAddress = '198.18.0.1'
@@ -488,10 +486,11 @@ function Test-RelayLock {
     return [bool]($k -and ([string]$k.Lock -eq '1'))
 }
 
-function Remove-LegacyKillKey {
-    Remove-Item -LiteralPath $LegacyKillKey -Recurse -Force -ErrorAction SilentlyContinue
-    # Its parent, HKLM\SOFTWARE\Relay, was made for it alone.
-    $parent = Split-Path -Parent $LegacyKillKey
+function Remove-RelayKillKey {
+    Remove-Item -LiteralPath $RelayKillKey -Recurse -Force -ErrorAction SilentlyContinue
+    # Its parent, HKLM\SOFTWARE\Relay, is made for Relay's keys alone, and
+    # goes once none of them is left in it.
+    $parent = Split-Path -Parent $RelayKillKey
     $left = Get-Item -LiteralPath $parent -ErrorAction SilentlyContinue
     if ($left -and $left.SubKeyCount -eq 0 -and $left.ValueCount -eq 0) {
         Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue
@@ -514,20 +513,14 @@ function Block-RelayOutbound {
     }
     try {
         # Only the first block saves what the profiles said: a second one
-        # would save the block itself as the thing to put back. A hold the
-        # old Relay left counts as a first block already made: what it saved
-        # is what was there before it, so that is what is carried over.
+        # would save the block itself as the thing to put back.
         if (-not (Test-Path -LiteralPath $RelayKillKey)) {
             New-Item -Path $RelayKillKey -Force -ErrorAction Stop | Out-Null
-            $legacy = Get-ItemProperty -LiteralPath $LegacyKillKey -ErrorAction SilentlyContinue
             foreach ($p in $profiles) {
                 $name = [string]$p.Name
-                $was = if ($legacy) { [string]$legacy.$name } else { [string]$p.DefaultOutboundAction }
-                New-ItemProperty -LiteralPath $RelayKillKey -Name $name -Value $was -PropertyType String -Force -ErrorAction Stop | Out-Null
+                New-ItemProperty -LiteralPath $RelayKillKey -Name $name -Value ([string]$p.DefaultOutboundAction) -PropertyType String -Force -ErrorAction Stop | Out-Null
             }
         }
-        Remove-LegacyKillKey
-        Remove-NetFirewallRule -Group $LegacyKillGroup -ErrorAction SilentlyContinue
         Remove-NetFirewallRule -Group $RelayKillGroup -ErrorAction SilentlyContinue
         foreach ($prog in $Programs) {
             if ($prog -and (Test-Path -LiteralPath $prog -PathType Leaf)) {
@@ -615,20 +608,16 @@ function Unblock-RelayOutbound {
     if ($why) {
         return "the hold below Windows Firewall could not be lifted ($why), so traffic is still held"
     }
-    # This app's key first; the old Relay's when that is all there is.
-    $key = @($RelayKillKey, $LegacyKillKey) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-    if ($key) {
-        $saved = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $RelayKillKey) {
+        $saved = Get-ItemProperty -LiteralPath $RelayKillKey -ErrorAction SilentlyContinue
         foreach ($name in 'Domain', 'Private', 'Public') {
             $was = if ($saved) { [string]$saved.$name } else { '' }
             if ($was -notin 'Allow', 'Block', 'NotConfigured') { $was = 'NotConfigured' }
             Set-NetFirewallProfile -Profile $name -DefaultOutboundAction $was -ErrorAction SilentlyContinue
         }
-        Remove-Item -LiteralPath $RelayKillKey -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-LegacyKillKey
+        Remove-RelayKillKey
     }
     Remove-NetFirewallRule -Group $RelayKillGroup -ErrorAction SilentlyContinue
-    Remove-NetFirewallRule -Group $LegacyKillGroup -ErrorAction SilentlyContinue
 }
 '''
 
@@ -963,18 +952,15 @@ def kill_switch_plan(programs):
 
 def firewall_held(values_of=None):
     """Whether a firewall hold from KILL_PS is in place. Read from the key
-    only an administrator can write, so this needs no elevation to ask. The
-    old Relay's key counts too: a hold it left is still a hold, and this app
-    is what lifts it.
+    only an administrator can write, so this needs no elevation to ask.
 
     And so does a word of the filters below the firewall with no key beside
     it (deep_mark): an older copy of Relay lifted the firewall's part and
     left those, or a script died while placing them. The machine may be
     held, and lifting is what finds out."""
     values_of = values_of or _hklm
-    for path in (KILL_KEY, LEGACY_KILL_KEY):
-        if values_of(path) is not None:
-            return True
+    if values_of(KILL_KEY) is not None:
+        return True
     return bool(deep_mark(values_of))
 
 
@@ -1134,7 +1120,7 @@ def lock_leaks(rules=None, carriers=None, values_of=_hklm):
         if (_first(f, 'Dir') != 'Out' or _first(f, 'Action') != 'Allow'
                 or _first(f, 'Active').upper() != 'TRUE'):
             continue
-        if _first(f, 'EmbedCtxt') in (KILL_GROUP, LEGACY_KILL_GROUP):
+        if _first(f, 'EmbedCtxt') == KILL_GROUP:
             continue
         if _first(f, 'Protocol') not in ('', '6', '17'):
             continue

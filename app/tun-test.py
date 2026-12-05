@@ -197,21 +197,17 @@ def test_the_firewall_hold_puts_back_what_it_found():
     assert tun.KILL_GROUP in k and tun.KILL_KEY in k.replace('HKLM:\\', '')
     assert tun.KILL_GROUP == 'Relay kill switch'
     assert tun.KILL_KEY == 'SOFTWARE\\Relay\\KillSwitch'
-    # A hold the old Relay left is still lifted: Unblock restores from its
-    # key when this app's is not there, and removes both keys and both
-    # groups of rules. A new block takes over what the old key saved
-    # (the profiles before any hold), never the block itself.
-    assert tun.LEGACY_KILL_KEY == 'SOFTWARE\\Relay\\KillSwitch'
-    assert tun.LEGACY_KILL_GROUP == 'Relay kill switch'
-    assert "$LegacyKillKey = 'HKLM:\\SOFTWARE\\Relay\\KillSwitch'" in k
-    assert "$LegacyKillGroup = 'Relay kill switch'" in k
-    pick = unblock.index('@($RelayKillKey, $LegacyKillKey)')
-    assert pick < unblock.index('Set-NetFirewallProfile')
-    assert 'Remove-LegacyKillKey' in unblock
-    assert 'Remove-NetFirewallRule -Group $LegacyKillGroup' in unblock
-    assert 'Get-ItemProperty -LiteralPath $LegacyKillKey' in block
-    assert block.index('Remove-NetFirewallRule -Group $LegacyKillGroup') \
-        < block.index('-DefaultOutboundAction Block')
+    # The key the block saves the profiles into is never removed by the
+    # block itself. A "legacy" key with the same path once was: the lock's
+    # Lock value then had no key to go into, the lock never came on, and
+    # the profiles were left blocking with nothing on record to put back.
+    assert not hasattr(tun, 'LEGACY_KILL_KEY')
+    assert 'Legacy' not in k
+    assert 'Remove-RelayKillKey' not in block
+    assert 'Remove-Item' not in block
+    assert 'Remove-RelayKillKey' in unblock
+    assert unblock.index('Set-NetFirewallProfile') \
+        < unblock.index('Remove-RelayKillKey')
     # Nothing of the copy this was taken from is left in the script.
     assert 'Mirage' not in k and 'mirage' not in k
     # The programs it lets out are this app and what carries a reconnect.
@@ -250,7 +246,10 @@ def test_the_lock_is_the_hold_kept_in_place():
     assert said < block.index('} catch {', block.index('New-Item -Path'))
     assert '$RelayKillKey -Name Lock' in block.replace('-LiteralPath ', '')
     assert "[string]$k.Lock -eq '1'" in k
-    assert 'Remove-Item -LiteralPath $RelayKillKey -Recurse' in unblock
+    assert 'Remove-RelayKillKey' in unblock
+    assert 'Remove-Item -LiteralPath $RelayKillKey -Recurse' in k[
+        k.index('function Remove-RelayKillKey'):
+        k.index('function Block-RelayOutbound')]
     assert 'Test-RelayLock' not in unblock, 'lifting is lifting'
     assert tun.LOCK_VALUE == 'Lock' and tun.LOCK_PROGRAMS == 'Programs'
     assert '-Name Programs' in block
@@ -527,7 +526,6 @@ def test_what_the_lock_does_not_hold_is_said():
         rule(App=r'C:\x\off.exe', Active='FALSE'),
         rule(App=r'C:\x\no.exe', Action='Block'),
         rule(App=r'C:\x\old.exe', EmbedCtxt=tun.KILL_GROUP),
-        rule(App=r'C:\x\older.exe', EmbedCtxt=tun.LEGACY_KILL_GROUP),
     ]
     found = tun.lock_leaks(rules, carriers=[relay])
     assert found == {'programs': ['chrome.exe', 'svchost.exe', 'system',
@@ -674,7 +672,7 @@ def test_the_hold_below_the_firewall_goes_with_the_firewalls():
     # touched and the key stays: "held" goes on being what the window says.
     clear = unblock.index('$why = Exit-RelayDeepHold')
     assert clear < unblock.index('Set-NetFirewallProfile')
-    assert clear < unblock.index('Remove-Item -LiteralPath $RelayKillKey')
+    assert clear < unblock.index('Remove-RelayKillKey')
     refused = unblock[clear:unblock.index('Set-NetFirewallProfile')]
     assert refused.index('if ($why) {') < refused.index(
         'return "the hold below Windows Firewall could not be lifted ($why), '
@@ -682,7 +680,7 @@ def test_the_hold_below_the_firewall_goes_with_the_firewalls():
     # On any word of them - placed, or only begun - and before the firewall
     # hold's own key is even looked for: with that key gone (an older copy
     # of Relay lifted its part) the filters are still found and lifted.
-    assert clear < unblock.index('$key = @($RelayKillKey')
+    assert clear < unblock.index('if (Test-Path -LiteralPath $RelayKillKey)')
     assert '$key' not in unblock[:clear]
     leave = h[h.index('function Exit-RelayDeepHold'):]
     assert leave.index('if (-not (Get-RelayHoldMark)) { return }') \

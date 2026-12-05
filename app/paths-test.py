@@ -108,6 +108,29 @@ def test_frozen_data_outside_install():
         assert (data / '.state' / 'imported.json').exists()
 
 
+def test_opened_from_inside_an_archive():
+    sys.path.insert(0, str(Path(__file__).parent))
+    import paths
+    temp = r'C:\Users\someone\AppData\Local\Temp'
+    # The folder from the report that started this, and the other two tools.
+    assert paths.opened_from_archive(
+        temp + r'\Rar$EXa1480.2560.rartemp') == 'WinRAR'
+    assert paths.opened_from_archive(
+        temp + r'\Rar$EXa1480.2560.rartemp\Relay') == 'WinRAR'
+    assert paths.opened_from_archive(temp + r'\Rar$DIa9.123') == 'WinRAR'
+    assert paths.opened_from_archive(temp + r'\7zO1A2B3C4D') == '7-Zip'
+    assert paths.opened_from_archive(
+        temp + r'\Temp1_Relay-windows-x64-desktop-v0.3.2.zip\Relay') \
+        == 'Windows'
+    # Extracted copies run where they are, Temp included.
+    for fine in (r'C:\Program Files\Relay',
+                 r'C:\Users\someone\Downloads\Relay-windows-x64-desktop-v0.3.2',
+                 temp + r'\Relay', temp + r'\7zip-notes',
+                 r'D:\Rar archives\Relay', r'D:\Temp1_notes\Relay'):
+        assert paths.opened_from_archive(fine) == '', fine
+
+
 if __name__ == '__main__':
     test_frozen_data_outside_install()
+    test_opened_from_inside_an_archive()
     print('ok test_frozen_data_outside_install')

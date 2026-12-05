@@ -95,13 +95,22 @@ function initConnectionCore() {
   const old = state.orbStyle !== 'new';
   $('hero').dataset.orb = old ? 'old' : 'new';
   const engine = old ? window.OrbSphere : window.OrbCore;
-  if (engine && engine.init(canvas)) return;
   /* No WebGL2 (blocked GPU, remote session): the orb as drawn, still. */
-  const img = document.createElement('img');
-  img.src = canvas.dataset.src || 'orb.png';
-  img.alt = '';
-  img.setAttribute('aria-hidden', 'true');
-  canvas.replaceWith(img);
+  const still = () => {
+    if (!canvas.isConnected) return;
+    const img = document.createElement('img');
+    img.src = canvas.dataset.src || 'orb.png';
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    canvas.replaceWith(img);   // and both engines' loops end on isConnected
+  };
+  /* WebGL2 that started and then went: the GPU process crashed, a driver
+     reset, Windows reclaimed the adapter. Chromium paints a lost canvas as a
+     white box with a sad face in its corner, and nothing gave it back - one
+     person's window opened onto exactly that. The still orb in its place. */
+  canvas.addEventListener('webglcontextlost', still, { once: true });
+  if (engine && engine.init(canvas)) return;
+  still();
 }
 
 /* ------------------------------------------------------------- rendering */
@@ -995,7 +1004,11 @@ function paintClock() {
 setInterval(paintClock, 1000);
 
 window.onFailed = (err) => {
-  if (state.acctMoved) { state.acctMoved = false; acctRefresh(); }
+  // A limit found is written onto the account too, and the roster shows it.
+  if (state.acctMoved || err.kind === 'windscribe-limit') {
+    state.acctMoved = false;
+    acctRefresh();
+  }
   state.mode = 'fail';
   setIp($('exitIp'), '—', false);
   $('exitPlace').textContent = 'not connected';
@@ -1033,6 +1046,12 @@ window.onFailed = (err) => {
       + 'username and password on the provider\'s manual-setup page — they '
       + 'are not the email you log in with, and they change when you reset '
       + 'them there.',
+    // Windscribe's API said why every server refused: the account is past
+    // its allowance - a used-up free month, a lapsed Pro plan, a ban. The
+    // sentence is the backend's, with the numbers and the reset date in it.
+    'windscribe-limit':
+      (err.detail || '').replace(/^windscribe-limit:\s*/, '')
+      || 'This Windscribe account has used up what it is allowed.',
     'no-servers': 'No servers in that folder for that country.',
     // Every server here said 407, but servers elsewhere took the same
     // account a moment later: so it is this place, and the password is fine.
@@ -1107,6 +1126,10 @@ window.onFailed = (err) => {
 $('statusWhere').addEventListener('click', () => {
   if ($('statusWhere').dataset.why) notesPanel(true);
 });
+
+/* Something the backend noticed on its own, with nowhere else to say it -
+   how much of a free Windscribe month is gone, say. Into the messages. */
+window.onNotice = (n) => setHint((n && n.text) || '', !!(n && n.bad));
 
 window.onDisconnected = (info, locked) => {
   state.mode = 'off';
@@ -5322,6 +5345,14 @@ const ws = {
   trailY: [],
   solved: false,
   sending: false,     // one submit at a time; the gesture can fire twice
+  // Which puzzle is on screen: 'slider', 'ascii', or null when Windscribe
+  // asked for none - and then the answer sent is empty, as their own client
+  // sends it, rather than the 0 an untouched slider would read.
+  kind: null,
+  // Windscribe answered that this account has two-factor on. The name and
+  // password are still held on the Python side; the next sign-in is a new
+  // token with the code in it.
+  need2fa: false,
 };
 
 const WS_TRAIL_MAX = 50;
@@ -5332,12 +5363,25 @@ function wsHideCaptcha() {
   $('wsCapAnswerWrap').hidden = true;
   $('wsCapSend').hidden = true;
   $('wsCapAnswer').value = '';
+  $('wsCapTwoWrap').hidden = true;
   said($('wsCapErr'), '');
   ws.token = null;
+  ws.kind = null;
   ws.solved = false;
   ws.sending = false;
   ws.trailX = [];
   ws.trailY = [];
+}
+
+/* The two-factor code, from wherever it was typed last: the puzzle's own
+   field when it is showing - typed there it is seconds old when the piece is
+   let go, where one typed before the puzzle may have rolled over - else the
+   sign-in form's. Spaces out, because authenticator apps show "123 456". */
+function wsTwoCode() {
+  const raw = $('wsCapTwoWrap').hidden ? $('acctTwo').value : $('wsCapTwo').value;
+  const code = raw.replace(/\s+/g, '');
+  $('acctTwo').value = code;
+  return code;
 }
 
 function wsShowCaptcha(captcha) {
@@ -5351,7 +5395,13 @@ function wsShowCaptcha(captcha) {
   ws.span = 0;
   ws.solved = false;
   ws.sending = false;
+  ws.kind = captcha.kind === 'ascii' ? 'ascii' : 'slider';
   said($('wsCapErr'), '');
+  // The code rides on the same request as the puzzle's answer, so it is
+  // asked for here, beside the puzzle, whenever the account wants one.
+  const two = ws.need2fa || !!$('acctTwo').value.trim();
+  $('wsCapTwoWrap').hidden = !two;
+  $('wsCapTwo').value = $('acctTwo').value.trim();
 
   if (captcha.kind === 'ascii') {
     // No image to place, so no slider either - the answer is read off the
@@ -5375,7 +5425,9 @@ function wsShowCaptcha(captcha) {
   $('wsCapSend').hidden = true;
   stage.hidden = false;
   rail.hidden = false;
-  said($('wsCapSaid'), 'Drag the piece into the gap, then let go.');
+  said($('wsCapSaid'), two
+    ? 'Type the code showing in your authenticator app, then drag the piece into the gap and let go.'
+    : 'Drag the piece into the gap, then let go.');
 
   const bg = $('wsCapBg');
   const pc = $('wsCapPc');
@@ -5519,17 +5571,41 @@ function wsSolution() {
    side when the puzzle was fetched, so they cross the bridge once. */
 async function wsSubmit() {
   if (ws.sending || !ws.token) return;
+  const code = wsTwoCode();
+  if (ws.need2fa && !code) {
+    // Nothing has been sent, so the token is still good: say what is
+    // missing and put the piece back, rather than spend the token on a
+    // login Windscribe would refuse for the same reason again.
+    const where = $('wsCapDlg').open ? $('wsCapErr') : $('acctNewSaid');
+    said(where, 'Type the two-factor code first.', 'bad');
+    ws.left = 0;
+    $('wsCapPc').style.transform = 'translateX(0px)';
+    $('wsCapKnob').style.transform = 'translateX(0px)';
+    if ($('wsCapDlg').open) $('wsCapTwo').focus(); else $('acctTwo').focus();
+    acctBusy(false);
+    busy($('acctSave'), false);
+    return;
+  }
   ws.sending = true;
-  const ascii = !$('wsCapAscii').hidden;
   said($('wsCapSaid'), 'Checking...');
   said($('wsCapErr'), '');
 
   const r = await window.pywebview.api.windscribeFinish(
     ws.token,
-    // The drawn puzzle answers with where it was let go; the text one
-    // answers with what was typed.
-    ascii ? $('wsCapAnswer').value.trim() : wsSolution(),
-    ws.trailX, ws.trailY, $('acctTwo').value.trim());
+    // The drawn puzzle answers with where it was let go; the text one with
+    // what was typed; no puzzle at all with nothing.
+    ws.kind === 'ascii' ? $('wsCapAnswer').value.trim()
+      : ws.kind === 'slider' ? wsSolution() : '',
+    ws.trailX, ws.trailY, code);
+
+  if (!r.ok && r.need2fa) {
+    // The password was right; two-factor is what Windscribe wants. The
+    // sign-in stays open on the Python side, and Continue starts it again
+    // with the code - a new token, and a new puzzle if they ask for one.
+    wsHideCaptcha();
+    acctAsk2fa(r);
+    return;
+  }
 
   if (!r.ok) {
     // The token and the puzzle are both spent now, whatever went wrong -
@@ -5537,22 +5613,30 @@ async function wsSubmit() {
     // So the dialog closes and the pane says what happened, with the reason
     // where the rest of the sign-in's answers appear.
     wsHideCaptcha();
+    acctNo2fa();
     said($('acctNewSaid'), r.why ? r.error + ' (' + r.why + ')' : r.error, 'bad');
     // Deliberately not retried on its own. note.md records an account
     // blocked after about seventy security alerts, and the way to get there
     // is something that tries again without being asked.
     acctBusy(false);
+    busy($('acctSave'), false);
     await acctRefresh();
     return;
   }
 
   wsHideCaptcha();
+  ws.need2fa = false;
   acctBusy(false);
   acctShowForm(false);
   if (r.credentials) {
-    said($('acctSaid'), 'Signed in as ' + r.username + '. The proxy credential '
+    // Free or Pro decides which servers it is given, so it is said here:
+    // "Free · 1.2 of 10 GB used", and the whole sentence when the month is
+    // already used up - signed in is not the same as able to connect.
+    said($('acctSaid'), 'Signed in as ' + r.username
+      + (r.usage ? ' (' + r.usage + ')' : '') + '. The proxy credential '
       + 'is on file' + (r.remembered ? ' and the password is remembered' : '')
-      + '.', 'good');
+      + '.' + (r.limit ? ' ' + r.limit : ''), r.limit ? 'bad' : 'good');
+    if (r.limit) setHint(r.limit, true);
     prepareServers('windscribe');
   } else {
     said($('acctSaid'), 'Signed in as ' + r.username + ', but the proxy '
@@ -5872,18 +5956,36 @@ function acctPaint() {
     // use, then whether it can be used without typing anything again.
     sub.textContent = [
       row.active ? null : 'spare',
+      // "Free · 3.2 of 10 GB used" or "Pro": which server list the account
+      // gets, and for a free one how much of the month is gone. Ahead of the
+      // username, because a narrow row is cut from the end.
+      row.provider === 'windscribe' ? (row.usage || null) : null,
       row.username && row.username !== row.label ? row.username : null,
-      row.provider === 'windscribe' && row.signedIn ? 'signed in' : null,
+      row.provider === 'windscribe' && row.signedIn && !row.usage ? 'signed in' : null,
       row.hasPassword ? 'password remembered' : null,
     ].filter(Boolean).join(' · ') || 'not set up';
     who.append(name, sub);
+    // Past its allowance is the one thing about a Windscribe account worth
+    // a line of its own: every server turns it away, and nothing here says
+    // why except Windscribe.
+    if (row.limit) {
+      const out = document.createElement('span');
+      out.className = 'acct__health';
+      out.dataset.state = 'refused';
+      out.textContent = row.plan && row.plan.premium
+        ? 'Pro plan has run out' : row.plan && row.plan.status === 3
+          ? 'Disabled by Windscribe' : 'Free data used up for this month';
+      out.title = row.limit;
+      who.append(out);
+    }
     // What the servers last said about it, so a dead account shows here
     // rather than at the next Connect. Only a refusal is worth a line of its
     // own; "worked" goes in the tooltip.
     const health = row.health || {};
     if (health.state) {
       const when = health.at ? whenAgo(health.at) : '';
-      if (health.state === 'refused') {
+      // A limit line above already says why, and says it better.
+      if (health.state === 'refused' && !row.limit) {
         const bad = document.createElement('span');
         bad.className = 'acct__health';
         bad.dataset.state = 'refused';
@@ -5891,7 +5993,7 @@ function acctPaint() {
         bad.title = 'Check the service username and password on the '
           + 'provider’s site; they change when you reset them there.';
         who.append(bad);
-      } else {
+      } else if (health.state !== 'refused') {
         el.title = `Worked${when ? ` ${when}` : ''}`;
       }
     }
@@ -6029,6 +6131,8 @@ async function paintDemoAccounts() {
 
 function acctShowForm(on) {
   const dlg = $('acctDlg');
+  // Opened fresh or put away, a sign-in left waiting for its code is over.
+  acctNo2fa();
   if (!on) {
     shut(dlg);
     return;
@@ -6053,8 +6157,12 @@ function provWho(key) {
   const who = row && (row.label || row.username || '');
   // A dead account in use says so first, on the row people actually see -
   // the per-account line is one page further in.
-  const dead = row && row.active && row.health && row.health.state === 'refused';
-  count.textContent = (dead ? 'Account turned away · ' : '')
+  const spent = row && row.active && row.limit;
+  const dead = spent || (row && row.active && row.health && row.health.state === 'refused');
+  const plan = (row && row.plan) || {};
+  count.textContent = (spent
+    ? (plan.status === 3 ? 'Account disabled · ' : plan.premium ? 'Pro plan ran out · ' : 'Out of free data · ')
+    : dead ? 'Account turned away · ' : '')
     + (who ? `${who} · ${says}` : says);
   if (dead) count.dataset.health = 'refused';
   else delete count.dataset.health;
@@ -6103,6 +6211,12 @@ $('acctCancel').addEventListener('click', () => acctShowForm(false));
 $('acctDlgClose').addEventListener('click', () => acctShowForm(false));
 
 $('acctSave').addEventListener('click', async () => {
+  // Waiting for a two-factor code: the password has already been sent and
+  // cleared, so this is the second half of the same sign-in, not a new one.
+  if (acct.provider === 'windscribe' && ws.need2fa) {
+    await wsContinue2fa();
+    return;
+  }
   const user = $('acctUser').value.trim();
   const pass = $('acctPass').value;
   const label = $('acctLabel').value.trim();
@@ -6146,6 +6260,11 @@ $('acctSave').addEventListener('click', async () => {
     return;
   }
   $('acctPass').value = '';
+  await wsBegun(r);
+});
+
+/* Half one has answered: a token, and a puzzle or none. */
+async function wsBegun(r) {
   ws.token = r.token;
   if (r.captcha) {
     // The puzzle is the wait now, and it is a picture on the screen in front
@@ -6155,11 +6274,57 @@ $('acctSave').addEventListener('click', async () => {
     wsShowCaptcha(r.captcha);
     said($('acctNewSaid'), 'Solve the puzzle to finish.');
   } else {
+    // Windscribe asked for no puzzle this time, which it is allowed to do -
+    // its own client goes straight on to the login then, and so does this.
     said($('acctNewSaid'), 'Signing in…', 'work');
     await wsSubmit();
     busy($('acctSave'), false);
   }
-});
+}
+
+/* Windscribe said this account has two-factor on, or that the code sent had
+   rolled over. The form asks for the code, and Save becomes the way on. */
+function acctAsk2fa(r) {
+  ws.need2fa = true;
+  acctBusy(false);
+  busy($('acctSave'), false);
+  $('acctTwoWrap').hidden = false;
+  $('acctTwo').value = '';
+  $('acctSave').textContent = 'Continue with the code';
+  said($('acctNewSaid'), r.error, r.bad2fa ? 'bad' : '');
+  $('acctTwo').focus();
+}
+
+/* Back to an ordinary sign-in, the held one forgotten on both sides. */
+function acctNo2fa() {
+  if (!ws.need2fa) return;
+  ws.need2fa = false;
+  $('acctSave').textContent = ACCT_HERO.windscribe.go;
+  try { window.pywebview.api.windscribeCancel(); } catch (_) { /* gone */ }
+}
+
+/* Continue, with the code typed: a fresh sign-in from the name and password
+   still held on the Python side - one press, one attempt. */
+async function wsContinue2fa() {
+  const code = $('acctTwo').value.replace(/\s+/g, '');
+  if (!code) {
+    said($('acctNewSaid'), 'Type the code from your authenticator app.', 'bad');
+    $('acctTwo').focus();
+    return;
+  }
+  busy($('acctSave'), true);
+  acctBusy(true);
+  said($('acctNewSaid'), 'Asking Windscribe…', 'work');
+  const r = await window.pywebview.api.windscribeRestart();
+  if (!r.ok) {
+    acctNo2fa();
+    acctBusy(false);
+    busy($('acctSave'), false);
+    said($('acctNewSaid'), r.error, 'bad');
+    return;
+  }
+  await wsBegun(r);
+}
 
 /* -- using and dropping ------------------------------------------------ */
 
@@ -6171,9 +6336,13 @@ async function acctUse(id, btn) {
   acctBusy(false);
   busy(btn, false);
   if (!r.ok) { said($('acctSaid'), r.error, 'bad'); return; }
-  said($('acctSaid'), `Now using ${r.label}.`, 'good');
+  said($('acctSaid'), `Now using ${r.label}.` + (r.limit ? ` ${r.limit}` : ''),
+    r.limit ? 'bad' : 'good');
   await acctRefresh();
   await refreshPrefs();
+  // A free account put in use over a Pro one's servers, or the other way
+  // round: those servers turn it away, so its own list is fetched and pinned.
+  if (r.refetch) prepareServers('windscribe');
 }
 
 async function acctRemove(id, label, btn) {
@@ -6219,7 +6388,10 @@ async function fetchWindscribe(btn) {
   acctBusy(false);
   busy(btn, false);
   if (!r.ok) { said($('provSaid'), r.error, 'bad'); return; }
-  said($('provSaid'), `${r.written} fetched.`, 'good');
+  said($('provSaid'), `${r.written} fetched`
+    + (r.tier === 'free' ? ' — the free servers, for a free account' : '')
+    + (r.pruned ? `; ${r.pruned} that this account cannot use were taken away` : '')
+    + '.', 'good');
   // The card is what says what happens next, and it can only say it once it
   // has been told there are three hundred configs waiting to be pinned.
   await refreshPrefs();
@@ -6320,8 +6492,17 @@ $('wsRefresh').addEventListener('click', async (e) => {
     said($('provSaid'), r.error + ' — sign in again to get a new one.', 'bad');
     return;
   }
-  said($('provSaid'), 'Still good.', 'good');
+  // The credential being good is not the account being able to connect:
+  // a used-up free month refreshes perfectly and is refused everywhere.
+  if (r.limit) {
+    said($('provSaid'), r.limit, 'bad');
+    setHint(r.limit, true);
+  } else {
+    said($('provSaid'), 'Still good' + (r.usage ? ` — ${r.usage}` : '') + '.', 'good');
+  }
   await acctRefresh();
+  // Gone free or gone Pro since the servers were fetched: the other list's.
+  if (r.refetch) prepareServers('windscribe');
 });
 
 // The card's own refresh, in the list: the same ask as the one on the page.
