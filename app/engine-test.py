@@ -383,7 +383,14 @@ def test_place_is_not_the_account():
         old = engine.REACH_PATH
         engine.REACH_PATH = os.path.join(tmp, 'reach.json')
         try:
-            e = engine.Engine(_NoProxy(), folder=tmp)
+            # An account of its own to hold. The hold is keyed on what the
+            # credentials file says, so without one this test leaned on
+            # whatever .ovpn-auth the machine running it happened to have -
+            # and failed on a fresh checkout, which is what CI is.
+            auth = os.path.join(tmp, '.ovpn-auth')
+            with open(auth, 'w', encoding='utf-8') as f:
+                f.write('someone\nsomething\n')
+            e = engine.Engine(_NoProxy(), folder=tmp, auth_file=auth)
             e.with_credentials = lambda pool: (pool, {})
 
             def only_there(s, creds, timeout=6):
