@@ -16,6 +16,14 @@ import org.json.JSONObject
 enum class Mode { OFF, BUSY, ON, FAIL }
 
 /** The way out the strip at the top chooses. */
+/**
+ * Whether this build offers your own server at all - its setup in settings,
+ * the first run's "My own server", and the two ways out that go through it.
+ * Off for now: the code is all here, and turning this on brings it back.
+ * While it is off every connection goes out the provider's way.
+ */
+const val OWN_SERVER = false
+
 enum class Way(val key: String, val label: String) {
     PROVIDER("surfshark", "Provider"),
     SERVER("single", "Your server"),

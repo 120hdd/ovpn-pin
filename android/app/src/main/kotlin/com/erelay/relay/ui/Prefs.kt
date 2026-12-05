@@ -53,7 +53,10 @@ import kotlinx.coroutines.launch
 private enum class Screen(val title: String, val note: String) {
     MENU("Settings", ""),
     ACCOUNTS("Accounts", "your providers, sign-ins and servers"),
-    CONNECTION("Connection", "your own tunnel, and what it leaves alone"),
+    CONNECTION("Your own server", "your own tunnel, and what it leaves alone"),
+    ROUTING("Routing", "split tunnel, always-on, the local network"),
+    APPS("Apps", ""),
+    SITES("Sites", ""),
     SERVERS("Servers", "finding them, pinning them, timing them"),
     SHARE("Share this connection", "Wi-Fi and hotspot, with a password"),
     EXPORT("Export for phones", "up to 12 servers as one sing-box file"),
@@ -95,7 +98,7 @@ fun Prefs(
     LaunchedEffect(open, start) {
         screen = if (!open) Screen.MENU else when (start) {
             "accounts" -> Screen.ACCOUNTS
-            "connection" -> Screen.CONNECTION
+            "connection" -> if (com.erelay.relay.data.OWN_SERVER) Screen.CONNECTION else Screen.ROUTING
             else -> Screen.MENU
         }
     }
@@ -106,21 +109,35 @@ fun Prefs(
         }
     }
 
+    // Accounts opens one provider's page from its list; Back walks out of
+    // that before it walks out of Accounts.
+    var prov by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(open, screen) { if (!open || screen != Screen.ACCOUNTS) prov = "" }
+
     Sheet(
-        open, "Relay", screen.title, onClose,
-        onBack = if (screen == Screen.MENU) null else ({ screen = Screen.MENU }),
+        open, "", if (screen == Screen.ACCOUNTS && prov.isNotEmpty()) providerName(prov) else screen.title, onClose,
+        onBack = when {
+            screen == Screen.MENU -> null
+            prov.isNotEmpty() -> ({ prov = "" })
+            screen == Screen.APPS || screen == Screen.SITES -> ({ screen = Screen.ROUTING })
+            else -> ({ screen = Screen.MENU })
+        },
+        // The apps are a long list of their own, scrolled lazily.
+        scroll = screen != Screen.APPS,
     ) {
         when (screen) {
-            Screen.MENU -> {
-                Spacer(Modifier.height(4.dp))
-                for (s in listOf(Screen.ACCOUNTS, Screen.CONNECTION, Screen.SERVERS, Screen.SHARE,
-                        Screen.EXPORT, Screen.MULTI, Screen.LOOK, Screen.ABOUT)) {
-                    MenuRow(s.title, s.note) { screen = s }
-                    if (s != Screen.ABOUT) Divider()
-                }
+            Screen.MENU -> Menu(core, cards, accounts, tunnel, serverCount, feel) { screen = it }
+            Screen.ACCOUNTS -> if (prov.isEmpty()) {
+                AccountsList(accounts, cards, onAddAccount) { prov = it }
+            } else {
+                ProviderPage(core, prov, cards[prov] ?: ProviderCard(), accounts.filter { it.provider == prov },
+                    pinRun, onAddAccount, notice)
             }
-            Screen.ACCOUNTS -> AccountsScreen(core, accounts, cards, pinRun, onAddAccount, notice)
             Screen.CONNECTION -> Connection(core, tunnel, allowLan)
+            Screen.ROUTING -> RoutingScreen(core, allowLan, onApps = { screen = Screen.APPS },
+                onSites = { screen = Screen.SITES })
+            Screen.APPS -> SplitAppsScreen(core)
+            Screen.SITES -> SplitSitesScreen(core)
             Screen.SERVERS -> Servers(core, serverCount, countryCount, pinPlan, pinRun,
                 deadCount, asideCount, onImport, onDrop)
             Screen.SHARE -> ShareScreen(core)
@@ -132,49 +149,225 @@ fun Prefs(
     }
 }
 
-// -- accounts -----------------------------------------------------------------
-
 /**
- * Accounts: one card per provider rather than a list of accounts in one pane
- * and the providers' steps in another. Everything about Surfshark - the
- * accounts it has, how far along it is, and the one thing to do next - is in
- * Surfshark's card, so there is nothing to match up between two lists.
+ * The settings home, the desktop's: two tiles saying how things stand, then
+ * the screens under three captions, each a teal mark, its name, what is in
+ * it and - where there is one - a count.
  */
 @Composable
-private fun AccountsScreen(
-    core: RelayCore, accounts: List<Account>, cards: Map<String, ProviderCard>, run: PinRun,
+private fun Menu(
+    core: RelayCore,
+    cards: Map<String, ProviderCard>, accounts: List<Account>, tunnel: TunnelPlan, serverCount: Int,
+    feel: com.erelay.relay.data.Feel, go: (Screen) -> Unit,
+) {
+    val ready = listOf(Accounts.SURFSHARK, Accounts.WINDSCRIBE).count { cards[it]?.usable == true }
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatTile("ACCOUNTS", if (ready > 0) "$ready ready" else "none ready", ready > 0, Modifier.weight(1f))
+        val split by core.split.collectAsStateWithLifecycle()
+        StatTile("ROUTING", when (split.mode) {
+            com.erelay.relay.data.SplitMode.OFF -> "Everything"
+            com.erelay.relay.data.SplitMode.BYPASS -> "Split: except"
+            com.erelay.relay.data.SplitMode.ONLY -> "Split: only"
+        }, true, Modifier.weight(1f))
+    }
+    SetCap("Connection")
+    SetGroup {
+        SRow(Screen.ACCOUNTS.title, "Surfshark and Windscribe", Glyph.user,
+            tag = if (accounts.isNotEmpty()) "${accounts.size}" else null, tagTeal = true) { go(Screen.ACCOUNTS) }
+        RowLine()
+        SRow(Screen.ROUTING.title, Screen.ROUTING.note, Glyph.route) { go(Screen.ROUTING) }
+        RowLine()
+        if (com.erelay.relay.data.OWN_SERVER) {
+            SRow(Screen.CONNECTION.title, "a server of yours, and the way into it", Glyph.tower) {
+                go(Screen.CONNECTION)
+            }
+            RowLine()
+        }
+        SRow("Share this connection", "Wi-Fi and hotspot, with a password", Glyph.wifi) { go(Screen.SHARE) }
+    }
+    SetCap("Servers")
+    SetGroup {
+        SRow(Screen.SERVERS.title, "folder, pinning, testing and timing exits", Glyph.mapPin,
+            tag = if (serverCount > 0) "$serverCount" else null) { go(Screen.SERVERS) }
+        RowLine()
+        SRow(Screen.EXPORT.title, "up to 12 servers as one .json", Glyph.phone) { go(Screen.EXPORT) }
+        RowLine()
+        SRow(Screen.MULTI.title, "several exits at once, a port each", Glyph.network) { go(Screen.MULTI) }
+    }
+    SetCap("App")
+    SetGroup {
+        SRow(Screen.LOOK.title, "theme, haptics, the orb, motion", Glyph.layers) { go(Screen.LOOK) }
+        RowLine()
+        SRow(Screen.ABOUT.title, "version, updates, where things are kept", Glyph.info) { go(Screen.ABOUT) }
+    }
+}
+
+/** `.setstat__cell`: a caption over a value, with a dot that is teal when it is good. */
+@Composable
+private fun StatTile(cap: String, value: String, on: Boolean, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(Tone.card).padding(horizontal = 14.dp, vertical = 11.dp)) {
+        Text(cap, style = Type.cap.copy(fontSize = 10.5.sp))
+        Spacer(Modifier.height(3.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) Tone.teal else Color(0xFF5C616B)))
+            Spacer(Modifier.width(8.dp))
+            Text(value, style = Type.rowName.copy(fontSize = 15.5.sp, fontWeight = FontWeight.W700), maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+// -- accounts -----------------------------------------------------------------
+
+/** A provider's mark on its own colour, as the desktop's `.prov__badge` draws it. */
+@Composable
+private fun ProviderBadge(provider: String, size: androidx.compose.ui.unit.Dp) {
+    val wind = provider == Accounts.WINDSCRIBE
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size * 0.27f))
+            .background(if (wind) Color(0xFF16263C) else Color(0xFF0A3A3C)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(if (wind) Glyph.windscribe else Glyph.surfshark, null,
+            Modifier.size(size * if (wind) 0.8f else 0.66f), tint = if (wind) Color.White else Color(0xFF36D4CC))
+    }
+}
+
+private fun providerLine(card: ProviderCard, accounts: List<Account>): String {
+    val who = accounts.firstOrNull { it.active }?.let { it.label.ifEmpty { it.username } }
+        ?: when (accounts.size) { 0 -> "no account"; 1 -> "1 account"; else -> "${accounts.size} accounts" }
+    val servers = when {
+        card.servers > 0 -> "${card.servers} exits pinned"
+        card.waiting > 0 -> "${card.waiting} waiting to be pinned"
+        else -> "no servers yet"
+    }
+    return "$who · $servers"
+}
+
+/**
+ * Accounts, the desktop's way: the providers as rows, each opening a page of
+ * its own with its accounts, how far along it is and what to do next.
+ */
+@Composable
+private fun AccountsList(
+    accounts: List<Account>, cards: Map<String, ProviderCard>, onAddAccount: (String) -> Unit,
+    open: (String) -> Unit,
+) {
+    SetCap("Providers")
+    SetGroup {
+        listOf(Accounts.SURFSHARK, Accounts.WINDSCRIBE).forEachIndexed { i, p ->
+            if (i > 0) RowLine()
+            val card = cards[p] ?: ProviderCard()
+            val mine = accounts.filter { it.provider == p }
+            Row(
+                Modifier.fillMaxWidth().press { open(p) }.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ProviderBadge(p, 42.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(providerName(p), style = Type.rowName)
+                    Text(providerLine(card, mine), style = Type.rowNote, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.width(8.dp))
+                Tag(if (card.usable) "ready" else "set up", teal = card.usable)
+                Spacer(Modifier.width(8.dp))
+                Icon(Glyph.chevRight, null, Modifier.size(15.dp), tint = Tone.textOff)
+            }
+        }
+    }
+    Text("Either one is enough to connect. With both, the location list offers every exit of the two.",
+        style = Type.rowNote, modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp))
+}
+
+/**
+ * One provider's page: its mark and how it stands, the three steps, its
+ * accounts with Add another, and the servers - get them, pin them.
+ */
+@Composable
+private fun ProviderPage(
+    core: RelayCore, provider: String, card: ProviderCard, accounts: List<Account>, run: PinRun,
     onAddAccount: (String) -> Unit, notice: String,
 ) {
     val scope = rememberCoroutineScope()
     var said by remember { mutableStateOf<Said?>(null) }
     var busy by remember { mutableStateOf("") }
-    val providers = listOf(Accounts.SURFSHARK, Accounts.WINDSCRIBE)
-    val ready = providers.count { cards[it]?.usable == true }
+    val name = providerName(provider)
+    val brand = if (provider == Accounts.WINDSCRIBE) Tone.windscribe else Tone.surfshark
+    fun act(action: String) {
+        busy = action
+        said = null
+        scope.launch {
+            said = when (action) {
+                "servers" -> if (provider == Accounts.SURFSHARK) core.surfsharkServers()
+                             else core.windscribeServers(freeOnly = false)
+                "pin" -> core.pinFor(provider).let { if (it.ok) core.startPin().takeIf { s -> !s.ok } else it }
+                "refresh" -> core.windscribeRefresh()
+                else -> null
+            }
+            busy = ""
+        }
+    }
 
-    AccountsSummary(ready, providers.size, accounts.size)
+    // the head: the mark big, the name, how it stands
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Tone.card).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ProviderBadge(provider, 56.dp)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = Type.title.copy(fontSize = 19.sp))
+            Text(providerLine(card, accounts), style = Type.rowNote, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        Tag(if (card.usable) "ready" else "set up", teal = card.usable)
+    }
+    Spacer(Modifier.height(8.dp))
+    Steps(card)
     if (notice.isNotEmpty()) SaidLine(notice)
 
-    for (p in providers) {
-        ProviderAccounts(p, cards[p] ?: ProviderCard(), accounts.filter { it.provider == p },
-            busy = busy == p,
-            onAdd = { onAddAccount(p) },
-            onUse = { a -> scope.launch { said = core.useAccount(a.id) } },
-            onRemove = { a -> scope.launch { said = core.removeAccount(a.id) } },
-        ) { action ->
-            busy = p
-            said = null
-            scope.launch {
-                said = when (action) {
-                    "servers" -> if (p == Accounts.SURFSHARK) core.surfsharkServers()
-                                 else core.windscribeServers(freeOnly = false)
-                    // Pinned right here: point the run at this provider's pile and
-                    // start it, and the progress shows under the cards.
-                    "pin" -> core.pinFor(p).let { if (it.ok) core.startPin().takeIf { s -> !s.ok } else it }
-                    "refresh" -> core.windscribeRefresh()
-                    else -> null
-                }
-                busy = ""
-            }
+    SetCap("Accounts")
+    SetGroup {
+        accounts.forEachIndexed { i, a ->
+            if (i > 0) RowLine()
+            AccountLine(a, brand,
+                onUse = { scope.launch { said = core.useAccount(a.id) } },
+                onRemove = { scope.launch { said = core.removeAccount(a.id) } })
+        }
+        if (accounts.isNotEmpty()) RowLine()
+        Row(
+            Modifier.fillMaxWidth().press { onAddAccount(provider) }.padding(horizontal = 14.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Glyph.plus, null, Modifier.size(20.dp), tint = Tone.teal)
+            Spacer(Modifier.width(14.dp))
+            Text(if (accounts.isEmpty()) "Add a $name account" else "Add another account",
+                style = Type.rowName.copy(color = Tone.teal))
+        }
+    }
+
+    SetCap("Servers")
+    SetGroup {
+        SRow(if (card.servers == 0 && card.waiting == 0) "Get servers" else "Update servers",
+            if (busy == "servers") "downloading the list…" else "download the newest list", Glyph.refresh,
+            onClick = { if (busy.isEmpty()) act("servers") })
+        RowLine()
+        SRow("Pin servers",
+            when {
+                busy == "pin" -> "starting…"
+                card.waiting > 0 -> "${card.waiting} waiting to be pinned"
+                card.servers > 0 -> "${card.servers} pinned, none waiting"
+                else -> "get the list first"
+            }, Glyph.pin, iconTint = if (card.waiting > 0) Tone.teal else Tone.textOff,
+            onClick = if (card.waiting > 0 && busy.isEmpty()) ({ act("pin") }) else null)
+        // Windscribe only: its proxy credential goes stale now and then, and
+        // this fetches another with the session already held - no puzzle.
+        if (provider == Accounts.WINDSCRIBE && card.account) {
+            RowLine()
+            SRow("Refresh the proxy password", if (busy == "refresh") "asking Windscribe…"
+                else "when its exits start turning the login away", Glyph.key,
+                onClick = { if (busy.isEmpty()) act("refresh") })
         }
     }
 
@@ -182,128 +375,7 @@ private fun AccountsScreen(
     said?.let { SaidLine(it.text, bad = !it.ok) }
 }
 
-/** The line across the top: how many providers can connect, as a number and a bar. */
-@Composable
-private fun AccountsSummary(ready: Int, of: Int, accounts: Int) {
-    val shape = RoundedCornerShape(Shape.card)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 6.dp)
-            .clip(shape)
-            .background(Tone.surface.copy(alpha = 0.72f))
-            .background(Brush.linearGradient(listOf(Tone.ok.copy(alpha = 0.13f), Tone.accent.copy(alpha = 0.07f))))
-            .border(1.dp, Tone.ok.copy(alpha = 0.2f), shape)
-            .padding(18.dp),
-    ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("$ready", style = Type.title.copy(fontSize = 34.sp, lineHeight = 36.sp,
-                color = if (ready > 0) Tone.ok else Tone.text))
-            Text(" of $of ready", style = Type.strong.copy(color = Tone.textMuted),
-                modifier = Modifier.padding(bottom = 5.dp))
-            Spacer(Modifier.weight(1f))
-            Pill(if (accounts == 1) "1 account" else "$accounts accounts", good = accounts > 0)
-        }
-        Text(when {
-            ready == of -> "Every provider can connect."
-            accounts == 0 -> "Add an account to connect."
-            ready > 0 -> "Enough to connect. The other provider is optional."
-            else -> "Almost there: get the servers and pin them."
-        }, style = Type.small, modifier = Modifier.padding(top = 2.dp))
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            repeat(of) { i ->
-                Box(Modifier.weight(1f).height(4.dp).clip(CircleShape)
-                    .background(if (i < ready) Tone.ok else Tone.control))
-            }
-        }
-    }
-}
-
-/**
- * One provider: its mark and how it stands, the three steps to being able to
- * connect through it, its accounts, and the one button that is next.
- */
-@Composable
-private fun ProviderAccounts(
-    provider: String, card: ProviderCard, accounts: List<Account>, busy: Boolean,
-    onAdd: () -> Unit, onUse: (Account) -> Unit, onRemove: (Account) -> Unit, act: (String) -> Unit,
-) {
-    val name = providerName(provider)
-    val brand = if (provider == Accounts.WINDSCRIBE) Tone.windscribe else Tone.surfshark
-    val shape = RoundedCornerShape(Shape.card)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp)
-            .clip(shape)
-            .background(Tone.surface.copy(alpha = 0.72f))
-            .border(1.dp, if (card.usable) Tone.ok.copy(alpha = 0.35f) else Tone.divider, shape)
-            .padding(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(brand.copy(alpha = 0.14f))
-                    .border(1.dp, brand.copy(alpha = 0.3f), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(if (provider == Accounts.WINDSCRIBE) Glyph.windscribe else Glyph.surfshark, null,
-                    Modifier.size(22.dp), tint = brand)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(name, style = Type.strong.copy(fontSize = 17.sp))
-                Text(when {
-                    card.usable && card.waiting > 0 -> "${card.servers} ready · ${card.waiting} to pin"
-                    card.usable -> "${card.servers} servers ready to connect"
-                    card.servers > 0 -> "${card.servers} servers · add an account to use them"
-                    card.account && card.waiting > 0 -> "${card.waiting} servers waiting to be pinned"
-                    card.account -> "Signed in · no servers yet"
-                    else -> "Not set up"
-                }, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            // Windscribe only: its proxy credential goes stale now and then, and
-            // this fetches another with the session already held - no puzzle.
-            if (provider == Accounts.WINDSCRIBE && card.account) {
-                IconButton(Glyph.refresh, "Refresh the Windscribe credential", { act("refresh") },
-                    size = 40.dp, enabled = !busy)
-            }
-            Pill(if (card.usable) "Ready" else "Set up", good = card.usable, dot = card.usable)
-        }
-
-        Spacer(Modifier.height(16.dp))
-        Steps(card)
-
-        if (accounts.isNotEmpty()) {
-            Spacer(Modifier.height(14.dp))
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Tone.bg.copy(alpha = 0.45f))
-                .border(1.dp, Tone.divider, RoundedCornerShape(14.dp))) {
-                accounts.forEachIndexed { i, a ->
-                    if (i > 0) Divider()
-                    AccountLine(a, brand, onUse = { onUse(a) }, onRemove = { onRemove(a) })
-                }
-            }
-        }
-
-        val (step, label) = when {
-            !card.account -> "add" to "Add a $name account"
-            card.waiting > 0 -> "pin" to "Pin ${card.waiting} waiting"
-            card.servers == 0 -> "servers" to "Get servers"
-            else -> "servers" to "Update servers"
-        }
-        ButtonRow {
-            Btn(if (busy) "Working…" else label, { if (step == "add") onAdd() else act(step) },
-                modifier = Modifier.weight(1f), enabled = !busy, strong = step != "servers" || card.servers == 0,
-                icon = when (step) {
-                    "add" -> Glyph.plus
-                    "pin" -> Glyph.pin
-                    else -> Glyph.refresh
-                })
-        }
-    }
-}
-
-/** Account, servers, pinned: dots joined by a line that fills as each is done. */
+/** Account, servers, pinned: check circles joined by a line, in a card of their own. */
 @Composable
 private fun Steps(card: ProviderCard) {
     val steps = listOf(
@@ -311,22 +383,23 @@ private fun Steps(card: ProviderCard) {
         "Servers" to (card.servers > 0 || card.waiting > 0),
         "Pinned" to (card.servers > 0),
     )
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Tone.card)
+        .padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         steps.forEachIndexed { i, (word, done) ->
             if (i > 0) Box(Modifier.weight(1f).padding(horizontal = 8.dp).height(2.dp).clip(CircleShape)
-                .background(if (done) Tone.ok.copy(alpha = 0.55f) else Tone.divider))
+                .background(if (done) Tone.teal.copy(alpha = 0.6f) else Tone.line))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(20.dp).clip(CircleShape)
-                        .background(if (done) Tone.ok else Color.Transparent)
-                        .border(1.5.dp, if (done) Tone.ok else Tone.border, CircleShape),
+                    Modifier.size(22.dp).clip(CircleShape)
+                        .background(if (done) Tone.teal else Color.Transparent)
+                        .border(1.5.dp, if (done) Tone.teal else Tone.border, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (done) Icon(Glyph.check, null, Modifier.size(12.dp), tint = Tone.ink)
+                    if (done) Icon(Glyph.check, null, Modifier.size(13.dp), tint = Tone.tealInk)
                     else Text("${i + 1}", style = Type.eyebrow.copy(color = Tone.textOff))
                 }
-                Spacer(Modifier.width(6.dp))
-                Text(word, style = Type.small.copy(color = if (done) Tone.text else Tone.textOff))
+                Spacer(Modifier.width(8.dp))
+                Text(word, style = Type.body.copy(fontSize = 14.sp, color = if (done) Tone.text else Tone.textOff))
             }
         }
     }
@@ -341,38 +414,50 @@ private fun Steps(card: ProviderCard) {
 private fun AccountLine(a: Account, brand: Color, onUse: () -> Unit, onRemove: () -> Unit) {
     var sure by remember(a.id) { mutableStateOf(false) }
     val title = a.label.ifEmpty { a.username }
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.size(32.dp).clip(CircleShape)
-                .background(if (a.active) brand.copy(alpha = 0.2f) else Tone.control),
+            Modifier.size(40.dp).clip(CircleShape).background(brand.copy(alpha = if (a.active) 0.2f else 0.1f)),
             contentAlignment = Alignment.Center,
         ) {
             Text(title.take(1).uppercase().ifEmpty { "?" },
-                style = Type.strong.copy(fontSize = 13.sp, color = if (a.active) brand else Tone.textMuted))
+                style = Type.strong.copy(fontSize = 15.sp, color = brand))
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = Type.strong.copy(fontSize = 14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = Type.rowName.copy(fontWeight = FontWeight.W500), maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(if (a.signedIn) Tone.ok else Tone.work))
+                Box(Modifier.size(6.dp).clip(CircleShape).background(if (a.signedIn) Tone.teal else Tone.work))
                 Spacer(Modifier.width(6.dp))
-                Text(listOfNotNull(if (a.active) "In use" else null,
+                Text(listOfNotNull(a.username.takeIf { a.label.isNotEmpty() },
                     if (a.signedIn) "signed in" else "not signed in").joinToString(" · "),
-                    style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    style = Type.rowNote, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         when {
             sure -> {
                 Btn("Remove", onRemove, danger = true)
-                IconButton(Glyph.x, "Keep it", { sure = false }, size = 40.dp)
+                Spacer(Modifier.width(6.dp))
+                SquareX("Keep it") { sure = false }
             }
             else -> {
-                if (!a.active) Btn("Use", onUse)
-                IconButton(Glyph.x, "Remove ${title}", { sure = true }, size = 40.dp, tint = Tone.textOff)
+                if (a.active) Tag("in use", teal = true) else Btn("Use", onUse)
+                Spacer(Modifier.width(6.dp))
+                SquareX("Remove $title") { sure = true }
             }
         }
     }
+}
+
+/** The x in a small square at the end of an account's row. */
+@Composable
+private fun SquareX(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(36.dp).press(shape = RoundedCornerShape(9.dp), sink = true, onClick = onClick)
+            .clip(RoundedCornerShape(9.dp)).background(Tone.card2),
+        contentAlignment = Alignment.Center,
+    ) { Icon(Glyph.x, label, Modifier.size(15.dp), tint = Tone.textMuted) }
 }
 
 /** A pin run as it goes: a bar, the counts, the last address, and Stop. */
@@ -402,19 +487,21 @@ private fun Connection(core: RelayCore, tunnel: TunnelPlan, allowLan: Boolean) {
     val scope = rememberCoroutineScope()
     var lanSaid by remember { mutableStateOf("") }
 
-    Pane(icon = Glyph.route, title = null) {
-        ToggleRow("Reach the local network",
-            "The printer, the router's own page, a NAS and adb over wifi stay reachable while " +
-                "the tunnel is up. A local address goes nowhere beyond the house, so nothing " +
-                "leaves by being spared.",
-            allowLan) { on ->
-            val up = core.setAllowLan(on)
-            lanSaid = if (up) "Takes effect on the next connect." else ""
-        }
-        SaidLine(lanSaid)
+    SetCap("This phone")
+    SetGroup {
+        SRow("Reach the local network", "printer, router, NAS and adb stay reachable", Glyph.wifi,
+            end = {
+                Toggle(allowLan, { on ->
+                    val up = core.setAllowLan(on)
+                    lanSaid = if (up) "Takes effect on the next connect." else ""
+                })
+            })
+        RowLine()
+        AlwaysOnRow()
     }
+    SaidLine(lanSaid, modifier = Modifier.padding(horizontal = 4.dp))
 
-    AlwaysOnPane()
+    SetCap("Your own server")
 
     var domain by remember(tunnel.domain) { mutableStateOf(tunnel.domain) }
     var password by remember { mutableStateOf("") }

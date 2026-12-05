@@ -490,26 +490,20 @@ fun ShareScreen(core: RelayCore) {
  * off the line while it is coming up.
  */
 @Composable
-fun AlwaysOnPane() {
+fun AlwaysOnRow() {
+    // With always-on, Android starts Relay when the phone starts and brings it
+    // back if it stops. With "Block connections without VPN" as well, nothing
+    // reaches the internet while Relay is not connected - a kill switch kept
+    // by Android itself. The setting is Android's, so this row opens it.
     val ctx = LocalContext.current
     var said by remember { mutableStateOf("") }
-    Pane(icon = Glyph.bolt, title = "Always-on VPN",
-        help = "With always-on, Android starts Relay when the phone starts and brings it back if " +
-            "it stops. With \"Block connections without VPN\" as well, nothing reaches the " +
-            "internet while Relay is not connected - a kill switch kept by Android itself.") {
-        Text("Open Android's VPN settings, tap the gear beside Relay, and turn on Always-on VPN.",
-            style = Type.small)
-        ButtonRow {
-            Btn("Open VPN settings", {
-                said = try {
-                    ctx.startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    ""
-                } catch (e: Exception) {
-                    "This phone has no VPN settings screen to open. Look under Settings → Network."
-                }
-            }, icon = Glyph.chevRight)
+    SRow("Always-on VPN", said.ifEmpty { "Android's VPN settings: the gear beside Relay" }, Glyph.shield) {
+        said = try {
+            ctx.startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ""
+        } catch (e: Exception) {
+            "No VPN settings screen here: look under Settings → Network"
         }
-        SaidLine(said, bad = true)
     }
 }

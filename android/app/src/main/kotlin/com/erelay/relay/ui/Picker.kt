@@ -6,6 +6,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -221,25 +224,24 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             Search(query) { query = it }
             Spacer(Modifier.height(12.dp))
-            // Wraps when it has to: on a narrow screen the source goes to a
-            // line of its own rather than being squeezed letter by letter.
-            FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically) {
-                SortChip(Glyph.gauge, "Ping", m.sort == Sort.PING) {
+            // The desktop's row of round tools under the search: the three
+            // orders, and Test all at the end of the line.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SortChip(Glyph.gauge, "Fastest first", m.sort == Sort.PING) {
                     if (m.sort == Sort.PING) resort++ else m.onSort(Sort.PING)
                 }
-                SortChip(Glyph.layers, "Load", m.sort == Sort.LOAD) { m.onSort(Sort.LOAD) }
-                SortChip(Glyph.az, "A–Z", m.sort == Sort.NAME) { m.onSort(Sort.NAME) }
-                Spacer(Modifier.weight(1f))
-                SourceChip(m.sources.firstOrNull { it.key == m.source }?.name ?: "Everything", m.onSources)
+                SortChip(Glyph.layers, "Least loaded first", m.sort == Sort.LOAD) { m.onSort(Sort.LOAD) }
+                SortChip(Glyph.az, "A to Z", m.sort == Sort.NAME) { m.onSort(Sort.NAME) }
             }
-            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val note = when {
+                quick && m.reach.running -> "Timing ${m.reach.done} of ${m.reach.total} countries…"
+                stale -> "New times are in. Tap the gauge to put them in order."
+                else -> sortNote(m)
+            }
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(when {
-                        quick && m.reach.running -> "Timing ${m.reach.done} of ${m.reach.total} countries…"
-                        stale -> "New times are in. Tap Ping to put them in order."
-                        else -> sortNote(m)
-                    }, style = Type.small, maxLines = 2, modifier = Modifier.padding(start = 2.dp))
+                    if (note.isNotEmpty()) Text(note, style = Type.rowNote, maxLines = 2,
+                        modifier = Modifier.padding(start = 4.dp, top = 6.dp))
                     if (quick && m.reach.running) {
                         Spacer(Modifier.height(6.dp))
                         Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Tone.control)) {
@@ -249,22 +251,22 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
                         }
                     }
                 }
-                Spacer(Modifier.width(10.dp))
-                TestAllChip(running = quick && m.reach.running, busy = m.reach.running && !quick,
-                    onStart = m.onTestAll, onStop = m.onCancelTest)
             }
         }
 
         val narrow = narrowScreen()
         CompositionLocalProvider(LocalNarrow provides narrow) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
             item(key = "head") {
-                Heading(when {
-                    q.isNotEmpty() -> "MATCHES"
-                    split -> "FASTEST FIRST"
-                    else -> "ALL LOCATIONS"
-                }, timed.size)
+                // EVERYTHING ▾ and the count: which pool the list is of, the
+                // way to the other, and how many places are in it.
+                SourceHead(m.sources.firstOrNull { it.key == m.source }?.name ?: "Everything",
+                    when {
+                        q.isNotEmpty() -> "${shown.size} found"
+                        split -> "${timed.size} timed"
+                        else -> "${shown.size}"
+                    }, m.onSources)
             }
             if (shown.isEmpty()) {
                 item(key = "none") {
@@ -345,27 +347,6 @@ private fun Heading(text: String, n: Int) {
     }
 }
 
-/** Test all, or Stop while it runs. Waits while another row's test runs. */
-@Composable
-private fun TestAllChip(running: Boolean, busy: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
-    val c = if (running) Tone.fail else Tone.ok
-    Row(
-        Modifier
-            .press(enabled = !busy, shape = CircleShape, sink = true, onClick = if (running) onStop else onStart)
-            .clip(CircleShape)
-            .background(c.copy(alpha = if (busy) 0.05f else 0.12f))
-            .border(1.dp, c.copy(alpha = if (busy) 0.15f else 0.4f), CircleShape)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(if (running) Glyph.x else Glyph.bolt, null, Modifier.size(13.dp),
-            tint = if (busy) Tone.textOff else c)
-        Spacer(Modifier.width(5.dp))
-        Text(if (running) "Stop" else "Test all", style = Type.small.copy(
-            color = if (busy) Tone.textOff else Tone.text, fontWeight = FontWeight.W600))
-    }
-}
-
 private fun sortNote(m: PickerModel): String {
     val tested = m.countries.any { it.tested > 0 }
     return when {
@@ -381,20 +362,27 @@ private fun sortNote(m: PickerModel): String {
 
 @Composable
 private fun Search(value: String, onChange: (String) -> Unit) {
+    // The desktop's .rig: a jade light turning slowly round the field's edge,
+    // two bright points going round it, and a soft glow spilling out under.
+    val turn = rememberInfiniteTransition(label = "rig")
+    val angle = turn.animateFloat(0f, 360f, infiniteRepeatable(tween(14000, easing = LinearEasing)), label = "angle")
+    val lit by androidx.compose.animation.core.animateFloatAsState(if (value.isEmpty()) 0.7f else 1f,
+        tween(900), label = "lit")
     Row(
         Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .padding(vertical = 6.dp)
+            .height(56.dp)
+            .drawBehind { rig(angle.value, lit) }
             .clip(RoundedCornerShape(16.dp))
-            .background(Tone.control.copy(alpha = 0.7f))
-            .border(1.dp, if (value.isEmpty()) Tone.divider else Tone.ok.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 16.dp),
+            .padding(start = 18.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Glyph.search, null, Modifier.size(18.dp), tint = if (value.isEmpty()) Tone.textOff else Tone.ok)
+        Icon(Glyph.search, null, Modifier.size(20.dp), tint = Tone.ok)
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text("Search a country or city", style = Type.body.copy(fontSize = 16.sp, color = Tone.textOff))
+            if (value.isEmpty()) Text("Search a country or city", style = Type.body.copy(fontSize = 16.5.sp,
+                color = Tone.textOff))
             BasicTextField(value, onChange, singleLine = true,
                 textStyle = Type.body.copy(fontSize = 16.sp, color = Tone.text),
                 cursorBrush = SolidColor(Tone.ok), modifier = Modifier.fillMaxWidth())
@@ -403,37 +391,66 @@ private fun Search(value: String, onChange: (String) -> Unit) {
     }
 }
 
-/** A sort, as a pill that always says what it is. */
+/** The search field's light: a halo, a dark-jade face, and two bright points turning round its edge. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.rig(angle: Float, lit: Float) {
+    val r = 16.dp.toPx()
+    // The halo: a few widening rings of jade, faint, standing in for the blur.
+    for (i in 1..5) {
+        val g = i * 2.5f.dp.toPx()
+        drawRoundRect(Tone.ok.copy(alpha = 0.035f * lit), topLeft = Offset(-g, -g * 0.8f),
+            size = androidx.compose.ui.geometry.Size(size.width + 2 * g, size.height + 1.6f * g),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(r + g))
+    }
+    drawRoundRect(Color(0xFF0D1614), cornerRadius = androidx.compose.ui.geometry.CornerRadius(r))
+    drawRoundRect(Tone.ok.copy(alpha = 0.06f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(r))
+    val c = Offset(size.width / 2, size.height / 2)
+    val shader = android.graphics.SweepGradient(c.x, c.y,
+        intArrayOf(0x00000000, Tone.jadeDeep.toArgbInt(), 0x00000000, 0x00000000, Tone.ok.toArgbInt(), 0x00000000),
+        floatArrayOf(0f, 0.05f, 0.38f, 0.5f, 0.6f, 0.87f))
+    shader.setLocalMatrix(android.graphics.Matrix().apply { setRotate(angle, c.x, c.y) })
+    drawRoundRect(androidx.compose.ui.graphics.ShaderBrush(shader), alpha = lit,
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f.dp.toPx()))
+    drawRoundRect(Tone.ok.copy(alpha = 0.16f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(r),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+}
+
+private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
+    (alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
+
+/** An order, as the desktop's round tool: its mark, lit teal when it is the one in force. */
 @Composable
 private fun SortChip(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    Row(
+    Box(
         Modifier
-            .padding(end = 6.dp)
+            .padding(end = 8.dp)
+            .size(44.dp)
             .press(shape = CircleShape, sink = true,
                 feel = androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick, onClick = onClick)
             .clip(CircleShape)
-            .background(if (on) Tone.ok.copy(alpha = 0.14f) else Tone.control.copy(alpha = 0.5f))
-            .border(1.dp, if (on) Tone.ok.copy(alpha = 0.45f) else Tone.divider, CircleShape)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(if (on) Tone.ok.copy(alpha = 0.13f) else Tone.card)
+            .border(1.dp, if (on) Tone.ok.copy(alpha = 0.5f) else Tone.wash.copy(alpha = 0.1f), CircleShape),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, Modifier.size(13.dp), tint = if (on) Tone.ok else Tone.textOff)
-        Spacer(Modifier.width(5.dp))
-        Text(label, style = Type.small.copy(color = if (on) Tone.text else Tone.textMuted,
-            fontWeight = if (on) FontWeight.W600 else FontWeight.W500), maxLines = 1, softWrap = false)
+        Icon(icon, label, Modifier.size(18.dp), tint = if (on) Tone.ok else Tone.textMuted)
     }
 }
 
+/** EVERYTHING ▾ on the left - the pool, and the way to the other - and the count on the right. */
 @Composable
-private fun SourceChip(name: String, onClick: () -> Unit) {
-    Row(
-        Modifier.press(shape = CircleShape, sink = true, onClick = onClick).clip(CircleShape)
-            .border(1.dp, Tone.divider, CircleShape).padding(start = 11.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(name, style = Type.small.copy(color = Tone.textMuted, fontWeight = FontWeight.W600),
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-        Icon(Glyph.chevDown, null, Modifier.padding(start = 4.dp).size(13.dp), tint = Tone.textOff)
+private fun SourceHead(name: String, count: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.press(shape = RoundedCornerShape(8.dp), onClick = onClick).padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(name.uppercase(), style = Type.cap.copy(fontSize = 12.sp, color = Tone.textOff), maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+            Icon(Glyph.chevDown, null, Modifier.padding(start = 6.dp).size(14.dp), tint = Tone.textOff)
+        }
+        Spacer(Modifier.weight(1f))
+        Text(count, style = Type.cap.copy(fontFamily = com.erelay.relay.ui.theme.Mono, fontSize = 12.sp,
+            letterSpacing = 0.sp, color = Tone.textMuted), modifier = Modifier.padding(end = 4.dp))
     }
 }
 
@@ -457,99 +474,82 @@ private fun CountryCard(
     inside: @Composable () -> Unit,
 ) {
     val testing = reach?.running == true
-    val narrow = LocalNarrow.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
     val tenG = c.cities.any { (it.gbps ?: 0) >= 10 }
     val p2p = c.cities.any { it.p2p == true }
+    // The desktop's row: no box of its own, a hairline under it, and the one
+    // that is picked lit in teal.
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 2.dp)
             .clip(shape)
-            .background(if (picked) Tone.ok.copy(alpha = 0.07f) else Tone.surface.copy(alpha = 0.6f))
-            .border(if (picked) 1.5.dp else 1.dp, if (picked) Tone.ok.copy(alpha = 0.6f) else Tone.divider, shape)
+            .background(if (picked) Tone.ok.copy(alpha = 0.07f) else Color.Transparent)
+            .border(1.dp, if (picked) Tone.ok.copy(alpha = 0.5f) else Color.Transparent, shape)
             .alpha(if (c.blocked) 0.6f else 1f),
     ) {
         Row(
-            Modifier.fillMaxWidth().tap(onClick = onChoose).padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            Modifier.fillMaxWidth().tap(onClick = onChoose).padding(start = 10.dp, end = 0.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Flag(c.code, if (narrow) 36.dp else 42.dp)
-            Spacer(Modifier.width(if (narrow) 10.dp else 12.dp))
+            Flag(c.code, 42.dp)
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(c.name, style = Type.strong.copy(fontSize = 15.5.sp), maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                }
-                Spacer(Modifier.height(3.dp))
+                Text(c.name, style = Type.strong.copy(fontSize = 16.5.sp, fontWeight = FontWeight.W700), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
                 val places = if (c.cities.size > 1) "${c.cities.size} cities"
                     else c.cities.firstOrNull()?.name?.takeIf { it.isNotEmpty() }
-                val rest = listOfNotNull(places, "${c.count} relay${if (c.count == 1) "" else "s"}")
-                // Narrow, the line is one piece of text, so when it has to
-                // wrap it wraps between words like a sentence - not the time
-                // in one column and the rest folded up beside it.
-                if (narrow) Text(buildAnnotatedString {
+                val rest = listOfNotNull(c.code.substringBefore('/').uppercase(), places,
+                    "${c.count} relay${if (c.count == 1) "" else "s"}")
+                Text(buildAnnotatedString {
+                    // What the line leads with when there is news: .row__lead.
                     when {
-                        testing -> withStyle(SpanStyle(color = Tone.work)) { append("Testing ${reach.done}/${reach.total}") }
-                        c.blocked -> withStyle(SpanStyle(color = Tone.fail)) { append("Blocked here") }
-                        c.ping != null -> {
-                            withStyle(SpanStyle(color = pingTone(c.ping), fontSize = 8.sp)) { append("●  ") }
-                            withStyle(SpanStyle(color = Tone.text, fontWeight = FontWeight.W600)) { append("${c.ping} ms") }
-                        }
+                        testing -> withStyle(SpanStyle(fontFamily = com.erelay.relay.ui.theme.Sans, color = Tone.work, fontWeight = FontWeight.W700)) {
+                            append("Testing ${reach.done}/${reach.total}") }
+                        c.blocked -> withStyle(SpanStyle(fontFamily = com.erelay.relay.ui.theme.Sans, color = Tone.fail, fontWeight = FontWeight.W700)) {
+                            append("● Blocked") }
+                        c.ping != null -> withStyle(SpanStyle(fontFamily = com.erelay.relay.ui.theme.Sans, color = pingTone(c.ping), fontWeight = FontWeight.W700)) {
+                            append("● ${c.ping} ms") }
                     }
-                    if (length > 0) append("  ·  ")
+                    if (length > 0) append("  ")
                     // "11 relays" breaks before the number, never inside it.
-                    append(rest.joinToString("  ·  ") { it.replace(' ', '\u00A0') })
-                }, style = Type.small, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                else Row(verticalAlignment = Alignment.CenterVertically) {
-                    when {
-                        testing -> Text("Testing ${reach.done}/${reach.total}", style = Type.small.copy(color = Tone.work))
-                        c.blocked -> Text("Blocked here", style = Type.small.copy(color = Tone.fail))
-                        c.ping != null -> {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(pingTone(c.ping)))
-                            Spacer(Modifier.width(5.dp))
-                            Text("${c.ping} ms", style = Type.small.copy(color = Tone.text, fontWeight = FontWeight.W600))
-                        }
-                    }
-                    Text((if (testing || c.blocked || c.ping != null) "  ·  " else "") + rest.joinToString("  ·  "),
-                        style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.height(7.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    for ((provider, n) in c.by.toSortedMap()) {
-                        if (n > 0) ProviderTag(provider, tested = (c.byTested[provider] ?: 0) > 0,
-                            ok = (c.byOk[provider] ?: 0) > 0)
-                    }
-                    if (tenG) Badge("10G", Tone.accent)
-                    if (p2p) Badge("P2P", Tone.ok)
-                    if (narrow) {
-                        Grow()
-                        Bolt(testing, size = 32.dp, onClick = onTest)
-                        Star(starred, 32.dp, onStar)
+                    append(rest.joinToString(" · ") { it.replace(' ', '\u00A0') })
+                }, style = Type.mono.copy(fontSize = 12.sp, color = Tone.textOff), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                if (tenG || p2p) {
+                    Row(Modifier.padding(top = 3.dp)) {
+                        if (tenG) Badge("10G", Tone.accent)
+                        if (p2p) Badge("P2P", Tone.ok)
                     }
                 }
             }
-            if (!narrow) {
-                Bolt(testing, onClick = onTest)
-                Star(starred, 36.dp, onStar)
+            // Who runs it: the providers' own marks, in a column of their own.
+            Column(Modifier.padding(start = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                for ((provider, n) in c.by.toSortedMap()) {
+                    if (n > 0) ProviderTag(provider, tested = (c.byTested[provider] ?: 0) > 0,
+                        ok = (c.byOk[provider] ?: 0) > 0)
+                }
             }
+            Bolt(testing, size = 38.dp, onClick = onTest)
+            Star(starred, 38.dp, onStar)
             if (expandable) {
-                val turn by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f,
-                    tween(220), label = "chev")
-                Box(Modifier.graphicsLayer { rotationZ = turn }) {
-                    IconButton(Glyph.chevDown, if (expanded) "Hide exits" else "Show exits", onExpand, size = 36.dp)
-                }
+                IconButton(if (expanded) Glyph.minus else Glyph.plus, if (expanded) "Hide exits" else "Show exits",
+                    onExpand, size = 38.dp, tint = if (expanded) Tone.ok else Tone.textMuted)
             } else {
-                Spacer(Modifier.width(36.dp))
+                Spacer(Modifier.width(38.dp))
             }
         }
         AnimatedVisibility(expanded) {
-            Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                .clip(RoundedCornerShape(14.dp)).background(Tone.bg.copy(alpha = 0.5f))) {
+            Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 10.dp)
+                .clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.18f))
+                .border(1.dp, Tone.line, RoundedCornerShape(14.dp))) {
                 inside()
             }
         }
     }
+    if (!picked) Box(Modifier.fillMaxWidth().padding(start = 66.dp).height(1.dp).background(Tone.line))
 }
 
 /** A small coloured word: 10G, P2P. */
@@ -618,87 +618,73 @@ fun ProviderTag(provider: String, tested: Boolean = false, ok: Boolean = false) 
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * A city inside its country, the desktop's `.row--city`: a dot for how its
+ * last test went, the name over its marks and count, its time in the middle
+ * of the row, and the same rail the country has - test just this city, star
+ * it, open its servers. The test here times this city's servers alone.
+ */
 @Composable
 private fun CityBlock(city: City, m: PickerModel) {
     var open by remember { mutableStateOf(false) }
+    val testing = m.reach.running && m.reach.code == city.code
+    val starred = city.code in m.favourites
+    val picked = m.picked == city.code
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (m.picked == city.code) Tone.ok.copy(alpha = 0.07f) else Color.Transparent)
+            .background(if (picked) Tone.ok.copy(alpha = 0.08f) else Color.Transparent)
             .tap { m.onChoose(city.code) }
-            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 16.dp, end = 2.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(when {
             city.tested > 0 && city.ok == 0 -> Tone.fail
             city.ping != null -> pingTone(city.ping)
             city.ok > 0 -> Tone.ok
-            else -> Tone.textOff
+            else -> Tone.wash.copy(alpha = 0.22f)
         }))
-        Spacer(Modifier.width(12.dp))
-        val narrow = LocalNarrow.current
-        val testing = m.reach.running && m.reach.code == city.code
-        val starred = city.code in m.favourites
-        val onTest = { if (testing) m.onCancelTest() else m.onTest(city.code) }
-        // The time, or how far its test has got.
-        val time = @Composable {
-            if (testing) {
-                Text("${m.reach.done}/${m.reach.total}", style = Type.small.copy(color = Tone.work),
-                    modifier = Modifier.padding(end = 2.dp))
-            } else {
-                CityPing(city)
-            }
-        }
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // The name is measured first; the nickname gets what is left.
-                Text(city.name.ifEmpty { city.code }, style = Type.strong.copy(fontSize = 14.sp),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(city.name.ifEmpty { city.code }, style = Type.strong.copy(fontSize = 15.sp,
+                    fontWeight = FontWeight.W600), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
                 if (city.nick.isNotEmpty()) {
                     Spacer(Modifier.width(6.dp))
                     Text(city.nick, style = Type.small.copy(color = Tone.textOff), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 }
-                if (narrow) {
-                    Grow()
-                    time()
-                }
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Wraps rather than cutting the count off when it runs out of room.
-                FlowRow(Modifier.weight(1f), itemVerticalAlignment = Alignment.CenterVertically) {
-                    for ((provider, n) in city.by.toSortedMap()) if (n > 0) ProviderTag(provider)
-                    if ((city.gbps ?: 0) >= 10) Badge("10G", Tone.accent)
-                    if (city.p2p == true) Badge("P2P", Tone.ok)
-                    // The load moves down here: the time is what picks a city,
-                    // so it is the number that stands on the right.
-                    Text(buildString {
-                        append("${city.count} relay${if (city.count == 1) "" else "s"}")
-                        if (city.load != null) append(" · ${city.load}% load")
-                    }, style = Type.small, maxLines = 1, softWrap = false)
-                }
-                if (narrow) {
-                    Bolt(testing, size = 32.dp, onClick = onTest)
-                    Star(starred, 32.dp) { m.onStar(city.code) }
-                }
+                for ((provider, n) in city.by.toSortedMap()) if (n > 0) ProviderTag(provider)
+                if ((city.gbps ?: 0) >= 10) Badge("10G", Tone.accent)
+                if (city.p2p == true) Badge("P2P", Tone.ok)
+                Text(buildString {
+                    append("${city.count} relay${if (city.count == 1) "" else "s"}")
+                    if (city.load != null) append(" · ${city.load}%")
+                }, style = Type.mono.copy(fontSize = 12.sp, color = Tone.textOff), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
             }
         }
-        if (!narrow) {
-            time()
-            // The same two the country's card has: time just this city, and
-            // keep it at the top of the list.
-            Bolt(testing, size = 32.dp, onClick = onTest)
-            Star(starred, 32.dp) { m.onStar(city.code) }
+        // Its time, or how far its own test has got.
+        if (testing) {
+            Text("${m.reach.done}/${m.reach.total}", style = Type.strong.copy(fontSize = 13.sp, color = Tone.work),
+                modifier = Modifier.padding(start = 6.dp, end = 2.dp))
+        } else {
+            CityPing(city)
         }
+        Bolt(testing, size = 38.dp) { if (testing) m.onCancelTest() else m.onTest(city.code) }
+        Star(starred, 38.dp) { m.onStar(city.code) }
         val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, tween(220), label = "chev")
         Box(Modifier.graphicsLayer { rotationZ = turn }) {
-            IconButton(Glyph.chevDown, if (open) "Hide exits" else "Show exits", { open = !open }, size = 32.dp)
+            IconButton(Glyph.chevDown, if (open) "Hide servers" else "Show servers", { open = !open }, size = 38.dp,
+                tint = if (open) Tone.ok else Tone.textMuted)
         }
     }
-    AnimatedVisibility(open) { Column(Modifier.padding(start = 14.dp)) { ExitList(city.code, m) } }
-    Divider()
+    AnimatedVisibility(open) { Column(Modifier.padding(start = 22.dp)) { ExitList(city.code, m) } }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Tone.line))
 }
 
 /** A city's best time on the right of its row, or that nothing answered. */

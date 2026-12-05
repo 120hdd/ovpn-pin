@@ -251,11 +251,14 @@ class OrbView(context: Context) : TextureView(context), TextureView.SurfaceTextu
 /** sphere.js's STATES: how fast, how wrung, how lumpy, per look. */
 private class Pace(val spin: Float, val wave: Float, val twist: Float, val noise: Float, val density: Float)
 
+// The desktop's values since its noise fix. Twist stays under about 0.6:
+// above it the body folds through itself, and the inside of the fold shows
+// as dark cut-out patches.
 private fun paceOf(mode: Mode) = when (mode) {
-    Mode.OFF -> Pace(0.17f, 0.32f, 0.92f, 0.24f, 2.50f)
-    Mode.BUSY -> Pace(0.52f, 1.00f, 1.05f, 0.28f, 2.60f)
-    Mode.ON -> Pace(0.24f, 0.42f, 0.62f, 0.20f, 2.45f)
-    Mode.FAIL -> Pace(0.05f, 0.10f, 0.38f, 0.19f, 2.40f)
+    Mode.OFF -> Pace(0.17f, 0.30f, 0.52f, 0.22f, 2.30f)
+    Mode.BUSY -> Pace(0.50f, 0.85f, 0.60f, 0.25f, 2.40f)
+    Mode.ON -> Pace(0.22f, 0.36f, 0.48f, 0.21f, 2.45f)
+    Mode.FAIL -> Pace(0.05f, 0.10f, 0.32f, 0.18f, 2.20f)
 }
 
 /** The mesh, the program and the eased state. GL thread only. */
@@ -271,10 +274,10 @@ private class Sphere {
     // Eased values. Start at rest; the first frames ease into whatever state
     // the window is actually in.
     private var spinRate = 0.17f
-    private var wave = 0.32f
-    private var twist = 0.92f
-    private var noise = 0.24f
-    private var density = 2.50f
+    private var wave = 0.30f
+    private var twist = 0.52f
+    private var noise = 0.22f
+    private var density = 2.30f
     private val col = floatArrayOf(0.61f, 0.55f, 1.0f, 0.30f, 0.89f, 0.82f, 0.28f, 0.23f, 0.76f)
     private var started = false
 
@@ -300,7 +303,10 @@ private class Sphere {
             u[n] = GLES30.glGetUniformLocation(program, n)
         }
 
-        val (pos, idx) = icosphere(4)
+        // Order 5, as the desktop: four times the triangles, or the lumps
+        // show the mesh as a jagged edge. 10242 vertices still fit the
+        // unsigned short indices.
+        val (pos, idx) = icosphere(5)
         indexCount = idx.size
         val vao = IntArray(1)
         GLES30.glGenVertexArrays(1, vao, 0)

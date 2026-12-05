@@ -991,7 +991,12 @@ class RelayCore(private val app: Application) {
                 }
                 answer.optBoolean("cancelled") -> "Stopped."
                 code == QUICK -> "${answer.optInt("answered")} of ${answer.optInt("tested")} countries answered."
-                else -> "${answer.optInt("answered")} of ${answer.optInt("tested")} answered."
+                // Of every server in the test, not only the ones that answered a
+                // ping - otherwise a city where nothing got through says "0 of 0".
+                else -> answer.optInt("total").let { n ->
+                    if (answer.optInt("answered") == 0) "None of the $n answered."
+                    else "${answer.optInt("answered")} of $n answered."
+                }
             }
             if (code == QUICK && answer.optBoolean("ok") && !answer.optBoolean("cancelled")) {
                 val now = System.currentTimeMillis()

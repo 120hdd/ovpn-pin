@@ -54,7 +54,8 @@ import com.erelay.relay.ui.theme.restTone
 fun Welcome(
     paused: Boolean,
     onProvider: (String) -> Unit,
-    onServer: () -> Unit,
+    /** Null when this build has no own-server way: the choice is not offered. */
+    onServer: (() -> Unit)?,
 ) {
     Backdrop {
         Column(
@@ -98,11 +99,13 @@ fun Welcome(
                         strong = true)
                 }
             } }
-            Spacer(Modifier.height(12.dp))
-            Rise(400) {
-                Choice(Glyph.tower, "My own server",
-                    "A server of yours behind Cloudflare. Set its domain and password.",
-                    onClick = onServer)
+            if (onServer != null) {
+                Spacer(Modifier.height(12.dp))
+                Rise(400) {
+                    Choice(Glyph.tower, "My own server",
+                        "A server of yours behind Cloudflare. Set its domain and password.",
+                        onClick = onServer)
+                }
             }
             Spacer(Modifier.height(24.dp))
         }

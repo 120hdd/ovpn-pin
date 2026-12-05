@@ -1,7 +1,10 @@
 package com.erelay.relay.orb
 
 /*
- * The desktop's sphere shaders, from app/ui/sphere.js, unchanged.
+ * The desktop's sphere shaders, from app/ui/sphere.js, kept in step with it -
+ * including its noise fix: two highlights instead of one glittering one,
+ * darker folds, and an even dither in place of the sin() hash that read as
+ * grain.
  *
  * WebGL2 is GLSL ES 3.00 and so is OpenGL ES 3.0, so these compile here as
  * they are - which is the whole reason the orb is GLES rather than AGSL: AGSL
@@ -164,13 +167,20 @@ void main() {
 
   float lam  = dot(N, L)*0.5 + 0.5;
   float rim  = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.8);
-  float spec = pow(max(dot(reflect(-L, N), V), 0.0), 30.0);
+  // A tight wet highlight along the ridges over a broad soft one: the tight
+  // one alone glittered on the small triangles.
+  vec3  R     = reflect(-L, N);
+  float spec  = pow(max(dot(R, V), 0.0), 34.0);
+  float sheen = pow(max(dot(R, V), 0.0), 9.0);
 
-  vec3 col = base * (0.44 + 0.56*lam*lam);
-  col += u_rim * rim * 0.42;
-  col += vec3(1.0) * spec * 0.15;
+  vec3 col = base * (0.26 + 0.74*lam*lam);
+  col += u_rim * rim * 0.30;
+  col += mix(base, vec3(1.0), 0.55) * sheen * 0.10;
+  col += vec3(0.92, 1.0, 0.96) * spec * 0.26;
 
-  col += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+  // Interleaved gradient noise at half a step: breaks 8-bit banding without
+  // the grain the old sin() hash left on every pixel.
+  col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) * 0.5 / 255.0;
 
   fragColor = vec4(col, 1.0);
 }

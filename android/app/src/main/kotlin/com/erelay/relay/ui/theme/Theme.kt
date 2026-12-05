@@ -117,6 +117,21 @@ object Tone {
     val fluxDown get() = ok
     val fluxUp get() = if (light) Color(0xFF6A5AE0) else Color(0xFF9C8CFF)
 
+    // The desktop's flat settings (#prefs in app.css): cards are a wash of
+    // white over the page rather than a colour of their own, so they sit
+    // right on any theme, and whatever is on or chosen is solid teal.
+    /** --set-card: one card. */
+    val card get() = wash.copy(alpha = if (light) 0.05f else 0.045f)
+    /** --set-card2: a control inside a card, or a card pressed. */
+    val card2 get() = wash.copy(alpha = if (light) 0.08f else 0.075f)
+    /** --set-line: the hairline between two rows of one card. */
+    val line get() = wash.copy(alpha = 0.07f)
+    /** --set-teal and --set-ink: on, chosen, and the words on it. */
+    val teal get() = if (light) Color(0xFF0C9C82) else Color(0xFF4FDCBC)
+    val tealInk = Color(0xFF0B2A23)
+    /** #6fe3c8: the home card's arrow, chips and the address seen. */
+    val mint = Color(0xFF6FE3C8)
+
     val surfshark = Color(0xFF3BC1C9)
     val windscribe get() = ok
 }
@@ -215,6 +230,14 @@ object Type {
         color = Tone.text)
     val button get() = TextStyle(fontFamily = Sans, fontWeight = FontWeight.W600, fontSize = 15.sp,
         color = Tone.text)
+    /** .setcap: the caption over a settings card. */
+    val cap get() = TextStyle(fontFamily = Sans, fontWeight = FontWeight.W700, fontSize = 11.5.sp,
+        letterSpacing = 1.7.sp, color = Tone.textOff)
+    /** .srow__copy b / small: a row's name and the line under it. */
+    val rowName get() = TextStyle(fontFamily = Sans, fontWeight = FontWeight.W600, fontSize = 15.sp,
+        lineHeight = 20.sp, color = Tone.text)
+    val rowNote get() = TextStyle(fontFamily = Sans, fontWeight = FontWeight.W400, fontSize = 12.5.sp,
+        lineHeight = 17.sp, color = Tone.textOff)
 }
 
 @Composable

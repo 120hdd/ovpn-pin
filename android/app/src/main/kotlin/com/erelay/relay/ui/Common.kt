@@ -60,11 +60,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -183,25 +186,37 @@ fun Sheet(
             // than stretching a list of rows across the whole screen.
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = CONTENT_MAX).fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                // The desktop's bar: back in a small square, the title big,
+                // close in a ring. A kicker only where the desktop has one -
+                // the location list's RELAY NETWORK - and none in settings.
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 14.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) {
-                        IconButton(Glyph.chevLeft, "Back", onBack, quiet = true)
-                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            Modifier.size(36.dp)
+                                .press(shape = RoundedCornerShape(10.dp), sink = true, onClick = onBack)
+                                .clip(RoundedCornerShape(10.dp)).background(Tone.card),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Glyph.chevLeft, "Back", Modifier.size(17.dp), tint = Tone.textMuted) }
+                        Spacer(Modifier.width(14.dp))
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(kicker.uppercase(), style = Type.kicker)
-                        Spacer(Modifier.height(2.dp))
-                        Text(title, style = Type.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (kicker.isNotEmpty()) {
+                            Text(kicker.uppercase(), style = Type.kicker.copy(fontSize = 9.5.sp))
+                            Spacer(Modifier.height(1.dp))
+                        }
+                        Text(title, style = Type.title.copy(fontSize = 21.sp), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(Glyph.x, "Close", onClose, ringed = true)
+                    RoundClose(onClose)
                 }
                 val body = Modifier.fillMaxWidth().weight(1f)
                 if (scroll) {
                     Column(body.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
-                        .padding(bottom = 24.dp), content = content)
+                        .padding(top = 4.dp, bottom = 24.dp), content = content)
                 } else {
                     Column(body, content = content)
                 }
@@ -209,6 +224,104 @@ fun Sheet(
             }
         }
     }
+}
+
+/** The desktop's close: a ring with an x in it, at the end of every sheet's bar. */
+@Composable
+fun RoundClose(onClose: () -> Unit) {
+    Box(
+        Modifier.size(40.dp)
+            .press(shape = CircleShape, sink = true, onClick = onClose)
+            .clip(CircleShape)
+            .background(Tone.card)
+            .border(1.5.dp, Tone.wash.copy(alpha = 0.16f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) { Icon(Glyph.x, "Close", Modifier.size(17.dp), tint = Tone.textMuted) }
+}
+
+/** A caption over a card: CONNECTION, SERVERS, APP. `.setcap`. */
+@Composable
+fun SetCap(text: String, modifier: Modifier = Modifier, end: String? = null) {
+    Row(modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 18.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(text.uppercase(), style = Type.cap, modifier = Modifier.weight(1f))
+        if (end != null) Text(end, style = Type.cap.copy(fontFamily = Mono, letterSpacing = 0.sp))
+    }
+}
+
+/** One flat card of rows split by hairlines. `.setgroup` / `.scard`. */
+@Composable
+fun SetGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Tone.card),
+        content = content,
+    )
+}
+
+/** The hairline between two rows of a [SetGroup]. */
+@Composable
+fun RowLine() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Tone.line))
+}
+
+/**
+ * A row of a settings card, `.srow`: a teal icon, the name over a line of
+ * what it holds, a tag (a count) and a chevron. [end] replaces the chevron -
+ * a switch, a button.
+ */
+@Composable
+fun SRow(
+    title: String,
+    note: String? = null,
+    icon: ImageVector? = null,
+    tag: String? = null,
+    tagTeal: Boolean = false,
+    iconTint: Color = Tone.teal,
+    titleColor: Color = Tone.text,
+    end: (@Composable RowScope.() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(20.dp), tint = iconTint)
+            Spacer(Modifier.width(14.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Type.rowName.copy(color = titleColor))
+            if (!note.isNullOrEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(note, style = Type.rowNote, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (tag != null) {
+            Spacer(Modifier.width(8.dp))
+            Tag(tag, teal = tagTeal)
+        }
+        if (end != null) {
+            Spacer(Modifier.width(10.dp))
+            end()
+        } else if (onClick != null) {
+            Spacer(Modifier.width(8.dp))
+            Icon(Glyph.chevRight, null, Modifier.size(15.dp), tint = Tone.textOff)
+        }
+    }
+}
+
+/** A count or a state on a row, in a small square: `.setrow__tag`. */
+@Composable
+fun Tag(text: String, teal: Boolean = false, color: Color? = null) {
+    val c = color ?: if (teal) Tone.teal else Tone.textMuted
+    Text(text, style = TextStyle(fontFamily = Mono, fontWeight = FontWeight.W500, fontSize = 11.5.sp, color = c),
+        maxLines = 1, softWrap = false,
+        modifier = Modifier.clip(RoundedCornerShape(7.dp))
+            .background(if (teal || color != null) c.copy(alpha = 0.13f) else Tone.card2)
+            .padding(horizontal = 8.dp, vertical = 3.dp))
 }
 
 /** As wide as a screen's content gets: a large phone's width, and a little more. */
@@ -246,13 +359,13 @@ fun Pane(
     help: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // The desktop's flat card: a wash over the page, no border, no shadow.
     Column(
         modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Tone.surface.copy(alpha = 0.72f))
-            .border(1.dp, Tone.divider, RoundedCornerShape(16.dp))
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Tone.card)
             .padding(14.dp),
     ) {
         if (title != null) {
@@ -263,13 +376,10 @@ fun Pane(
                 itemVerticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (icon != null) {
-                        Box(
-                            Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(Tone.control),
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(icon, null, Modifier.size(16.dp), tint = Tone.textMuted) }
-                        Spacer(Modifier.width(10.dp))
+                        Icon(icon, null, Modifier.size(20.dp), tint = Tone.teal)
+                        Spacer(Modifier.width(14.dp))
                     }
-                    Text(title, style = Type.strong, modifier = Modifier.weight(1f, fill = false))
+                    Text(title, style = Type.rowName, modifier = Modifier.weight(1f, fill = false))
                     if (help != null) InfoTip(help)
                 }
                 if (pill != null) {
@@ -277,7 +387,7 @@ fun Pane(
                     Pill(pill, good = pillGood)
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
         }
         content()
     }
@@ -286,13 +396,12 @@ fun Pane(
 @Composable
 fun Pill(text: String, good: Boolean = true, dot: Boolean = false,
          color: androidx.compose.ui.graphics.Color? = null) {
-    val c = color ?: if (good) Tone.ok else Tone.textOff
+    val c = color ?: if (good) Tone.teal else Tone.textMuted
     Row(
         Modifier
-            .clip(CircleShape)
-            .background(c.copy(alpha = 0.12f))
-            .border(1.dp, c.copy(alpha = 0.22f), CircleShape)
-            .padding(horizontal = 9.dp, vertical = 3.dp),
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (good || color != null) c.copy(alpha = 0.13f) else Tone.card2)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (dot) {
@@ -301,7 +410,8 @@ fun Pill(text: String, good: Boolean = true, dot: Boolean = false,
         }
         // A pill is one word or two; broken over two lines it reads as two
         // pills. The title beside it gives way instead.
-        Text(text, style = Type.eyebrow.copy(color = c, fontSize = 10.sp), maxLines = 1, softWrap = false)
+        Text(text, style = Type.eyebrow.copy(color = c, fontSize = 11.5.sp, letterSpacing = 0.sp,
+            fontWeight = FontWeight.W700), maxLines = 1, softWrap = false)
     }
 }
 
@@ -317,22 +427,21 @@ fun Btn(
     icon: ImageVector? = null,
 ) {
     val bg = when {
-        strong -> Tone.ok
-        else -> Tone.control
+        strong -> Tone.teal
+        else -> Tone.card2
     }
     val fg = when {
-        strong -> Tone.ink
+        strong -> Tone.tealInk
         danger -> Tone.fail
         else -> Tone.text
     }
     Row(
         modifier
-            .heightIn(min = 44.dp)
-            .press(enabled, RoundedCornerShape(Shape.control), sink = true, onClick = onClick)
-            .clip(RoundedCornerShape(Shape.control))
-            .background(if (enabled) bg else bg.copy(alpha = 0.45f))
-            .border(1.dp, if (strong) Color.Transparent else Tone.border, RoundedCornerShape(Shape.control))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .heightIn(min = 42.dp)
+            .press(enabled, RoundedCornerShape(10.dp), sink = true, onClick = onClick)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (enabled) bg else bg.copy(alpha = bg.alpha * 0.45f))
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -343,6 +452,7 @@ fun Btn(
         // Two lines, broken between words, before it gets smaller: one line
         // with a large font setting cut "Windscribe" off at "Windsc".
         androidx.compose.foundation.text.BasicText(text, style = Type.button.copy(fontSize = 14.sp,
+            fontWeight = FontWeight.W700,
             color = if (enabled) fg else fg.copy(alpha = 0.5f), textAlign = TextAlign.Center),
             maxLines = 2, modifier = Modifier.weight(1f, fill = false),
             autoSize = FitText(14.sp, floor = 10.dp))
@@ -366,14 +476,13 @@ fun <T> Segment(options: List<T>, chosen: T, label: (T) -> String, onPick: (T) -
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Tone.bg.copy(alpha = 0.6f))
-            .border(1.dp, Tone.divider, RoundedCornerShape(12.dp))
-            .padding(3.dp),
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Tone.card2)
+            .padding(2.dp),
     ) {
         val inset = 5.dp
-        val base = Type.button.copy(fontSize = 13.sp, textAlign = TextAlign.Center)
+        val base = Type.button.copy(fontSize = 13.sp, fontWeight = FontWeight.W600, textAlign = TextAlign.Center)
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
         val labels = options.map(label)
@@ -382,26 +491,26 @@ fun <T> Segment(options: List<T>, chosen: T, label: (T) -> String, onPick: (T) -
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 42.dp)
+                .heightIn(min = 36.dp)
                 .drawBehind {
                     val w = size.width / options.size
-                    drawRoundRect(Tone.controlActive, topLeft = androidx.compose.ui.geometry.Offset(w * at, 0f),
+                    drawRoundRect(Tone.teal, topLeft = androidx.compose.ui.geometry.Offset(w * at, 0f),
                         size = androidx.compose.ui.geometry.Size(w, size.height),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(9.dp.toPx()))
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()))
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for ((i, o) in options.withIndex()) {
                 Box(
-                    Modifier.weight(1f).heightIn(min = 42.dp)
-                        .press(enabled, RoundedCornerShape(9.dp), feel = HapticFeedbackType.SegmentTick) {
+                    Modifier.weight(1f).heightIn(min = 36.dp)
+                        .press(enabled, RoundedCornerShape(8.dp), feel = HapticFeedbackType.SegmentTick) {
                             if (o != chosen) onPick(o)
                         }
                         .padding(horizontal = inset, vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(labels[i], style = base.copy(fontSize = fit.size, lineHeight = 1.15.em,
-                        color = if (o == chosen) Tone.text else Tone.textOff),
+                        color = if (o == chosen) Tone.tealInk else Tone.textMuted),
                         maxLines = fit.lines, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -465,18 +574,21 @@ data class FitText(val max: TextUnit, val floor: Dp, val step: TextUnit = 0.5.sp
 
 @Composable
 fun Toggle(on: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
-    val x by animateDpAsState(if (on) 20.dp else 0.dp, tween(200, easing = Shape.swing), label = "toggle")
+    // .toggle in #prefs: a teal track with a dark knob when on, a wash with
+    // a pale one when off.
+    val x by animateDpAsState(if (on) 18.dp else 0.dp, tween(200, easing = Shape.swing), label = "toggle")
     Box(
         Modifier
-            .size(width = 44.dp, height = 24.dp)
+            .size(width = 42.dp, height = 24.dp)
             .press(enabled, CircleShape, sink = true,
                 feel = if (on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn) { onChange(!on) }
             .clip(CircleShape)
-            .background(if (on) Tone.ok else Tone.controlActive)
+            .background(if (on) Tone.teal else Tone.wash.copy(alpha = 0.13f))
+            .alpha(if (enabled) 1f else 0.45f)
             .padding(3.dp),
     ) {
         Box(Modifier.offset(x = x).size(18.dp).clip(CircleShape)
-            .background(if (on) Tone.ink else Tone.textMuted))
+            .background(if (on) Tone.tealInk else Color(0xFFC9CCD2)))
     }
 }
 
@@ -487,7 +599,7 @@ fun ToggleRow(title: String, help: String?, on: Boolean, onChange: (Boolean) -> 
         // The words wrap in what the switch leaves them; the switch is
         // never the thing pushed off the edge.
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = Type.strong, modifier = Modifier.weight(1f, fill = false))
+            Text(title, style = Type.rowName, modifier = Modifier.weight(1f, fill = false))
             if (help != null) InfoTip(help)
         }
         Spacer(Modifier.width(8.dp))
@@ -506,18 +618,20 @@ fun Field(
     keyboard: KeyboardType = KeyboardType.Text,
 ) {
     var shown by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
-            .clip(RoundedCornerShape(Shape.control))
-            .background(Tone.bg.copy(alpha = 0.7f))
-            .border(1.dp, Tone.border, RoundedCornerShape(Shape.control))
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Tone.card2)
+            .border(1.dp, if (focused) Tone.teal else Color.Transparent, RoundedCornerShape(10.dp))
             .padding(start = 14.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val style = (if (mono) TextStyle(fontFamily = Mono) else Type.body).copy(color = Tone.text)
-        Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+        Box(Modifier.weight(1f).padding(vertical = 11.dp)
+            .onFocusChanged { focused = it.hasFocus }) {
             if (value.isEmpty()) Text(placeholder, style = style.copy(color = Tone.textOff))
             BasicTextField(
                 value = value, onValueChange = onChange, singleLine = true, textStyle = style,
@@ -548,7 +662,7 @@ fun SaidLine(text: String, bad: Boolean = false, modifier: Modifier = Modifier) 
 
 @Composable
 fun Divider() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(Tone.divider))
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Tone.line))
 }
 
 /**

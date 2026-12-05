@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.erelay.relay.data.Mode
 import com.erelay.relay.data.RelayCore
 import com.erelay.relay.data.Way
+import com.erelay.relay.data.OWN_SERVER
 import kotlinx.coroutines.launch
 
 /** What the window is, before it can be the main screen. */
@@ -190,7 +191,9 @@ fun Root(core: RelayCore) {
     // Usable means something to connect with: an account with servers to race,
     // or a server of its own. Until then the window is the way to get there,
     // not a Connect button that cannot work.
-    val usable = (hasCredentials && serverCount > 0) || tunnel.ready
+    val usable = (hasCredentials && serverCount > 0) || (OWN_SERVER && tunnel.ready)
+    // A way through your own server saved by a build that offered one.
+    LaunchedEffect(way) { if (!OWN_SERVER && way != Way.PROVIDER) core.setWay(Way.PROVIDER) }
     val gate = when {
         !loaded -> Gate.LOADING
         usable -> Gate.READY
@@ -215,11 +218,11 @@ fun Root(core: RelayCore) {
             Gate.WELCOME -> Welcome(
                 paused = !foreground || over != Over.NONE || over2 != Over2.NONE,
                 onProvider = { provider -> addFor = provider; over2 = Over2.ADD_ACCOUNT },
-                onServer = {
+                onServer = if (!OWN_SERVER) null else ({
                     core.setWay(Way.SERVER)
                     prefsStart = "connection"
                     over = Over.PREFS
-                },
+                }),
             )
             Gate.SETUP -> SetupScreen(
                 setup = setup, run = pinRun,
@@ -233,7 +236,7 @@ fun Root(core: RelayCore) {
             HomeState(
                 conn = conn, realIp = realIp, realIpAsked = realIpAsked, seen = seen,
                 seenFailed = seenFailed, traffic = traffic, way = way,
-                tunnelReady = tunnel.ready, picked = picked,
+                tunnelReady = OWN_SERVER && tunnel.ready, picked = picked,
                 pickLabel = nameOfPick(picked, names, countries.associate { it.code to it.cities }),
                 countries = countries.size,
                 known = countries.mapTo(HashSet()) { it.code.substringBefore('/').lowercase() },

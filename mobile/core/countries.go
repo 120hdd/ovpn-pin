@@ -230,6 +230,23 @@ var cityNames = map[string]string{
 	"vte": "Vientiane",
 	"waw": "Warsaw",
 	"zur": "Zurich",
+	// The ones app/countries.py had and this table did not: Paris showed as PAR.
+	"tor": "Toronto",
+	"van": "Vancouver",
+	"ist": "Istanbul",
+	"nyc": "New York",
+	"lax": "Los Angeles",
+	"mia": "Miami",
+	"sea": "Seattle",
+	"dal": "Dallas",
+	"par": "Paris",
+	"bua": "Buenos Aires",
+	"vie": "Vienna",
+	"mos": "Moscow",
+	"nai": "Nairobi",
+	"las": "Las Vegas",
+	"sur": "Surabaya",
+	"tro": "Troll",
 }
 
 // Other things a person might type for the same place.
