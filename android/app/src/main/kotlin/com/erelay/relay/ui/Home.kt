@@ -115,6 +115,8 @@ fun Home(
     onAct: () -> Unit,
     onCopy: (String) -> Unit,
     onReconnect: () -> Unit = {},
+    update: com.erelay.relay.data.RelayCore.UpdateState? = null,
+    onUpdate: () -> Unit = {},
 ) {
     Backdrop {
         // The flag, faint and large behind the top half: .home-wash.
@@ -149,7 +151,7 @@ fun Home(
                     .padding(horizontal = 16.dp),
             ) {
                 FillColumn(screen, flex = 1, least = ORB_LEAST) {
-                    Header(s, onLog, onDrop, onSettings)
+                    Header(s, onLog, onDrop, onSettings, update, onUpdate)
                     Stage(s, orbPaused, onAct, onReconnect)
                     Meter(s)
                     ConnCard(s, onWay, onPick, onCopy)
@@ -170,16 +172,23 @@ private fun homeCountry(s: HomeState): String =
 
 /** The bar: the mark and the name, and the three buttons. `.bar`. */
 @Composable
-private fun Header(s: HomeState, onLog: () -> Unit, onDrop: () -> Unit, onSettings: () -> Unit) {
+private fun Header(s: HomeState, onLog: () -> Unit, onDrop: () -> Unit, onSettings: () -> Unit,
+                   update: com.erelay.relay.data.RelayCore.UpdateState?, onUpdate: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         RelayMark(Modifier.size(30.dp))
         Spacer(Modifier.width(11.dp))
         // The buttons are measured first and the name takes what they leave,
         // so a large font setting cannot push Settings off the edge.
-        androidx.compose.foundation.text.BasicText("Relay",
-            style = Type.strong.copy(fontSize = 20.sp, fontWeight = FontWeight.W700, letterSpacing = (-0.2).sp),
-            maxLines = 1, softWrap = false, modifier = Modifier.weight(1f),
-            autoSize = FitText(20.sp, floor = 14.dp))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.text.BasicText("Relay",
+                style = Type.strong.copy(fontSize = 20.sp, fontWeight = FontWeight.W700, letterSpacing = (-0.2).sp),
+                maxLines = 1, softWrap = false, modifier = Modifier.weight(1f, fill = false),
+                autoSize = FitText(20.sp, floor = 14.dp))
+            if (update != null) {
+                Spacer(Modifier.width(9.dp))
+                UpdatePill(update, onUpdate)
+            }
+        }
         Box {
             BarButton(Glyph.activity, "What is using the connection", onLog)
             if (s.traffic.live && s.traffic.downRate + s.traffic.upRate > 512) {
@@ -200,6 +209,35 @@ private fun Header(s: HomeState, onLog: () -> Unit, onDrop: () -> Unit, onSettin
             }
         }
         BarButton(Glyph.settings, "Settings", onSettings)
+    }
+}
+
+/**
+ * A newer release is out: the desktop's `.bar__update`. Only there while
+ * GitHub says so; pressed, it downloads and opens Android's installer.
+ */
+@Composable
+private fun UpdatePill(u: com.erelay.relay.data.RelayCore.UpdateState, onClick: () -> Unit) {
+    val busy = u.phase.isNotEmpty()
+    val bad = u.error.isNotEmpty() && !busy
+    val label = when {
+        u.phase == "downloading" -> if (u.percent >= 0) "${u.percent}%" else "Downloading"
+        u.phase == "installing" -> "Installing"
+        bad -> "Update failed · retry"
+        else -> "Update ${u.latest}"
+    }
+    Row(
+        Modifier.height(26.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (bad) Tone.fail else if (busy) Tone.mint.copy(alpha = 0.6f) else Tone.mint)
+            .press(!busy, RoundedCornerShape(50), onClick = onClick)
+            .padding(start = 8.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Glyph.arrowDown, null, Modifier.size(13.dp), tint = Tone.tealInk)
+        Spacer(Modifier.width(4.dp))
+        Text(label, maxLines = 1,
+            style = Type.small.copy(fontSize = 12.sp, fontWeight = FontWeight.W700, color = Tone.tealInk))
     }
 }
 

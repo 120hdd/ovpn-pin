@@ -82,7 +82,8 @@ class PortsService : Service() {
                 NotificationChannel(CHANNEL, "Multi connection", NotificationManager.IMPORTANCE_LOW))
         }
         val open = PendingIntent.getActivity(this, 10,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_HOME, true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 11,
             Intent(this, PortsService::class.java).setAction(ACTION_STOP_ALL),

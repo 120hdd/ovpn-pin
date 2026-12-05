@@ -290,6 +290,12 @@
       let tick = 0;
       function frame(now) {
         if (!canvas.isConnected) return;   // replaced: this one is done
+        // Nothing to draw for under a sheet (see body[data-covered] in app.js).
+        if (document.hidden || document.body.dataset.covered === '1') {
+          last = now;
+          requestAnimationFrame(frame);
+          return;
+        }
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
         // The page crossfades the state's colours over most of a second, so

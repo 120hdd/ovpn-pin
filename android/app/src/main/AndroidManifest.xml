@@ -17,6 +17,18 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!--
+        Geo spoof: while connected, the phone's position becomes the exit's.
+        Only takes effect once Relay is picked in Developer options as the
+        mock location app (GeoMock.kt); until then it grants nothing.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_MOCK_LOCATION"
+        tools:ignore="MockLocation,ProtectedPermissions" />
+
+    <!-- The home screen's Update button hands the downloaded release to
+         Android's installer (Updates.kt). Android asks the person once. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- OpenGL ES 3.0 for the orb. Every phone this app runs on has it. -->
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 

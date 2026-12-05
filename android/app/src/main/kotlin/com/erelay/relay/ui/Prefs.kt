@@ -184,6 +184,8 @@ private fun Menu(
             RowLine()
         }
         SRow("Share this connection", "Wi-Fi and hotspot, with a password", Glyph.wifi) { go(Screen.SHARE) }
+        RowLine()
+        PrivacyRows(core)
     }
     SetCap("Servers")
     SetGroup {
@@ -200,6 +202,99 @@ private fun Menu(
         RowLine()
         SRow(Screen.ABOUT.title, "version, updates, where things are kept", Glyph.info) { go(Screen.ABOUT) }
     }
+}
+
+/**
+ * WebRTC leak protection and geo spoof: switches in the Connection group
+ * rather than screens of their own. Geo spoof needs Relay picked as the mock
+ * location app, which only the person can do in Developer options - so while
+ * it is on and that is not done, a row says so and opens the place.
+ */
+@Composable
+private fun PrivacyRows(core: RelayCore) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val guard by core.webrtcGuard.collectAsStateWithLifecycle()
+    val geoOn by core.geoSpoof.collectAsStateWithLifecycle()
+    var said by remember { mutableStateOf("") }
+    var mockOk by remember { mutableStateOf(core.mockLocationAllowed()) }
+    // Picked in another app's screen, so asked again until it is.
+    LaunchedEffect(geoOn, mockOk) {
+        while (geoOn && !mockOk) {
+            kotlinx.coroutines.delay(1500)
+            mockOk = core.mockLocationAllowed()
+        }
+    }
+    var place by remember { mutableStateOf(com.erelay.relay.RelayVpnService.geoPlace) }
+    LaunchedEffect(geoOn) {
+        while (geoOn) {
+            place = com.erelay.relay.RelayVpnService.geoPlace
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+
+    var zone by remember { mutableStateOf(com.erelay.relay.RelayVpnService.geoZone) }
+    var phoneZone by remember { mutableStateOf(java.util.TimeZone.getDefault().id) }
+    LaunchedEffect(geoOn) {
+        while (geoOn) {
+            zone = com.erelay.relay.RelayVpnService.geoZone
+            phoneZone = java.util.TimeZone.getDefault().id
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+
+    SRow("Leak protection", "no app's UDP goes around the exit", Glyph.shield,
+        end = {
+            Toggle(guard, { on ->
+                said = if (core.setWebrtcGuard(on)) "Takes effect on the next connect." else ""
+            })
+        })
+    RowLine()
+    SRow("Geo spoof", when {
+        geoOn && mockOk && place.isNotEmpty() -> "now at $place"
+        geoOn && mockOk -> "your position follows the exit while connected"
+        else -> "your position follows the exit's IP"
+    }, Glyph.globe, end = { Toggle(geoOn, { core.setGeoSpoof(it) }) })
+    if (geoOn && !mockOk) {
+        RowLine()
+        SRow("Pick Relay as the mock location app",
+            "Developer options → Select mock location app → Relay", Glyph.mapPin,
+            titleColor = Tone.work) {
+            try {
+                ctx.startActivity(android.content.Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                said = "Turn on Developer options first: Settings → About phone → tap Build number seven times."
+            }
+        }
+    }
+    // Android lets only system apps set the zone, so the one thing Relay can
+    // do is say it is wrong and open the screen where the person sets it.
+    if (geoOn && zone.isNotEmpty() && !sameZone(zone, phoneZone)) {
+        RowLine()
+        SRow("Set the time zone to ${zone.substringAfterLast('/').replace('_', ' ')}",
+            "still ${phoneZone.substringAfterLast('/').replace('_', ' ')}: turn off automatic time zone, pick $zone",
+            Glyph.globe, titleColor = Tone.work) {
+            try {
+                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_DATE_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                said = "Open Settings → System → Date & time."
+            }
+        }
+    }
+    if (said.isNotEmpty()) {
+        Text(said, style = Type.rowNote, modifier = Modifier.padding(start = 46.dp, end = 14.dp, bottom = 10.dp))
+    }
+}
+
+/** Two zone names for the same clock now - Europe/Berlin and Europe/Rome are, and a page cannot tell them apart. */
+private fun sameZone(a: String, b: String): Boolean {
+    if (a == b) return true
+    val now = System.currentTimeMillis()
+    val za = java.util.TimeZone.getTimeZone(a)
+    val zb = java.util.TimeZone.getTimeZone(b)
+    return za.id != "GMT" && za.getOffset(now) == zb.getOffset(now) && za.rawOffset == zb.rawOffset
 }
 
 /** `.setstat__cell`: a caption over a value, with a dot that is teal when it is good. */
@@ -873,6 +968,7 @@ private fun About(core: RelayCore) {
                     answer = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         com.erelay.relay.Updates.check(core.appVersion)
                     }
+                    answer?.let(core::heardOf)
                     asking = false
                 }
             }, enabled = !asking)

@@ -27,6 +27,7 @@ import time
 import urllib.request
 
 import accounts
+import guard
 import paths
 import surfshark
 import split
@@ -513,21 +514,21 @@ def socket_addresses():
                                 for ip in seen])
 
 
-def change_firewall(action, port, timeout=180):
-    """Add or remove the rule, elevated. (ok, message).
+def run_elevated(script, tag, refused, silent='It did not report back.',
+                 timeout=180):
+    """Run a PowerShell script as administrator. (ok, message).
 
     The script is written to a file and run as administrator by a second
     PowerShell started with -Verb RunAs, which is the only way to get a UAC
     prompt - and the only way to learn what happened is a file, since an
     elevated process does not hand its output back (see sweep.py). A prompt
-    that is dismissed makes the outer call fail, and is reported as that.
+    that is dismissed makes the outer call fail, and is reported as
+    `refused`. Shared by the firewall rule here and guard.py's browser
+    policies.
     """
-    if os.name != 'nt':
-        return False, 'Windows Firewall is a Windows thing.'
-    script = firewall_script(action, port)
     os.makedirs(paths.STATE_DIR, exist_ok=True)
-    ps1 = os.path.join(paths.STATE_DIR, f'share-{action}.ps1')
-    result = os.path.join(paths.STATE_DIR, f'share-{action}.result')
+    ps1 = os.path.join(paths.STATE_DIR, f'{tag}.ps1')
+    result = os.path.join(paths.STATE_DIR, f'{tag}.result')
     try:
         os.remove(result)
     except OSError:
@@ -560,12 +561,9 @@ def change_firewall(action, port, timeout=180):
                 creationflags=CREATE_NO_WINDOW)
             if done.returncode != 0:
                 # The one that actually happens: the UAC prompt was dismissed.
-                return False, ('Administrator rights were refused, so '
-                               'Windows Firewall was not changed.')
+                return False, refused
     except (OSError, subprocess.SubprocessError) as e:
-        return False, f'could not start the firewall change: {e}'
-    finally:
-        _PROBE['at'] = 0.0
+        return False, f'could not start it: {e}'
     try:
         with open(result, encoding='utf-8-sig') as f:
             said = f.read().strip()
@@ -575,7 +573,21 @@ def change_firewall(action, port, timeout=180):
         return True, ''
     if said.startswith('error:'):
         said = said[6:].strip()
-    return False, said or 'Windows Firewall did not report back.'
+    return False, said or silent
+
+
+def change_firewall(action, port, timeout=180):
+    """Add or remove the rule, elevated. (ok, message)."""
+    if os.name != 'nt':
+        return False, 'Windows Firewall is a Windows thing.'
+    try:
+        return run_elevated(
+            firewall_script(action, port), f'share-{action}',
+            refused=('Administrator rights were refused, so '
+                     'Windows Firewall was not changed.'),
+            silent='Windows Firewall did not report back.', timeout=timeout)
+    finally:
+        _PROBE['at'] = 0.0
 
 
 
@@ -738,6 +750,9 @@ class Engine:
         # nothing leaks out on the bare line in between; only Disconnect, or
         # quitting, puts it back. See disconnect(hold=) and blocked().
         self.kill_switch = kill_switch is not False
+        # Settings -> Connection, WebRTC leak protection: in Tunnel mode,
+        # browsers' UDP refused where the split sends them straight out.
+        self.webrtc_guard = False
         # Whether a worker is meant to be up: set when a connect succeeds,
         # cleared the moment a disconnect starts. A worker that is gone while
         # this is set went without being asked - which is what the window's
@@ -2158,9 +2173,13 @@ class Engine:
             # The person's own proxy, when the exit is reached through it,
             # carries the tunnel as much as gost does.
             carrier = program_on(self.via[1]) if self.via else None
+            rules = split.rules(self.split)
+            # Without a split, UDP is refused for everything already.
+            if rules and self.webrtc_guard:
+                rules = dict(split.private(rules), guardUdp=list(guard.BROWSERS))
             want = dict(keep=[keep] if keep else [], own=[sys.executable],
                         carriers=[carrier] if carrier else [],
-                        split_rules=split.rules(self.split))
+                        split_rules=rules)
             # The adapter that held the line through a switch is kept as it
             # is, when it is the adapter this connection would have started
             # anyway: taking it down to bring the same one up again would be
@@ -2201,7 +2220,8 @@ class Engine:
         if adapter is None:
             adapter = self.set_system_proxy and self.route_with == 'tun'
         split.write_worker_file(None if adapter else self.split,
-                                resolver=None if adapter else tun.line_dns())
+                                resolver=None if adapter else tun.line_dns(),
+                                leakproof=self.webrtc_guard)
 
     def release(self):
         """Take Windows off the worker, whichever way it was put on - and

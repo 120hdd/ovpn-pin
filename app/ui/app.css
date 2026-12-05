@@ -6878,6 +6878,11 @@ canvas.blob__body {
 }
 #prefs .setgroup .menu__row + .menu__row { border-top: 1px solid var(--set-line); }
 #prefs .setgroup .menu__row:hover { background: var(--set-card2); }
+/* A row that is a switch, not a way into a screen: the switch is what is
+   pressed, so the row itself does not light up as if it were. */
+#prefs .setgroup .menu__row--switch { cursor: default; }
+#prefs .setgroup .menu__row--switch:hover { background: none; }
+#prefs .setgroup .menu__row--switch .toggle { flex: none; margin-left: auto; }
 #prefs .menu__ico { width: 18px; height: 18px; flex: none; color: var(--text-muted); }
 #prefs .menu__ico--teal { color: var(--set-teal); }
 #prefs .menu__name { font-size: 13.5px; font-weight: 600; }
@@ -7318,6 +7323,21 @@ canvas.blob__body {
 #prefs .prov__head .prov__in:disabled + .prov__switch { opacity: 0.35; }
 #prefs .screen:not([data-prov]) .prov__state { display: none; }
 #prefs .screen[data-prov] .prov > .prov__foot { display: none; }
+
+/* ---- a newer release, where the demo copy says DEMO */
+.bar__update {
+  display: inline-flex; align-items: center; gap: 5px; align-self: center;
+  margin-left: 8px; padding: 3px 9px 3px 7px; border: 0; border-radius: 999px;
+  font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+  color: #0b2a23; background: #6fe3c8; cursor: pointer; white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+.bar__update[hidden] { display: none; }
+.bar__update .ico { width: 12px; height: 12px; stroke-width: 2.4; }
+.bar__update:hover { background: #8aeed8; }
+.bar__update:disabled { cursor: default; background: rgba(111, 227, 200, 0.55); }
+.bar__update.is-bad { background: #ff8f9b; color: #3a0d14; }
+:root[data-demo='1'] .bar__update { display: none; }
 
 /* ---- the demo copy */
 :root[data-demo='1'] .bar__name::after {

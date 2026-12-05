@@ -304,7 +304,18 @@ def rules(split):
             'smart': smart, 'iranNets': iran_nets if smart else []}
 
 
-def write_worker_file(split, path=WORKER_FILE, resolver=None):
+def private(r):
+    """The rules with leak protection on: no name is asked of this line's
+    DNS to see whether it is Iranian. That lookup is the one thing that put
+    the ISP's resolvers on a leak test (measured: TCI's 2.188.21.x and
+    2.189.44.x beside the exit's own) - every site visited, named to the
+    line. Iranian sites still go straight by the list and by address; one
+    on a foreign CDN that only the lookup would have caught goes through
+    the exit instead."""
+    return dict(r, smart=False, iranNets=[]) if r and r.get('smart') else r
+
+
+def write_worker_file(split, path=WORKER_FILE, resolver=None, leakproof=False):
     """The worker's copy of the rules, which it reads again whenever the file
     changes - so a change applies to the next connection without a restart.
     `resolver` is the line's DNS server the worker's own lookups reach: when
@@ -314,6 +325,8 @@ def write_worker_file(split, path=WORKER_FILE, resolver=None):
     r = rules(split) if split else None
     if r and r.get('smart') and not smart_ok(resolver):
         r = dict(r, smart=False)
+    if leakproof:
+        r = private(r)
     data = r or {'mode': 'off'}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.tmp'

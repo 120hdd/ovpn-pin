@@ -500,6 +500,7 @@ os.environ.setdefault('WEBVIEW2_DEFAULT_BACKGROUND_COLOR', '00111113')
 import dropped                                               # noqa: E402
 import oneinstance                                           # noqa: E402
 import engine                                                # noqa: E402
+import guard                                                 # noqa: E402
 import pin                                                   # noqa: E402
 import sweep                                                 # noqa: E402
 import tun                                                   # noqa: E402
@@ -562,6 +563,20 @@ class Api:
             lan_share=bool(self._settings_early.get('lanShare')),
             lan_password=share_pw,
             kill_switch=self._settings_early.get('killSwitch', True))
+        self._engine.webrtc_guard = bool(self._settings_early.get('webrtcGuard'))
+        # Geo spoofing follows the connection on a thread of its own: every
+        # way a connection ends (Disconnect, a failure, a switch, a drop) is
+        # one it notices, not one somebody had to remember to call it from.
+        self._geo = guard.Geo(self._geo_now, on_change=self._geo_changed)
+        self._geo.start(bool(self._settings_early.get('geoSpoof')))
+        # Chromium browsers' WebRTC preference, written whenever one is closed.
+        self._webrtc_keeper = guard.Keeper(lambda: self._engine.webrtc_guard)
+        self._webrtc_keeper.start()
+        # A newer release, once GitHub has said there is one: the title bar's
+        # Update button reads this. Asked a little after start and every six
+        # hours, never in the demo copy.
+        self._update = None
+        self._updating = False
         self._window = None
         # Set while the kill switch is holding on purpose - the worker went
         # and the machine is left pointed at its port - so a reload of the
@@ -584,6 +599,8 @@ class Api:
         self._since = None
         self._real_ip = None
         self._stop = threading.Event()
+        if not paths.DEMO:
+            threading.Thread(target=self._watch_updates, daemon=True).start()
         self._sweep = sweep.Sweep()
         self._pin = pin.Pin()
         self._apply_upstream()
@@ -854,6 +871,8 @@ class Api:
                 # through Relay" - with what the lock cannot hold, if any.
                 'killSwitch': self._engine.kill_switch,
                 'lock': self._lock_state(),
+                'privacy': self._privacy(),
+                'update': self._update_view(),
                 'demo': paths.DEMO}
 
     def info(self):
@@ -1214,6 +1233,50 @@ class Api:
         return {'ok': True, 'killSwitch': on, 'released': released,
                 'held': held, 'locked': self._engine.tun.locked()}
 
+    # -- WebRTC and geo (guard.py) -----------------------------------------
+
+    def _privacy(self):
+        try:
+            policy = guard.chromium_state()
+        except Exception:
+            policy = {}
+        return {'webrtc': self._engine.webrtc_guard, 'policy': policy,
+                'geo': self._geo.enabled, 'place': self._geo.describe()}
+
+    def _geo_now(self):
+        """(port, the address sites see, its country) while connected."""
+        info = self._engine.exit_info
+        if not info or not self._engine.running():
+            return None
+        seen = info.get('seen_as') or {}
+        if not seen.get('ip'):
+            return None
+        return self._engine.port, seen['ip'], seen.get('country') or ''
+
+    def _geo_changed(self, place):
+        self._emit('Privacy', self._privacy())
+
+    def setWebrtcGuard(self, on):
+        on = bool(on)
+        self._engine.webrtc_guard = on
+        _, said, waiting = guard.set_webrtc(on)
+        self._webrtc_keeper.nudge()
+        self._settings['webrtcGuard'] = on
+        save_settings(self._settings)
+        # The proxy reads its rules again on the next connection; the
+        # adapter's DNS is in sing-box's config, so it needs a reconnect.
+        self._engine.hand_split()
+        tunnel = (self._engine.running() and self._engine.set_system_proxy
+                  and self._engine.route_with == 'tun')
+        return {'ok': True, 'said': said, 'privacy': self._privacy(),
+                'reconnect': bool(tunnel), 'restart': waiting}
+
+    def setGeoSpoof(self, on):
+        self._settings['geoSpoof'] = bool(on)
+        save_settings(self._settings)
+        self._geo.set_enabled(on)
+        return {'ok': True, 'privacy': self._privacy()}
+
     def _lock_state(self):
         """tun.lock_state(), or an empty answer where it cannot be asked -
         the page hides the row then rather than show a switch that would do
@@ -1286,10 +1349,68 @@ class Api:
     # -- a newer copy ---------------------------------------------------------
 
     def checkUpdate(self):
-        """Whether GitHub has a newer Windows release than this copy - asked
-        only when the About screen's button is pressed (updates.py)."""
+        """Whether GitHub has a newer Windows release than this copy - the
+        About screen's button (updates.py)."""
         import updates
-        return updates.check(app_version())
+        r = updates.check(app_version())
+        if r.get('ok'):
+            self._update = r
+            self._emit('Update', self._update_view())
+        return r
+
+    def _update_view(self):
+        u = self._update or {}
+        return {'newer': bool(u.get('newer')), 'latest': u.get('latest', ''),
+                'tag': u.get('tag', ''), 'canInstall': bool(paths.FROZEN and u.get('zip')),
+                'busy': self._updating}
+
+    def _watch_updates(self):
+        import updates
+        if self._stop.wait(20):
+            return
+        while True:
+            r = updates.check(app_version())
+            if r.get('ok'):
+                self._update = r
+                if r.get('newer'):
+                    self._emit('Update', self._update_view())
+            if self._stop.wait(6 * 3600):
+                return
+
+    def installUpdate(self):
+        """The title bar's Update button. A copy run from source has nothing
+        to replace, so it is shown the release page instead."""
+        import updates
+        u = self._update or {}
+        if not u.get('newer'):
+            return {'ok': False, 'error': 'There is no newer version to update to.'}
+        if not (paths.FROZEN and u.get('zip')):
+            return self.openReleases(u.get('url'))
+        if self._updating:
+            return {'ok': True}
+        self._updating = True
+
+        def work():
+            work_dir = os.path.join(paths.DATA_DIR, 'update')
+            try:
+                def progress(done, total):
+                    self._emit('UpdateProgress', {'done': done, 'total': total})
+                new = updates.stage(u, work_dir, progress)
+                self._emit('UpdateProgress', {'phase': 'restarting'})
+                ok, said = updates.launch_swap(new, paths.APP_DIR, os.getpid(), work_dir)
+                if not ok:
+                    raise RuntimeError(said)
+            except Exception as e:
+                self._updating = False
+                self._emit('UpdateProgress', {'error': str(e)[:200]})
+                return
+            # The swap waits for this process to end; quitting is the same
+            # as the tray's Quit, so the connection is put away as usual.
+            if self._quit:
+                self._quit()
+
+        threading.Thread(target=work, daemon=True).start()
+        return {'ok': True}
 
     def openReleases(self, url=None):
         """The release page, in the default browser. Only ever this
@@ -3583,6 +3704,7 @@ class Api:
                 info['seen_as'] = self._engine.verify()
             except Exception as e:
                 info['unconfirmed'] = str(e)[:120]
+            self._geo.nudge()
             if self._engine.exit_info is info:
                 self._emit('Connected', self._engine.status())
                 self._retray()
@@ -3605,6 +3727,7 @@ class Api:
             return {'ok': False, 'error': str(e)}
         self._holding = False
         self._retray('off')
+        self._geo.nudge()
         held = self._still_held()
         if held:
             return {'ok': False, 'error': held, 'held': True}
@@ -3752,6 +3875,12 @@ def install_safety(api):
             # And the Multi connection workers with it, by the same rule.
             try:
                 api._multi.stop_all()
+            except Exception:
+                pass
+            # The time zone and location back as they were: the connection
+            # they matched has gone.
+            try:
+                api._geo.restore()
             except Exception:
                 pass
         try:

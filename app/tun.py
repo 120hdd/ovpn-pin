@@ -314,6 +314,17 @@ def build_config(port, keep=(), own=(), carriers=(), log_path=None,
     if straight:
         rules.append({'process_path_regex': straight,
                       'action': 'route', 'outbound': 'direct'})
+    # WebRTC leak protection (guard.py): browsers' UDP is refused even where
+    # the split sends their traffic straight out, or a STUN server reached
+    # that way answers with this line's address. Not for a browser put on
+    # "except these" by name - that is somebody sending it around on purpose.
+    guard = list((split_rules or {}).get('guardUdp') or ())
+    if guard and split_rules.get('mode') == 'bypass':
+        chosen = {a.lower() for a in split_rules.get('apps') or ()}
+        guard = [b for b in guard if b.lower() not in chosen]
+    if guard:
+        rules.append({'process_name': guard, 'network': 'udp',
+                      'action': 'reject'})
     rules.extend(split_route)
     if not only:
         rules.append({'network': 'udp', 'action': 'reject'})

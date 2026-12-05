@@ -43,7 +43,7 @@ enum class Over2 { NONE, SOURCES, ADD_ACCOUNT }
  * and hands every other action straight to the core.
  */
 @Composable
-fun Root(core: RelayCore) {
+fun Root(core: RelayCore, homeAsks: Int = 0) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -61,6 +61,7 @@ fun Root(core: RelayCore) {
     val loaded by core.loaded.collectAsStateWithLifecycle()
     val accounts by core.accounts.collectAsStateWithLifecycle()
     val dead by core.dead.collectAsStateWithLifecycle()
+    val update by core.update.collectAsStateWithLifecycle()
     val favourites by core.favourites.collectAsStateWithLifecycle()
     val sort by core.sort.collectAsStateWithLifecycle()
     val reach by core.reach.collectAsStateWithLifecycle()
@@ -81,6 +82,13 @@ fun Root(core: RelayCore) {
     var notice by remember { mutableStateOf("") }
     // Which page Settings opens on: the menu from the gear, a page from the welcome.
     var prefsStart by rememberSaveable { mutableStateOf("menu") }
+    // The notification was tapped: home, with nothing open over it.
+    LaunchedEffect(homeAsks) {
+        if (homeAsks > 0) {
+            over = Over.NONE
+            over2 = Over2.NONE
+        }
+    }
     // Which provider the add-account sheet opens on: the card it came from.
     var addFor by rememberSaveable { mutableStateOf("surfshark") }
     var said by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -247,6 +255,8 @@ fun Root(core: RelayCore) {
             onLog = { over = Over.LOG },
             onDrop = { over = Over.DROP },
             onSettings = { prefsStart = "menu"; over = Over.PREFS },
+            update = update,
+            onUpdate = { core.installUpdate() },
             onWay = { core.setWay(it) },
             onPick = { over = Over.PICKER },
             onAct = {

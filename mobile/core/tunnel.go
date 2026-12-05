@@ -281,6 +281,11 @@ func (h *handler) JudgeFlow(network uint8, source netip.AddrPort, destination ne
 	}
 	if network == ipProtoUDP {
 		if s := (*Tunnel)(h).Split(); s != nil && h.udpGoesStraight(s, source, destination) {
+			// WebRTC leak protection: a browser's UDP straight out is how a
+			// page's STUN server learns this line's own address.
+			if s.GuardsAll() || (s.Guards() && s.Guarded(ownerOf(ipProtoUDP, source.String(), destination.String()))) {
+				return tun.FlowVerdict{Action: tun.ActionDrop}
+			}
 			return tun.FlowVerdict{Action: tun.ActionAccept}
 		}
 		return tun.FlowVerdict{Action: tun.ActionDrop}

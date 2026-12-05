@@ -67,6 +67,65 @@ check('no answer is said, not raised', (got['ok'], 'no route' in got['error']),
 check('an empty list is said too', updates.check('1.0', fetch=lambda: [])['ok'],
       False)
 
+print('what it would download')
+REL = {'assets': [
+    {'name': 'Relay-windows-x64-desktop-v1.4.0.zip',
+     'browser_download_url': 'https://github.com/x/releases/download/desktop-v1.4.0/a.zip'},
+    {'name': 'Relay-windows-x64-desktop-v1.4.0.zip.sha256',
+     'browser_download_url': 'https://github.com/x/releases/download/desktop-v1.4.0/a.zip.sha256'},
+]}
+check('the zip and its checksum', updates.downloads(REL),
+      ('https://github.com/x/releases/download/desktop-v1.4.0/a.zip',
+       'https://github.com/x/releases/download/desktop-v1.4.0/a.zip.sha256'))
+off = {'assets': [dict(a, browser_download_url='https://evil.example/a') for a in REL['assets']]}
+check('nothing from off GitHub', updates.downloads(off), ('', ''))
+check('no checksum, no download', updates.downloads({'assets': REL['assets'][:1]}), ('', ''))
+
+print('staging')
+import hashlib    # noqa: E402
+import io         # noqa: E402
+import tempfile   # noqa: E402
+import zipfile    # noqa: E402
+
+
+def fake_release(files, sha=None):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    body = buf.getvalue()
+    digest = sha or hashlib.sha256(body).hexdigest()
+
+    def download(url, path, progress=None, timeout=60):
+        with open(path, 'wb') as f:
+            f.write((digest + '  x.zip\n').encode() if url.endswith('.sha256') else body)
+    return download
+
+
+INFO = {'zip': 'https://github.com/a.zip', 'sha': 'https://github.com/a.zip.sha256'}
+real = updates._download
+with tempfile.TemporaryDirectory() as work:
+    updates._download = fake_release({'Relay.exe': 'exe', '_internal/x.pyd': 'x'})
+    new = updates.stage(INFO, work)
+    check('unpacked with Relay.exe', os.path.isfile(os.path.join(new, 'Relay.exe')), True)
+    updates._download = fake_release({'Relay.exe': 'exe'}, sha='0' * 64)
+    try:
+        updates.stage(INFO, work)
+        check('a wrong checksum is refused', 'staged', 'refused')
+    except RuntimeError as e:
+        check('a wrong checksum is refused', 'checksum' in str(e), True)
+    updates._download = fake_release({'../evil.txt': 'x', 'Relay.exe': 'exe'})
+    try:
+        updates.stage(INFO, work)
+        check('a path outside the folder is refused', 'staged', 'refused')
+    except RuntimeError as e:
+        check('a path outside the folder is refused', 'outside' in str(e), True)
+updates._download = real
+s = updates.swap_script('C:/Users/a b/new', "C:/Relay's", 4242, 'C:/l.log')
+check('waits for this copy to exit', 'Wait-Process -Id 4242' in s, True)
+check('quotes a path with an apostrophe', "'C:/Relay''s'" in s, True)
+check('starts the new copy', "Join-Path $app 'Relay.exe'" in s, True)
+
 print()
 print(', '.join(failed) + ' failed' if failed else 'all pass')
 raise SystemExit(1 if failed else 0)

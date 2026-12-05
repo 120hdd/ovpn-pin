@@ -6,6 +6,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import com.erelay.relay.UpdateInstall
+import com.erelay.relay.Updates
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
@@ -124,6 +126,12 @@ class RelayCore(private val app: Application) {
     val way: StateFlow<Way> = _way.asStateFlow()
     private val _allowLan = MutableStateFlow(prefs.getBoolean("allowLan", true))
     val allowLan: StateFlow<Boolean> = _allowLan.asStateFlow()
+    /** Settings → Connection: browsers' UDP never around the exit (RelayVpnService.splitInto). */
+    private val _webrtcGuard = MutableStateFlow(prefs.getBoolean("webrtcGuard", false))
+    val webrtcGuard: StateFlow<Boolean> = _webrtcGuard.asStateFlow()
+    /** Settings → Connection: the phone's position follows the exit (GeoMock). */
+    private val _geoSpoof = MutableStateFlow(prefs.getBoolean("geoSpoof", false))
+    val geoSpoof: StateFlow<Boolean> = _geoSpoof.asStateFlow()
     private val _lanShare = MutableStateFlow(prefs.getBoolean("lanShare", false))
     /** Settings → Share this connection: whether to offer the tunnel to the Wi-Fi it is on. */
     val lanShare: StateFlow<Boolean> = _lanShare.asStateFlow()
@@ -302,6 +310,7 @@ class RelayCore(private val app: Application) {
             refreshDead()
         }
         scope.launch { iranSet() }
+        scope.launch { watchUpdates() }
         whoami()
     }
 
@@ -1429,6 +1438,30 @@ class RelayCore(private val app: Application) {
         _way.value = way
     }
 
+    /** Read when the tunnel is built, so from the next connect. True if one is up now. */
+    fun setWebrtcGuard(on: Boolean): Boolean {
+        prefs.edit().putBoolean("webrtcGuard", on).apply()
+        _webrtcGuard.value = on
+        return RelayVpnService.exitAddress.isNotEmpty()
+    }
+
+    /** Applied at once when connected: the service is told to follow, or to stop. */
+    fun setGeoSpoof(on: Boolean) {
+        prefs.edit().putBoolean("geoSpoof", on).apply()
+        _geoSpoof.value = on
+        if (RelayVpnService.exitAddress.isEmpty()) return
+        try {
+            app.startService(Intent(app, RelayVpnService::class.java)
+                .setAction(RelayVpnService.ACTION_SEEN)
+                .putExtra(RelayVpnService.EXTRA_SEEN_COUNTRY, RelayVpnService.seenCountry))
+        } catch (e: Exception) {
+            Log.w(RelayVpnService.TAG, "geo: ${e.message}")
+        }
+    }
+
+    /** Whether Relay is picked as the mock location app - geo spoof's one requirement. */
+    fun mockLocationAllowed(): Boolean = com.erelay.relay.GeoMock.allowed(app)
+
     /** Takes effect on the next connect: routes are fixed when the tun is built. */
     fun setAllowLan(on: Boolean): Boolean {
         prefs.edit().putBoolean("allowLan", on).apply()
@@ -2112,6 +2145,70 @@ class RelayCore(private val app: Application) {
             })
         }
         app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+    }
+
+    /**
+     * A newer release than this copy, once GitHub has said so: the home
+     * screen's Update button shows only while this is not null.
+     * [phase] is "" until pressed, then "downloading" or "installing".
+     */
+    data class UpdateState(val latest: String, val apk: String, val url: String,
+                           val phase: String = "", val percent: Int = -1, val error: String = "")
+
+    private val _update = MutableStateFlow<UpdateState?>(null)
+    val update: StateFlow<UpdateState?> = _update.asStateFlow()
+
+    /** Asked a little after start, then every six hours. */
+    private suspend fun watchUpdates() {
+        delay(20_000)
+        while (true) {
+            heardOf(Updates.check(appVersion))
+            delay(6 * 3600_000L)
+        }
+    }
+
+    /** What a check said - the background one or the About screen's button. */
+    fun heardOf(a: Updates.Answer) {
+        if (!a.ok) return
+        val now = _update.value
+        _update.value = when {
+            !a.newer -> null
+            now != null && now.latest == a.latest -> now
+            else -> UpdateState(a.latest, a.apk, a.url)
+        }
+    }
+
+    /** The Update button: download the APK and hand it to Android's installer. */
+    fun installUpdate() {
+        val u = _update.value ?: return
+        if (u.phase == "downloading") return
+        if (u.apk.isEmpty()) {
+            app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u.url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        _update.value = u.copy(phase = "downloading", percent = -1, error = "")
+        scope.launch {
+            try {
+                var shown = -1
+                val apk = UpdateInstall.download(app, u.apk) { done, total ->
+                    val p = if (total > 0) (100 * done / total).toInt() else -1
+                    if (p != shown) {
+                        shown = p
+                        _update.value = _update.value?.copy(percent = p)
+                    }
+                }
+                _update.value = _update.value?.copy(phase = "installing", percent = 100)
+                withContext(Dispatchers.Main) { UpdateInstall.install(app, apk) }
+                // The installer is Android's now; if it is dismissed, the
+                // button is there to press again.
+                delay(3000)
+                _update.value = _update.value?.copy(phase = "")
+            } catch (e: Exception) {
+                _update.value = _update.value?.copy(phase = "",
+                    error = e.message ?: "The download failed.")
+            }
+        }
     }
 
     val dataFolder: String get() = AppFiles.root(app).absolutePath

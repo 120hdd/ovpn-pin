@@ -234,7 +234,12 @@
     raf = 0;
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
     last = now;
-    if (document.hidden) { last = 0; return; }
+    // Stopped under a sheet too, as sphere.js is: the picker and settings
+    // are opaque dialogs, and drawing both canvases every frame behind one
+    // left the page no idle time - the picker's list, built a batch per
+    // idle callback, then took seconds to fill in. Started again by the
+    // observer on data-covered below.
+    if (document.hidden || document.body.dataset.covered === '1') { last = 0; return; }
     if (!size()) { schedule(); return; }
     clock += dt;
 
@@ -474,6 +479,8 @@
   new MutationObserver(schedule)
     .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   document.addEventListener('visibilitychange', schedule);
+  new MutationObserver(schedule)
+    .observe(document.body, { attributes: true, attributeFilter: ['data-covered'] });
   if ('ResizeObserver' in window) new ResizeObserver(schedule).observe(back);
   if (still.addEventListener) still.addEventListener('change', schedule);
 

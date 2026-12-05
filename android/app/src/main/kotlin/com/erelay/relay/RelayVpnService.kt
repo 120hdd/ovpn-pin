@@ -161,6 +161,14 @@ class RelayVpnService : VpnService() {
         @Volatile var seenCountry: String = ""
             private set
 
+        /** Where geo spoof is placing the phone, "City, CC", or empty. */
+        @Volatile var geoPlace: String = ""
+            private set
+
+        /** The exit's time zone (IANA), while geo spoof is placing the phone. */
+        @Volatile var geoZone: String = ""
+            private set
+
         /**
          * The tunnel is up but its exit has stopped carrying, and the service
          * is finding another. The interface stays up meanwhile - see watch() -
@@ -238,6 +246,7 @@ class RelayVpnService : VpnService() {
             if (exitAddress.isNotEmpty()) {
                 seenCountry = intent.getStringExtra(EXTRA_SEEN_COUNTRY).orEmpty()
                 notificationManager().notify(NOTIFICATION, notification(status))
+                followGeo()
             }
             return START_STICKY
         }
@@ -364,6 +373,8 @@ class RelayVpnService : VpnService() {
         val entries: String,
         /** The listed apps' uids, comma-joined, when the core is to ask whose a connection is. */
         val uids: String,
+        /** Browsers' uids, comma-joined, whose UDP never goes around the exit. */
+        val guarded: String = "",
     )
 
     /**
@@ -406,13 +417,25 @@ class RelayVpnService : VpnService() {
         // the exit is protected but every other thing the process does - a
         // crash report, an update check - re-enters its own tunnel.
         fun leaveSelfOut() = b.addDisallowedApplication(packageName)
-        fun told(m: SplitMode, uids: String = "") = CoreSplit(m, iran, entries, uids)
+        // WebRTC leak protection: browsers' UDP never goes around the exit,
+        // wherever the split sends the rest of what they do.
+        val guard = prefs.getBoolean("webrtcGuard", false)
+        var guarded = ""
+        fun told(m: SplitMode, uids: String = "") = CoreSplit(m, iran, entries, uids, guarded)
 
         if (mode == SplitMode.OFF) {
             leaveSelfOut()
             return told(SplitMode.OFF)
         }
         val apps = splitApps(prefs.getString("splitApps", "").orEmpty(), iran)
+        // Leak protection. In "except these" every app's UDP stays off the
+        // line: an app whose web traffic leaves from the exit could still
+        // reach a STUN server on an Iranian address straight, and be told
+        // this line's own. (An app listed by name is out of the interface
+        // entirely - somebody sending it around on purpose.) In "only these"
+        // the unlisted apps' TCP goes straight too, so holding their UDP
+        // back would hide nothing; there it is the browsers, as before.
+        if (guard) guarded = if (mode == SplitMode.BYPASS) "*" else browserUids(emptySet())
 
         if (mode == SplitMode.BYPASS) {
             for (pkg in apps.keys) {
@@ -439,7 +462,13 @@ class RelayVpnService : VpnService() {
                 leaveSelfOut()
                 told(SplitMode.ONLY)
             }
-            hasDest && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+            // With protection on, browsers have to be inside to be held back:
+            // left out of an "only these" interface, their UDP would go
+            // straight out where nothing could stop it. So every app comes
+            // in, and the core sends the unlisted ones straight on - minus
+            // the browsers' UDP.
+            (hasDest || (guard && guarded.isNotEmpty())) &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
                 leaveSelfOut()
                 told(SplitMode.ONLY, apps.values.distinct().joinToString(","))
             }
@@ -462,6 +491,61 @@ class RelayVpnService : VpnService() {
                 if (admitted == 0) leaveSelfOut()
                 told(SplitMode.OFF)
             }
+        }
+    }
+
+    /**
+     * Every app that opens web links - the browsers, found by asking rather
+     * than by a list of names, so a new one is covered the day it is
+     * installed. Their uids, comma-joined; never this app.
+     */
+    private fun browserUids(except: Set<String>): String = try {
+        val probe = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        packageManager.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+            .mapNotNull { it.activityInfo?.applicationInfo }
+            .filter { it.packageName != packageName && it.packageName !in except }
+            .map { it.uid }
+            .distinct()
+            .joinToString(",")
+    } catch (e: Exception) {
+        ""
+    }
+
+    private val geo by lazy { GeoMock(applicationContext) }
+    private var geoJob: Job? = null
+
+    /**
+     * Geo spoof: the phone's position to the exit's, asked through the exit
+     * (the core falls back on the country's main city). Again whenever the
+     * window confirms where the tunnel comes out - after a connect, after a
+     * switch to another exit.
+     */
+    private fun followGeo() {
+        geoJob?.cancel()
+        val prefs = getSharedPreferences("relay", MODE_PRIVATE)
+        if (!prefs.getBoolean("geoSpoof", false) || exitAddress.isEmpty()) {
+            geo.stop()
+            geoPlace = ""
+            geoZone = ""
+            return
+        }
+        val country = seenCountry
+        geoJob = scope.launch {
+            val place = try {
+                org.json.JSONObject(Relay.placeLiveJSON(country, 8000L))
+            } catch (e: Exception) {
+                null
+            }
+            if (place == null || !place.has("lat") || exitAddress.isEmpty()) return@launch
+            geo.start(scope, place.getDouble("lat"), place.getDouble("lon"))
+            geoPlace = if (geo.allowed()) listOf(place.optString("city"),
+                place.optString("country").uppercase()).filter { it.isNotEmpty() }.joinToString(", ")
+            else ""
+            // Whether or not the position could be set: the zone is the one
+            // part only the person can change, and Settings says which.
+            geoZone = place.optString("zone")
+            sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName))
         }
     }
 
@@ -534,7 +618,7 @@ class RelayVpnService : VpnService() {
             "${s.uids.split(',').count { it.isNotBlank() }} apps by uid, " +
             "line DNS ${dns.ifEmpty { "unknown" }}")
         return try {
-            c.setSplit(s.mode.key, s.iran, s.entries, s.uids, dns)
+            c.setSplit(s.mode.key, s.iran, s.entries, s.uids, s.guarded, dns)
             true
         } catch (e: Exception) {
             fail("the split tunnel settings were not taken: " + (e.message ?: e.toString()).take(140))
@@ -1035,6 +1119,10 @@ class RelayVpnService : VpnService() {
             Log.w(TAG, "stopping the race", e)
         }
         seenCountry = ""
+        geoJob?.cancel()
+        geo.stop()
+        geoPlace = ""
+        geoZone = ""
         try {
             client?.stopTunnel()
         } catch (e: Exception) {
@@ -1212,6 +1300,7 @@ class RelayVpnService : VpnService() {
         }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_HOME, true)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )

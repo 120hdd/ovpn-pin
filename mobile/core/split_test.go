@@ -146,7 +146,7 @@ func TestIranPreset(t *testing.T) {
 // embeds nothing from outside its module. A copy that drifted would have the
 // phone and the desktop disagree about what is Iranian.
 func TestListsMatchTheRepoCopy(t *testing.T) {
-	for _, name := range []string{"iran-ipv4.txt", "iran-domains.txt", "iran-apps.txt"} {
+	for _, name := range []string{"iran-ipv4.txt", "iran-domains.txt", "iran-apps.txt", "country-geo.txt"} {
 		here, err := os.ReadFile(filepath.Join("lists", name))
 		if err != nil {
 			t.Fatal(err)

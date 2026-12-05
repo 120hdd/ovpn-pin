@@ -751,7 +751,12 @@ function drawList(query) {
   const rest = found.slice(AT_ONCE);
   const foot = inFavourites() ? favouritesFoot() : null;
   if (!rest.length) { if (foot) list.append(foot); return; }
-  const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 16));
+  // Idle time, but never waiting longer than a few frames for it: anything
+  // animating without a pause leaves no idle time at all, and the list then
+  // stopped at fourteen countries until it did.
+  const later = window.requestIdleCallback
+    ? (fn) => window.requestIdleCallback(fn, { timeout: 60 })
+    : (fn) => setTimeout(fn, 16);
   let at = 0;
   const more = () => {
     // Only while this is still the list on screen. A search typed while the
@@ -3385,6 +3390,8 @@ function paintPrefs(info) {
   paintReachPer();
   paintAbout(info);
   paintSafety(info);
+  paintPrivacy(info.privacy);
+  paintUpdate(info.update);
   paintFailover(info.failover);
 
   // Whether anything can connect at all. What is signed in as what is the
@@ -4524,6 +4531,52 @@ function paintSafety(info) {
   $('lockSub').classList.toggle('is-bad', !!(lock.on && gaps.length));
 }
 
+/* Settings -> Connection: WebRTC leak protection and geo spoof (guard.py). */
+function paintPrivacy(p) {
+  if (!p) return;
+  $('webrtcGuard').setAttribute('aria-checked', String(!!p.webrtc));
+  $('geoSpoof').setAttribute('aria-checked', String(!!p.geo));
+  const place = p.place;
+  $('geoNote').textContent = p.geo && place
+    ? `now ${place.city || place.country.toUpperCase()} · ${place.zone}`
+    : p.geo ? 'applied when connected: time zone and location'
+      : 'time zone follows the exit, location off';
+}
+window.onPrivacy = paintPrivacy;
+
+$('webrtcGuard').addEventListener('click', async () => {
+  const sw = $('webrtcGuard');
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  sw.disabled = true;
+  said($('privacySaid'), 'Setting the browsers…', 'work');
+  let r;
+  try { r = await window.pywebview.api.setWebrtcGuard(on); } finally { sw.disabled = false; }
+  if (r && r.privacy) paintPrivacy(r.privacy);
+  if (!r || !r.ok) {
+    said($('privacySaid'), (r && r.error) || 'Nothing changed.', 'bad');
+    return;
+  }
+  const open = (r.restart || []).join(', ');
+  said($('privacySaid'), r.said || (on
+    ? 'On. DNS no longer touches your own line. ' +
+      (open ? `${open} ${r.restart.length > 1 ? 'are' : 'is'} open and still leaks WebRTC: quit it fully (also from the tray) and start it again. `
+            : 'Browsers you start from now on are covered. ') +
+      (r.reconnect ? 'Tunnel mode takes it on the next connect.' : '')
+    : 'Off. Iranian sites are looked up on your line again; browsers get their own WebRTC settings back after a restart.'),
+  r.said ? 'bad' : 'good');
+});
+
+$('geoSpoof').addEventListener('click', async () => {
+  const sw = $('geoSpoof');
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  sw.setAttribute('aria-checked', String(on));
+  const r = await window.pywebview.api.setGeoSpoof(on);
+  if (r && r.privacy) paintPrivacy(r.privacy);
+  said($('privacySaid'), on
+    ? 'On. While connected, Windows takes the exit’s time zone and keeps your location from programs.'
+    : 'Off. Time zone and location go back as they were.', 'good');
+});
+
 $('killSwitch').addEventListener('click', async () => {
   const sw = $('killSwitch');
   const on = sw.getAttribute('aria-checked') !== 'true';
@@ -4563,6 +4616,50 @@ $('lockdown').addEventListener('click', async () => {
     : 'Off. The firewall is back as it was.'), r.said ? 'bad' : 'good');
   if (state.mode !== 'on' && !(r.lock && r.lock.on)) {
     setStatus(idleWord(), 'off', '', '');
+  }
+});
+
+/* The title bar's Update button: only when GitHub has a newer release. */
+let barUpdate = {};
+function paintUpdate(u) {
+  barUpdate = u || {};
+  const b = $('barUpdate');
+  b.hidden = !barUpdate.newer;
+  if (!barUpdate.newer) return;
+  b.disabled = !!barUpdate.busy;
+  b.classList.remove('is-bad');
+  $('barUpdateText').textContent = barUpdate.busy ? 'Updating…' : `Update ${barUpdate.latest || ''}`.trim();
+  b.title = barUpdate.canInstall
+    ? `Relay ${barUpdate.latest} is out. Download it, restart Relay on it.`
+    : `Relay ${barUpdate.latest} is out. Opens the release page.`;
+}
+window.onUpdate = paintUpdate;
+window.onUpdateProgress = (p) => {
+  const b = $('barUpdate');
+  if (p.error) {
+    b.disabled = false;
+    b.classList.add('is-bad');
+    $('barUpdateText').textContent = 'Update failed';
+    b.title = p.error;
+    return;
+  }
+  b.disabled = true;
+  $('barUpdateText').textContent = p.phase === 'restarting' ? 'Restarting…'
+    : p.total ? `Downloading ${Math.floor((100 * p.done) / p.total)}%` : 'Downloading…';
+};
+$('barUpdate').addEventListener('click', async () => {
+  const b = $('barUpdate');
+  b.disabled = true;
+  b.classList.remove('is-bad');
+  $('barUpdateText').textContent = barUpdate.canInstall ? 'Downloading…' : 'Opening…';
+  const r = await window.pywebview.api.installUpdate();
+  if (!r || !r.ok) {
+    b.disabled = false;
+    b.classList.add('is-bad');
+    $('barUpdateText').textContent = 'Update failed';
+    b.title = (r && r.error) || 'Nothing happened.';
+  } else if (!barUpdate.canInstall) {
+    paintUpdate(barUpdate);
   }
 });
 

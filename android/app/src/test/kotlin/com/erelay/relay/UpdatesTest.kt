@@ -43,6 +43,20 @@ class UpdatesTest {
     }
 
     @Test
+    fun theApkIsGitHubsOnly() {
+        val asset = { name: String, url: String ->
+            JSONObject().put("name", name).put("browser_download_url", url) }
+        val good = rel("android-v0.4.0").put("assets", JSONArray()
+            .put(asset("notes.txt", "https://github.com/x/notes.txt"))
+            .put(asset("relay-android-v0.4.0.apk", "https://github.com/x/relay-android-v0.4.0.apk")))
+        assertEquals("https://github.com/x/relay-android-v0.4.0.apk",
+            Updates.compare("0.3.0", JSONArray().put(good)).apk)
+        val off = rel("android-v0.4.0").put("assets", JSONArray()
+            .put(asset("relay-android-v0.4.0.apk", "https://evil.example/a.apk")))
+        assertEquals("", Updates.compare("0.3.0", JSONArray().put(off)).apk)
+    }
+
+    @Test
     fun nothingToCompare() {
         assertFalse(Updates.compare("0.2.0", JSONArray().put(rel("desktop-v1.0"))).ok)
     }

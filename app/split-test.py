@@ -88,6 +88,27 @@ def test_nothing_to_decide_is_off():
                  'smart': False, 'iranNets': []}, r
 
 
+def test_leak_protection_asks_the_line_nothing():
+    # The lookup on the line's DNS is what a leak test sees as the ISP's
+    # resolvers; with leak protection on it is gone, the lists stay.
+    r = split.rules({'mode': 'off', 'iran': True})
+    p = split.private(r)
+    assert r['smart'] and not p['smart'] and p['iranNets'] == []
+    assert p['names'] == r['names'] and p['nets'] == r['nets']
+    assert split.Matcher(p).straight('shaparak.ir')
+    assert split.private(None) is None
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, 'split.json')
+        got = split.write_worker_file({'mode': 'off', 'iran': True}, path,
+                                      resolver='192.168.1.1', leakproof=True)
+        assert not got['smart'] and json.load(open(path))['smart'] is False
+    import tun
+    cfg = tun.build_config(8877, split_rules=split.private(r),
+                           line_resolver='192.168.1.1')
+    assert not any(x.get('server') == 'dns-line' and 'ip_cidr' in x
+                   for x in cfg['dns']['rules']), cfg['dns']['rules']
+
+
 def test_iran_direct_is_on_by_default():
     # Off with the Iran switch - the default - is "except Iran": Iran alone
     # on the list, the user's own list waiting, and the line's DNS asked.

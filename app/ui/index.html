@@ -122,6 +122,11 @@
       </svg>
       <span class="bar__name">Relay</span>
     </span>
+    <!-- Where the demo copy says DEMO, the real one offers a newer release -
+         and only when GitHub has one (updates.py). -->
+    <button class="bar__update" id="barUpdate" type="button" hidden>
+      <svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg><span id="barUpdateText">Update</span>
+    </button>
     <span class="bar__drag drag-zone" aria-hidden="true"></span>
     <span class="bar__tools">
       <!-- Two sliders, not a cog. The hand-drawn one here was a circle with
@@ -584,7 +589,22 @@
           <span class="menu__copy"><span class="menu__name">Multi connection</span><span class="menu__note" id="mcMenuNote">several exits, each on its own port</span></span>
           <span class="setrow__tag" id="mcTag" hidden></span><svg class="ico menu__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
         </button>
+        <!-- Switches rather than screens (guard.py). No prompts: the
+             browsers' half is their own profile preference. -->
+        <div class="menu__row menu__row--switch">
+          <svg class="ico menu__ico menu__ico--teal" aria-hidden="true"><use href="#i-shield"/></svg>
+          <span class="menu__copy"><span class="menu__name" id="webrtcName">Leak protection</span><span class="menu__note" id="webrtcNote">WebRTC and DNS stay on the exit</span></span>
+          <button class="toggle" id="webrtcGuard" type="button" role="switch"
+                  aria-checked="false" aria-labelledby="webrtcName"><span></span></button>
+        </div>
+        <div class="menu__row menu__row--switch">
+          <svg class="ico menu__ico menu__ico--teal" aria-hidden="true"><use href="#i-globe"/></svg>
+          <span class="menu__copy"><span class="menu__name" id="geoName">Geo spoof</span><span class="menu__note" id="geoNote">time zone follows the exit, location off</span></span>
+          <button class="toggle" id="geoSpoof" type="button" role="switch"
+                  aria-checked="false" aria-labelledby="geoName"><span></span></button>
+        </div>
       </div>
+      <p class="note snote" id="privacySaid" role="status" aria-live="polite"></p>
       <p class="setcap">SERVERS</p>
       <div class="setgroup">
         <button class="menu__row" type="button" data-goto="servers">
