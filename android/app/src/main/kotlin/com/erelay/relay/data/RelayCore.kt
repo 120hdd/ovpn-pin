@@ -19,6 +19,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.erelay.relay.Accounts
+import com.erelay.relay.PhoneExport
 import com.erelay.relay.AppFiles
 import com.erelay.relay.Import
 import com.erelay.relay.Pin
@@ -53,6 +54,9 @@ data class Said(val ok: Boolean, val text: String = "") {
     }
 }
 
+/** Where a phone with nothing chosen connects: the desktop's default too. */
+const val DEFAULT_PICK = "de"
+
 /**
  * Everything the window knows and can do, in one place.
  *
@@ -67,6 +71,7 @@ data class Said(val ok: Boolean, val text: String = "") {
  * [RelayVpnService] still owns the tunnel. Nothing here is bound to it: it
  * publishes into its companion and broadcasts, and this reads.
  */
+
 class RelayCore(private val app: Application) {
 
     private val prefs = app.getSharedPreferences("relay", Context.MODE_PRIVATE)
@@ -104,7 +109,11 @@ class RelayCore(private val app: Application) {
     private val _source = MutableStateFlow(prefs.getString("source", "all") ?: "all")
     val source: StateFlow<String> = _source.asStateFlow()
 
-    private val _picked = MutableStateFlow(prefs.getString("picked", "auto") ?: "auto")
+    // Germany with nothing chosen. "auto" (fastest available) is no longer
+    // offered in the list, so a phone still set to it moves to the default,
+    // as the desktop does, rather than keeping a choice it cannot show.
+    private val _picked = MutableStateFlow(
+        (prefs.getString("picked", DEFAULT_PICK) ?: DEFAULT_PICK).let { if (it == "auto" || it.isBlank()) DEFAULT_PICK else it })
     val picked: StateFlow<String> = _picked.asStateFlow()
     private val _favourites = MutableStateFlow(favouriteSet().toSet())
     val favourites: StateFlow<Set<String>> = _favourites.asStateFlow()
@@ -567,6 +576,193 @@ class RelayCore(private val app: Application) {
     /** The individual exits behind a row: `fr`, `fr/par`, with or without `:provider`. */
     suspend fun exitsIn(code: String): List<Exit> = withContext(io) {
         parseExits(try { catalogue().exitsInJSON(code) } catch (e: Exception) { "{}" })
+    }
+
+    // -- every server, whatever the list shows ------------------------------------
+
+    /**
+     * Every pinned server of both providers, for the export and multi
+     * connection screens: read from a client of its own, because the list's
+     * may be narrowed to the favourites, and what can be handed to another
+     * phone is not about what this one is looking at. A config not pinned to
+     * an address is left out - a phone given only the name would look it up
+     * on a line that answers with the wrong one.
+     */
+    suspend fun everyServer(): List<PoolServer> = withContext(io) {
+        val c = Relay.newClient("", "")
+        try { c.load() } catch (e: Exception) { return@withContext emptyList() }
+        val countries = parseCountries(try { c.countriesJSON() } catch (e: Exception) { "[]" })
+        val timed = (cat?.let { k -> countries.associate { it.code to parseExits(try { k.exitsInJSON(it.code) } catch (e: Exception) { "{}" }) } }
+            ?: emptyMap()).values.flatten().associateBy { it.file }
+        countries.flatMap { country ->
+            parseExits(try { c.exitsInJSON(country.code) } catch (e: Exception) { "{}" })
+                .filter { it.ip.isNotEmpty() }
+                // The times the list already has, where it has them.
+                .map { e -> PoolServer(country.code, country.name, timed[e.file] ?: e) }
+        }
+            // One server pinned twice (two files, two timings) is one row:
+            // the same address and the same name are the same way out.
+            .distinctBy { it.exit.ip + "|" + it.exit.host }
+            .sortedWith(compareBy({ it.countryName }, { it.exit.cityName.ifEmpty { it.exit.city } }, { it.exit.provider }))
+    }
+
+    /** Export: the chosen servers as one sing-box profile, each with its provider's login. */
+    suspend fun exportText(files: List<String>): Pair<String?, String> = withContext(io) {
+        val pool = everyServer().associateBy { it.exit.file }
+        val servers = mutableListOf<PhoneExport.Server>()
+        for (f in files.distinct()) {
+            val p = pool[f] ?: return@withContext null to "$f is no longer in the list. Open the screen again."
+            val (user, password) = credentials(p.exit.provider)
+                ?: return@withContext null to "Sign in to ${if (p.exit.provider == Accounts.WINDSCRIBE) "Windscribe" else "Surfshark"} first, in Accounts."
+            servers += PhoneExport.Server(p.exit.ip, p.exit.host, user, password)
+        }
+        try {
+            PhoneExport.text(PhoneExport.build(servers)) to ""
+        } catch (e: PhoneExport.Invalid) {
+            null to (e.message ?: "Nothing was written.")
+        }
+    }
+
+    // -- multi connection ------------------------------------------------------------
+    //
+    // Several servers at once, each on 127.0.0.1:<port>, with nothing routed
+    // into them: an app on this phone told that port goes out by that server
+    // and everything else is left alone. The ports run in the Go core, in
+    // this process; PortsService keeps the process alive while any is open.
+
+    private val _multi = MutableStateFlow(readSlots())
+    val multi: StateFlow<List<MultiSlot>> = _multi.asStateFlow()
+    private val _multiLive = MutableStateFlow<Map<Int, MultiLive>>(emptyMap())
+    val multiLive: StateFlow<Map<Int, MultiLive>> = _multiLive.asStateFlow()
+    private val multiErrors = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    private fun readSlots(): List<MultiSlot> = try {
+        val a = JSONArray(prefs.getString("multiSlots", "[]"))
+        List(a.length()) { a.getJSONObject(it).let { o -> MultiSlot(o.getInt("port"), o.getString("file")) } }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    private fun putSlots(slots: List<MultiSlot>) {
+        val a = JSONArray()
+        for (s in slots) a.put(JSONObject().put("port", s.port).put("file", s.file))
+        prefs.edit().putString("multiSlots", a.toString()).apply()
+        _multi.value = slots
+    }
+
+    /** Why a port will not do, or null: a range an app may listen on, and not one already spoken for. */
+    private fun portProblem(port: Int, except: Int = -1): String? = when {
+        port !in 1024..65535 -> "Use a port between 1024 and 65535."
+        port != except && _multi.value.any { it.port == port } -> "Port $port is already in this list."
+        port == _lanSharePort.value && _lanShare.value -> "Port $port is the Wi-Fi share's."
+        else -> null
+    }
+
+    /** Adds a server on the next free port from 9101. Null when added, else why not. */
+    fun multiAdd(file: String): String? {
+        if (_multi.value.size >= PhoneExport.MAX_SERVERS) return "At most ${PhoneExport.MAX_SERVERS} at once."
+        var port = 9101
+        while (portProblem(port) != null) port++
+        putSlots(_multi.value + MultiSlot(port, file))
+        return null
+    }
+
+    /** Moves a row to another port; a running one is restarted there. Null when done, else why not. */
+    suspend fun multiSetPort(old: Int, port: Int): String? {
+        if (old == port) return null
+        portProblem(port, except = old)?.let { return it }
+        val running = _multiLive.value[old]?.state == "on"
+        if (running) multiStop(old)
+        putSlots(_multi.value.map { if (it.port == old) it.copy(port = port) else it })
+        multiErrors.remove(old)
+        return if (running) multiStart(port) else null
+    }
+
+    suspend fun multiRemove(port: Int) {
+        multiStop(port)
+        putSlots(_multi.value.filterNot { it.port == port })
+        multiErrors.remove(port)
+        refreshMulti()
+    }
+
+    /** Opens one port. Null when it is up, else why not, which the row shows too. */
+    suspend fun multiStart(port: Int): String? = withContext(io) {
+        val slot = _multi.value.firstOrNull { it.port == port } ?: return@withContext "That row is gone."
+        val server = everyServer().firstOrNull { it.exit.file == slot.file }?.exit
+        val why = when {
+            server == null -> "This server is no longer in the list. Remove the row."
+            else -> {
+                val login = credentials(server.provider)
+                if (login == null) {
+                    "Sign in to ${if (server.provider == Accounts.WINDSCRIBE) "Windscribe" else "Surfshark"} first, in Accounts."
+                } else try {
+                    Relay.startPortProxy(port.toLong(), server.ip, server.host, login.first, login.second)
+                    null
+                } catch (e: Exception) {
+                    e.message ?: "It did not start."
+                }
+            }
+        }
+        if (why == null) multiErrors.remove(port) else multiErrors[port] = why
+        readMulti()
+        why
+    }
+
+    suspend fun multiStop(port: Int) = withContext(io) {
+        try { Relay.stopPortProxy(port.toLong()) } catch (e: Exception) { }
+        multiErrors.remove(port)
+        readMulti()
+    }
+
+    suspend fun multiStopAll() = withContext(io) {
+        try { Relay.stopAllPortProxies() } catch (e: Exception) { }
+        multiErrors.clear()
+        readMulti()
+    }
+
+    /** Asks the core which ports are open. Cheap; every second or two while the screen shows. */
+    suspend fun refreshMulti() = withContext(io) { readMulti() }
+
+    private fun readMulti() {
+        val open = try {
+            val a = JSONArray(Relay.portProxiesJSON())
+            List(a.length()) { a.getJSONObject(it) }.associate { it.getInt("port") to it.getInt("clients") }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+        _multiLive.value = _multi.value.associate { s ->
+            s.port to when {
+                s.port in open -> MultiLive("on", open[s.port] ?: 0)
+                multiErrors.containsKey(s.port) -> MultiLive("failed", error = multiErrors[s.port].orEmpty())
+                else -> MultiLive()
+            }
+        }
+        // Kept alive while anything is open, and let go of when nothing is -
+        // told only when the count changes, not on every refresh.
+        if (open.size != keptFor) {
+            keptFor = open.size
+            com.erelay.relay.PortsService.keep(app, open.size)
+        }
+    }
+
+    @Volatile private var keptFor = 0
+
+    /** Written to where Android's file picker said. */
+    suspend fun writeExport(uri: android.net.Uri, text: String): Said = withContext(io) {
+        try {
+            app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
+                ?: return@withContext Said.no("Android did not open the file.")
+            Said.OK
+        } catch (e: Exception) {
+            Said.no("It could not be written: ${e.message}")
+        }
+    }
+
+    /** A copy in the app's own cache, for the share sheet to hand to another app. */
+    suspend fun exportForSharing(name: String, text: String): java.io.File = withContext(io) {
+        val dir = java.io.File(app.cacheDir, "exports").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        java.io.File(dir, "$name.json").apply { writeText(text) }
     }
 
     /**

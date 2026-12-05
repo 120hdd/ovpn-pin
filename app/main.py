@@ -162,7 +162,33 @@ WINDOW_MIN = (380, 640)      # unless the screen itself is smaller
 # The window's own switches, in the tray menu and in Settings alike. What
 # the close button does is not among them: it has three answers rather than
 # two and lives in the settings file on its own (onClose).
-WINDOW_DEFAULTS = {'lockWindow': False, 'onTop': False}
+WINDOW_DEFAULTS = {'lockWindow': False, 'onTop': False, 'speedOverlay': True}
+
+# The speed over the top of the screen while connected (ui/overlay.html): a
+# window of its own, click-through and never focused, so it can sit over
+# whatever is in front. Its size is fixed - one line of two numbers.
+OVERLAY_TITLE = APP_NAME + ' speed'
+OVERLAY_SIZE = (300, 30)
+OVERLAY_OPACITY = (40, 92, 100)     # least, default, most - in percent
+
+
+def _log_line(name, text, cap=64_000):
+    """One line, stamped, at the end of a log in .state - kept short, since
+    what is wanted is the last few, not a history. Never raises - a log that
+    cannot be written must not become the failure."""
+    try:
+        os.makedirs(paths.STATE_DIR, exist_ok=True)
+        path = os.path.join(paths.STATE_DIR, name)
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ')
+                    + ' '.join(str(text).split()) + '\n')
+        if os.path.getsize(path) > cap:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                tail = f.read()[-cap // 2:]
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(tail[tail.find('\n') + 1:])
+    except OSError:
+        pass
 
 
 def app_version():
@@ -180,6 +206,43 @@ def load_settings():
             return json.load(f)
     except (OSError, ValueError):
         return {}
+
+
+# The Share on Wi-Fi password, sealed with DPAPI (windscribe._dpapi) so the
+# settings file does not hold it in the clear: only this Windows user on this
+# machine can open it. Where there is no DPAPI (a test run off Windows) it is
+# kept as typed, marked so it is never mistaken for a sealed one.
+SEALED = 'sealed:'
+
+
+def seal_secret(text):
+    sealed = windscribe._dpapi(text.encode('utf-8'))
+    if sealed is None:
+        return 'plain:' + text
+    return SEALED + base64.b64encode(sealed).decode('ascii')
+
+
+def open_secret(stored):
+    if not isinstance(stored, str) or not stored:
+        return None
+    if stored.startswith('plain:'):
+        return stored[len('plain:'):]
+    if not stored.startswith(SEALED):
+        return stored          # from before it was sealed
+    try:
+        opened = windscribe._dpapi(base64.b64decode(stored[len(SEALED):]),
+                                   unprotect=True)
+    except (ValueError, OSError):
+        return None
+    return opened.decode('utf-8', 'replace') if opened else None
+
+
+def share_password(settings):
+    """The share password the settings keep, or None when there is none or
+    it does not meet the rule - a password no phone would accept is not one
+    to share with."""
+    pw = open_secret(settings.get('lanSharePassword'))
+    return pw if engine.lan_password_ok(pw) else None
 
 
 def save_settings(data):
@@ -201,7 +264,7 @@ def _tray_importable():
         return False
 
 
-def px_live_elsewhere(port):
+def px_live_elsewhere(port, ours=()):
     """Whether another copy of this app has a proxy up on a different port.
 
     Two of these share a data folder, so they share the record of what is
@@ -209,7 +272,8 @@ def px_live_elsewhere(port):
     file is wrong; the mistake would be reading either as ours.
     """
     try:
-        return any(str(r.get('port')) != str(port)
+        mine = {str(port)} | {str(p) for p in ours}
+        return any(str(r.get('port')) not in mine
                    for r in engine.px.read_states())
     except Exception:
         return False
@@ -262,7 +326,8 @@ def run_selftest():
                           set_system_proxy=saved.get('systemProxy', True),
                           route_with=saved.get('routeWith', 'proxy'),
                           split_settings=saved.get('split'),
-                          lan_share=bool(saved.get('lanShare')))
+                          lan_share=bool(saved.get('lanShare')),
+                          lan_password=share_password(saved))
         # Set up the way the window sets it up, or this reports a different
         # app from the one that is running: it would read one folder and no
         # provider filter, and answer "533 servers" for a copy that is
@@ -439,6 +504,8 @@ import pin                                                   # noqa: E402
 import sweep                                                 # noqa: E402
 import tun                                                   # noqa: E402
 import split                                                 # noqa: E402
+import phoneexport                                           # noqa: E402
+import multi                                                 # noqa: E402
 import webview                                               # noqa: E402
 import winproxy                                              # noqa: E402
 import winwindow                                             # noqa: E402
@@ -472,6 +539,19 @@ class Api:
         # the whole bridge and leaves a page that loads and can call nothing.
         self._sysproxy = winproxy.SystemProxy(paths.SAVED_PROXY)
         self._settings_early = load_settings()
+        # Sharing needs a password now. A copy that had it switched on from
+        # before there was one comes up with it off, and says so in the
+        # Share on Wi-Fi panel until a password is chosen: a switch that is
+        # off for a reason nobody saw reads as the app forgetting.
+        share_pw = share_password(self._settings_early)
+        self._share_notice = ''
+        if self._settings_early.get('lanShare') and not share_pw:
+            self._settings_early['lanShare'] = False
+            save_settings(self._settings_early)
+            self._share_notice = (
+                'Share on Wi-Fi was turned off: it now needs a password, so '
+                'that only devices you give it to can use this connection. '
+                'Turn it on to choose one.')
         self._engine = Engine(
             self._sysproxy,
             folder=self._settings_early.get('folder') or None,
@@ -479,13 +559,25 @@ class Api:
             port=self._settings_early.get('port'),
             route_with=self._settings_early.get('routeWith', 'proxy'),
             split_settings=split.clean(self._settings_early.get('split'))[0],
-            lan_share=bool(self._settings_early.get('lanShare')))
+            lan_share=bool(self._settings_early.get('lanShare')),
+            lan_password=share_pw,
+            kill_switch=self._settings_early.get('killSwitch', True))
         self._window = None
+        # Set while the kill switch is holding on purpose - the worker went
+        # and the machine is left pointed at its port - so a reload of the
+        # page does not "recover" what was a choice.
+        self._holding = False
+        self._overlay = None         # the speed window, see _overlay_feed
+        self._overlay_up = False
+        self._overlay_hwnd = None
+        self._overlay_sending = threading.Lock()
         self._hwnd_cache = None
         self._tray = None
         self._busy = False
         self._settings = self._settings_early
-        # "Whichever answers first" is gone: with nothing chosen, Germany.
+        # With nothing chosen, Germany. "auto" (whichever answers first) is no
+        # longer offered in the list, so a copy still set to it moves to the
+        # default rather than keeping a choice it cannot show.
         if self._settings.get('picked') in (None, '', 'auto'):
             self._settings['picked'] = DEFAULT_PICK
             save_settings(self._settings)
@@ -509,6 +601,11 @@ class Api:
         # Set once the tray exists: leaving for good is one action, wherever
         # it is asked for.
         self._quit = None
+        # Multi connection: more workers, each on its own port, pointed at by
+        # nothing. See app/multi.py.
+        self._pool_cache = (0.0, {})
+        self._multi = multi.Multi(self._engine, self._settings, save_settings,
+                                  self._find_server, px=engine.px)
         # Set while that action is under way. Quitting closes the window,
         # and without this the close would be answered with "put it in the
         # tray" and refused - an app that could not be quit at all.
@@ -519,6 +616,13 @@ class Api:
     def _emit(self, name, payload=None):
         if not self._window:
             return
+        if name == 'Connected' and isinstance(payload, dict):
+            # Every Connected, not only the first: the status is pushed
+            # again when the independent check answers, and the warning
+            # must not vanish with it.
+            warn = self._held_while_connected()
+            if warn:
+                payload = dict(payload, exitWarning=warn)
         try:
             self._window.evaluate_js(
                 f'window.on{name}({json.dumps(payload or {}, ensure_ascii=False)})')
@@ -709,6 +813,10 @@ class Api:
                 # Share on Wi-Fi: whether other devices on the network may
                 # use this proxy. Details are lanShareState().
                 'lanShare': self._engine.lan_share,
+                # Never the password itself: that is lanSharePassword(),
+                # asked for only when someone presses Show or Copy.
+                'lanSharePasswordSet': bool(self._engine.lan_password),
+                'lanShareNotice': self._share_notice,
                 # Whether there is an adapter to offer at all, and whether
                 # bringing it up will put a UAC prompt in front of somebody.
                 'tunReady': tun.available(),
@@ -742,6 +850,10 @@ class Api:
                 'places': {'app': paths.APP_DIR, 'data': paths.DATA_DIR,
                            'log': os.path.join(paths.STATE_DIR, 'proxy.log')},
                 'failover': self._failover(),
+                # Block internet if the connection drops, and "internet only
+                # through Relay" - with what the lock cannot hold, if any.
+                'killSwitch': self._engine.kill_switch,
+                'lock': self._lock_state(),
                 'demo': paths.DEMO}
 
     def info(self):
@@ -754,17 +866,37 @@ class Api:
         # A stash with no proxy of ours running is the wreckage of a copy
         # that was killed - unless another copy is up and using it right now,
         # in which case it is not wreckage, it is theirs.
+        # Or unless this copy is holding the line on purpose (the kill
+        # switch, after the worker went) and the page has merely been loaded
+        # again: that is a choice made with Disconnect, not by a reload. A
+        # fresh launch never has _holding set, so a crash is still undone.
         if (self._sysproxy.stashed() and not self._engine.running()
-                and not px_live_elsewhere(self._engine.port)):
+                and not self._holding
+                and not px_live_elsewhere(self._engine.port,
+                                          self._multi_ports())):
             recovered = self._sysproxy.restore()
         # The adapter's version of the same wreckage: its worker gone and the
         # script that should have noticed gone with it. Told apart from the
         # proxy setting, because the page says which of the two it put back.
         recovered_tun = False
-        try:
-            recovered_tun = self._engine.tun.tidy()
-        except Exception:
-            pass
+        if not self._holding:
+            try:
+                recovered_tun = self._engine.tun.tidy()
+            except Exception:
+                pass
+            # And the firewall's hold, when sing-box went too (tun.KILL_PS).
+            # Not on this thread: lifting it may be a UAC prompt, and the
+            # page is waiting on this answer to draw anything at all. Never
+            # the lock's hold: with "internet only through Relay" on, opening
+            # Relay lifts nothing - connecting does, or turning the lock off.
+            try:
+                if (not self._engine.running()
+                        and self._engine.tun.held_by_kill_switch()):
+                    threading.Thread(
+                        target=self._release_firewall_after_crash,
+                        daemon=True).start()
+            except Exception:
+                pass
         status = dict(self._engine.status())
         if status.get('state') == 'on' and self._since:
             # So a window opened onto a connection already up counts from
@@ -772,6 +904,12 @@ class Api:
             status['since'] = self._since
         self._retray('on' if status.get('state') == 'on' else 'off')
         out = self._describe()
+        try:
+            if self._holding or (not self._engine.running()
+                                 and self._engine.blocked()):
+                status['blocked'] = True
+        except Exception:
+            pass
         out.update({'status': status, 'recovered': recovered,
                     'recoveredTun': recovered_tun,
                     'hasCredentials': self._has_credentials()})
@@ -867,9 +1005,305 @@ class Api:
             if reading:
                 quiet = False
                 self._emit('Traffic', reading)
+                self._overlay_feed(reading)
             elif not quiet:
                 quiet = True
                 self._emit('Traffic', {'live': False})
+                self._overlay_feed(None)
+
+    def _overlay_feed(self, reading):
+        """The speed window: shown while something is up and Speed on
+        screen is on, given the same reading as the home, and hidden
+        otherwise. Shown and hidden through the platform, not pywebview, so
+        it never takes the focus from what is being typed in."""
+        win = self._overlay
+        if not win:
+            return
+        want = bool(reading and reading.get('live')
+                    and self._window_option('speedOverlay'))
+        try:
+            hwnd = self._overlay_hwnd
+            if not winwindow.alive(hwnd):
+                hwnd = self._overlay_hwnd = winwindow.find(OVERLAY_TITLE)
+            if want and not self._overlay_up:
+                # Not found until the window is built, which can be after
+                # the first reading: tried again on the next one.
+                if not (winwindow.overlay(
+                        hwnd, *OVERLAY_SIZE,
+                        alpha=round(self._overlay_opacity() * 2.55))
+                        and winwindow.show_quietly(hwnd, True)):
+                    return
+                self._overlay_up = True
+            elif not want and self._overlay_up:
+                winwindow.show_quietly(hwnd, False)
+                self._overlay_up = False
+            if want and not self._overlay_sending.locked():
+                # On a thread of its own, and skipped while the last one is
+                # still on its way: the home's meter is fed from this thread
+                # and must never wait on the speed window's page.
+                script = ('window.onTraffic && window.onTraffic('
+                          + json.dumps(reading, ensure_ascii=False) + ')')
+
+                def send():
+                    with self._overlay_sending:
+                        try:
+                            win.evaluate_js(script)
+                        except Exception:
+                            pass
+                threading.Thread(target=send, daemon=True).start()
+        except Exception:
+            pass
+
+    def _overlay_opacity(self):
+        least, default, most = OVERLAY_OPACITY
+        try:
+            pct = int(self._settings.get('overlayOpacity', default))
+        except (TypeError, ValueError):
+            pct = default
+        return max(least, min(most, pct))
+
+    def setOverlayOpacity(self, pct=None):
+        """How solid the speed window is; applied at once if it shows."""
+        least, _, most = OVERLAY_OPACITY
+        try:
+            pct = max(least, min(most, int(pct)))
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'not a percentage'}
+        self._settings['overlayOpacity'] = pct
+        save_settings(self._settings)
+        if self._overlay_up:
+            try:
+                winwindow.set_alpha(self._overlay_hwnd, round(pct * 2.55))
+            except Exception:
+                pass
+        return {'ok': True, 'window': self._window_options()}
+
+    # -- when the connection goes by itself ---------------------------------
+
+    def _watch_drop(self):
+        """Notice the worker going away without being asked.
+
+        It is a separate process on purpose (Engine._spawn), so it can die
+        without this window hearing a thing - a crash, an antivirus, a
+        taskkill. What happens next is the kill switch's to decide:
+
+          on   the machine stays pointed at the port nobody answers, so
+               nothing goes out on the bare line. The page is told it is
+               blocked, and offered Reconnect or Disconnect.
+          off  the machine is put back, as Disconnect would, and the page is
+               told the connection dropped.
+
+        Every two seconds, and only while a connection is meant to be up -
+        a connect in flight, a port move or a disconnect is not a drop.
+        """
+        while not self._stop.wait(2.0):
+            if self._busy or not self._engine.expected_up:
+                continue
+            try:
+                if self._engine.running():
+                    if self._adapter_lost():
+                        self._lose_adapter()
+                    continue
+            except Exception:
+                continue
+            # Asked again under the engine's lock: a move or a switch holds
+            # it, and what looked like a drop may be one of those halfway.
+            if not self._engine.lock.acquire(timeout=0.5):
+                continue
+            try:
+                if not self._engine.expected_up or self._engine.running():
+                    continue
+                self._engine.expected_up = False
+                held = self._engine.kill_holding()
+            finally:
+                self._engine.lock.release()
+            self._since = None
+            self._retray('off')
+            if held:
+                self._holding = True
+                self._emit('Blocked', {'reason': 'dropped',
+                                       'status': self._engine.status()})
+            else:
+                try:
+                    self._engine.disconnect(quiet=True)
+                except Exception:
+                    pass
+                self._emit('Dropped', {'status': self._engine.status()})
+
+    def _adapter_lost(self):
+        """The worker is up, but the adapter carrying the machine to it ended
+        by itself - sing-box crashed, or an antivirus took it. The worker
+        alone carries nothing then: every program is either on the bare line
+        or, with the kill switch on, held by the firewall (tun.KILL_PS)."""
+        eng = self._engine
+        return bool(eng.set_system_proxy and eng.route_with == 'tun'
+                    and eng.tun.ended_by_itself())
+
+    def _lose_adapter(self):
+        """What a drop is, for the adapter: the same two answers as the
+        worker going, decided by whether the firewall is holding."""
+        if not self._engine.lock.acquire(timeout=0.5):
+            return
+        try:
+            if (not self._engine.expected_up or self._busy
+                    or not self._adapter_lost()):
+                return
+            self._engine.expected_up = False
+            # The kill switch's own hold, which the script raised as sing-box
+            # went - or, with the lock on, the lock's, which stands in for it
+            # when the kill switch is on. Off, the drop is put back as it
+            # always was, and the lock holds on its own.
+            t = self._engine.tun
+            held = (t.held_by_kill_switch()
+                    or (self._engine.kill_switch and t.locked()))
+            try:
+                self._engine.disconnect(quiet=True, hold=held)
+            except Exception:
+                pass
+        finally:
+            self._engine.lock.release()
+        self._since = None
+        self._retray('off')
+        if held:
+            self._holding = True
+            self._emit('Blocked', {'reason': 'adapter',
+                                   'status': self._engine.status()})
+        else:
+            self._emit('Dropped', {'status': self._engine.status()})
+
+    def _release_firewall_after_crash(self):
+        """Relay opened again onto a firewall hold it did not make in this
+        run: the last window went while holding, and opening again is what
+        the hold waits for. One UAC prompt; refused, it stays held and the
+        page keeps saying so."""
+        try:
+            if self._engine.tun.release_firewall():
+                self._emit('Dropped', {'status': self._engine.status()})
+        except Exception:
+            pass
+
+    def setKillSwitch(self, on):
+        """Whether a dropped connection blocks the internet until you
+        reconnect or disconnect (on, the default), or lets traffic fall back
+        to the bare line (off). Turned off while it is holding, the hold is
+        let go of at once - that is what turning it off means."""
+        on = bool(on)
+        self._engine.kill_switch = on
+        try:
+            if self._engine.tun.engaged_for(self._engine.port):
+                self._engine.tun.set_hold(on)
+        except Exception:
+            pass
+        released, held = False, ''
+        # The lock's hold is not this switch's to let go of, and with only
+        # that in place there is nothing here to put back.
+        if not on and not self._engine.running() and (
+                self._engine.engaged()
+                or self._engine.tun.held_by_kill_switch()):
+            try:
+                self._engine.disconnect(quiet=True)
+                released = True
+            except Exception:
+                pass
+            self._holding = False
+            held = self._still_held()
+            if held:
+                released = False
+        self._settings['killSwitch'] = on
+        save_settings(self._settings)
+        return {'ok': True, 'killSwitch': on, 'released': released,
+                'held': held, 'locked': self._engine.tun.locked()}
+
+    def _lock_state(self):
+        """tun.lock_state(), or an empty answer where it cannot be asked -
+        the page hides the row then rather than show a switch that would do
+        nothing."""
+        try:
+            return tun.lock_state()
+        except Exception:
+            return {'on': False, 'problems': [], 'leaks': '', 'leakCount': 0,
+                    'deep': False}
+
+    def _held_while_connected(self):
+        """A connection that came up over the kill switch's hold and could
+        not lift it: what uses the Windows proxy works and nothing else does.
+        Said with the connection rather than left to be found out."""
+        try:
+            t = self._engine.tun
+            if not t.held_by_kill_switch():
+                return ''
+            said = t.release_said
+            why = (said[:1].upper() + said[1:] + '.' if said else
+                   'The block the kill switch left was not lifted.')
+            return (why + ' Programs that do not use the Windows proxy stay '
+                    'blocked until it is: Disconnect asks again.')
+        except Exception:
+            return ''
+
+    def _still_held(self):
+        """Why the kill switch's hold is still there after being told to
+        go - or ''. Read off the machine: a prompt that was refused and a
+        script that never finished say nothing, and the machine is held all
+        the same."""
+        try:
+            t = self._engine.tun
+            if not t.held_by_kill_switch():
+                return ''
+            said = t.release_said
+            if said:
+                return said[:1].upper() + said[1:] + '.'
+        except Exception:
+            return ''
+        return ('The block was not lifted: Windows was not given '
+                'administrator approval, or did not finish.')
+
+    def setLockdown(self, on):
+        """"Internet only through Relay": Windows Firewall (and filters
+        below it) hold everything on this machine whenever Relay is not
+        connected - from Windows starting, after Disconnect, after quitting
+        - and only a connection, or turning this off, lets anything out.
+        One UAC prompt either way; refused, nothing changed."""
+        on = bool(on)
+        if self._busy:
+            return {'ok': False, 'lock': self._lock_state(),
+                    'status': self.status(),
+                    'error': 'Not while it is connecting. Try once it settles.'}
+        try:
+            ok, said = self._engine.tun.set_lock(on)
+        except Exception as e:
+            ok, said = False, str(e)[:200]
+        try:
+            if not self._engine.kill_holding():
+                self._holding = False
+        except Exception:
+            pass
+        self._retray()
+        if ok and not on:
+            threading.Thread(target=self._look_up_self, daemon=True).start()
+        return {'ok': ok, 'lock': self._lock_state(), 'status': self.status(),
+                'error': '' if ok else said, 'said': said if ok else ''}
+
+    # -- a newer copy ---------------------------------------------------------
+
+    def checkUpdate(self):
+        """Whether GitHub has a newer Windows release than this copy - asked
+        only when the About screen's button is pressed (updates.py)."""
+        import updates
+        return updates.check(app_version())
+
+    def openReleases(self, url=None):
+        """The release page, in the default browser. Only ever this
+        project's page: the address comes back from the page, and a page is
+        not trusted to name what this machine opens."""
+        import updates
+        url = str(url or '')
+        if not url.startswith(updates.REPO + '/'):
+            url = updates.PAGE
+        try:
+            os.startfile(url)
+        except (OSError, AttributeError) as e:
+            return {'ok': False, 'error': f'Could not open the browser: {e}'}
+        return {'ok': True}
 
     def setSystemProxy(self, on):
         """Whether connecting should move the whole machine or just serve.
@@ -942,6 +1376,12 @@ class Api:
             return {'ok': False, 'port': self._engine.port,
                     'error': 'Not while it is connecting. Try once it settles.'}
         try:
+            if int(port) in {s['port'] for s in self._multi.slots()}:
+                return {'ok': False, 'port': self._engine.port,
+                        'error': f'{int(port)} is used by Multi connection.'}
+        except (TypeError, ValueError):
+            pass
+        try:
             result = self._engine.set_port(port)
         except RuntimeError as e:
             return {'ok': False, 'port': self._engine.port, 'error': str(e)}
@@ -980,7 +1420,7 @@ class Api:
         info = engine.probe_network(port, fresh=True)
         return True, engine.firewall_verdict(info) if info else 'ok', None
 
-    def setLanShare(self, on):
+    def setLanShare(self, on, password=None):
         """Offer the connection to other devices on the same Wi-Fi.
 
         A phone sets its Wi-Fi HTTP proxy to this PC's address and this
@@ -1000,6 +1440,11 @@ class Api:
         `applied` is 'now' when a running connection was restarted onto the
         new setting and 'next' when nothing was up and the next connect will
         listen the way it was asked.
+
+        Sharing needs a password: with none kept and none given, nothing
+        changes and the answer has `needPassword`, which is the page's cue
+        to ask for one. A password sent with the switch replaces the kept
+        one, and a worker already sharing is restarted to take it.
         """
         on = bool(on)
         was = self._engine.lan_share
@@ -1008,6 +1453,19 @@ class Api:
                     'error': 'Not while it is connecting. Try once it settles.'}
         port = self._engine.port
         out = {}
+        changed = False
+        if on:
+            given = password if isinstance(password, str) else None
+            pw = given if given is not None else self._engine.lan_password
+            if not engine.lan_password_ok(pw):
+                return {'ok': False, 'lanShare': was, 'needPassword': True,
+                        'error': (f'Choose a password of '
+                                  f'{engine.LAN_PASSWORD_MIN} to '
+                                  f'{engine.LAN_PASSWORD_MAX} characters - '
+                                  'English letters, digits, spaces and '
+                                  'punctuation. Devices give it to use this '
+                                  'PC as their proxy.')}
+            changed = pw != self._engine.lan_password
         if on:
             ok, state, why = self._lan_rule_for(port)
             if not ok:
@@ -1020,8 +1478,17 @@ class Api:
                                   'this PC. Set the Wi-Fi to Private in '
                                   'Windows settings, then try the phone '
                                   'again.')
+        if on and changed:
+            # Kept before the move, so a move that fails still leaves the
+            # password chosen rather than asking for it again.
+            self._engine.lan_password = pw
+            self._settings['lanSharePassword'] = seal_secret(pw)
+            self._share_notice = ''
+            save_settings(self._settings)
         try:
-            result = self._engine.set_lan_share(on)
+            # A new password for a worker already sharing means a new
+            # worker: the old one holds the old password in its environment.
+            result = self._engine.set_lan_share(on, force=on and changed)
         except Exception as e:
             # A move that fell over mid-flight leaves nothing running, and
             # the page has to hear that rather than a switch that "worked".
@@ -1044,6 +1511,14 @@ class Api:
                                       f'could not be removed: {why}')
         return {'ok': True, 'lanShare': on, 'applied': result['applied'],
                 **out}
+
+    def lanSharePassword(self):
+        """The share password, for the moment someone asks to see it - to
+        type it into a phone. Never part of info() or lanShareState(), which
+        are painted on every visit to the screen."""
+        pw = self._engine.lan_password
+        ok = engine.lan_password_ok(pw)
+        return {'ok': ok, 'password': pw if ok else ''}
 
     def fixLanShareFirewall(self):
         """Add the firewall rule again while sharing is on - after a port
@@ -2091,6 +2566,8 @@ class Api:
         a click puts something else back to what it was."""
         if route in pin.ROUTES:
             self._settings['pinRoute'] = route
+            # Picked by hand: the setup leaves it alone from now on.
+            self._settings.pop('pinRouteAuto', None)
         if port is not None:
             self._settings['pinPort'] = pin.clean_port(port)
         if maxIps is not None:
@@ -2117,17 +2594,84 @@ class Api:
             return {'ok': False,
                     'error': f'Nothing waiting in {folder}.'}
         self._settings['pinFolder'] = folder
-        # Nobody has named a port, so the default is a guess, and the setup
-        # sheet has no port field to correct it from. Happ listens on 10808
-        # and wants a password there; its HTTP port is 10809. Whichever port
-        # really carries a lookup is kept, where Settings shows it.
-        if (self._settings.get('pinRoute', 'system') == 'proxy'
-                and 'pinPort' not in self._settings):
-            found = pin.find_port()
-            if found:
-                self._settings['pinPort'] = found
+        self._choose_pin_route()
         save_settings(self._settings)
         return {'ok': True, **self.pinPlan()}
+
+    def _choose_pin_route(self):
+        """Settle how the setup's lookups go out, when nobody has chosen.
+
+        The setup sheet has no route or port control, so when the route was
+        never picked in Settings - or the last pick was this method's own -
+        it is found out here, every time: DNS-over-HTTPS straight out, else
+        whichever local proxy (v2rayN, Clash, Nekoray, Hiddify...) really
+        carries a lookup, else Windows' own proxy setting as before. Kept
+        where Settings shows it, marked as found rather than chosen, so a
+        later setup asks again instead of holding on to a proxy that has
+        since been closed.
+
+        A route somebody picked is theirs and is left alone; the only guess
+        made for it is the port, when they chose a proxy and never named
+        one. Happ listens on 10808 and wants a password there; its HTTP port
+        is 10809, and whichever port really carries a lookup is kept."""
+        chosen = ('pinRoute' in self._settings
+                  and not self._settings.get('pinRouteAuto'))
+        if chosen:
+            if (self._settings.get('pinRoute') == 'proxy'
+                    and 'pinPort' not in self._settings):
+                found = pin.find_port()
+                if found:
+                    self._settings['pinPort'] = found
+            return True
+        route, port = pin.auto_route(self._settings.get('pinPort')
+                                     or pin.DEFAULT_PORT)
+        self._settings['pinRoute'] = route or 'system'
+        self._settings['pinRouteAuto'] = True
+        if port:
+            self._settings['pinPort'] = port
+        _log_line('setup.log', 'lookups go '
+                  + (route or 'by the Windows proxy setting')
+                  + (f' (127.0.0.1:{port})' if port else ''))
+        return bool(route)
+
+    @staticmethod
+    def _provider_of_folder(folder):
+        """Which provider's download folder this is, or None."""
+        try:
+            here = os.path.normcase(os.path.abspath(folder or ''))
+            for name, mine in ((accounts.SURFSHARK, pin.source_dir()),
+                               (accounts.WINDSCRIBE, windscribe.CONFIG_DIR)):
+                if here == os.path.normcase(os.path.abspath(mine)):
+                    return name
+        except (TypeError, ValueError):
+            pass
+        return None
+
+    def setupDone(self, provider=None):
+        """A setup that got to the end: fetched and pinned. Stamped so it
+        can be said when, and written to setup.log."""
+        if provider not in accounts.PROVIDERS:
+            return {'ok': False}
+        done = self._settings.get('setupAt')
+        done = dict(done) if isinstance(done, dict) else {}
+        done[provider] = int(time.time())
+        self._settings['setupAt'] = done
+        save_settings(self._settings)
+        _log_line('setup.log', f'{provider}: finished')
+        return {'ok': True, 'at': done[provider]}
+
+    def logSetup(self, provider=None, why=None):
+        """A setup that did not finish, written down. The sheet shows one
+        sentence and then it is gone; without this a setup that fails once
+        and works on Try again leaves nothing to say which step it was. The
+        route in use goes with it - most of what decides whether a lookup
+        can work."""
+        _log_line('setup.log',
+                  f'{provider or "?"}: {str(why or "no reason given")[:600]} '
+                  f'[route={self._settings.get("pinRoute", "-")} '
+                  f'port={self._settings.get("pinPort", "-")} '
+                  f'auto={bool(self._settings.get("pinRouteAuto"))}]')
+        return {'ok': True}
 
     def choosePinFolder(self):
         """Where the files you downloaded are."""
@@ -2182,10 +2726,20 @@ class Api:
             # just written is invisible until the app is restarted. That is
             # what left Windscribe greyed out saying "none pinned" straight
             # after pinning it.
-            if isinstance(p, dict) and p.get('phase') == 'finished':
-                self._apply_sources()
-                self._sync_providers()
-            self._emit('Pin', p)
+            try:
+                if isinstance(p, dict) and p.get('phase') == 'finished':
+                    self._apply_sources()
+                    self._sync_providers()
+                    # A run that pinned a provider's own folder is that
+                    # provider set up, whichever screen started it.
+                    who = self._provider_of_folder(was)
+                    if who and p.get('written') and not p.get('error'):
+                        self.setupDone(who)
+            except Exception as e:
+                _log_line('setup.log', f'refreshing the server list after '
+                                       f'pinning failed: {e}')
+            finally:
+                self._emit('Pin', p)
 
         return self._pin.start(was, into, progress, **self._pin_choices())
 
@@ -2465,6 +3019,175 @@ class Api:
         return {'ok': True,
                 'exits': self._engine.exits(where, provider or via or None,
                                             city)}
+
+    # -- export for phones ----------------------------------------------
+
+    def _export_pool(self):
+        """Every pinned server of both providers, whatever the picker is
+        showing: a provider switched off in Accounts, a single folder chosen
+        as the source or the favourites view are about what this PC connects
+        through, not about what can be handed to a phone."""
+        folders = list(self._engine.sources())
+        for name in paths.SERVER_DIRS:
+            path = os.path.join(paths.DATA_DIR, name)
+            if os.path.isdir(path) and path not in folders:
+                folders.append(path)
+        return self._engine.scan(folders)
+
+    # -- multi connection ----------------------------------------------------
+
+    def _find_server(self, file):
+        """A config by its file name, out of every pinned folder. The scan is
+        kept for a few seconds: the Multi connection screen asks about each
+        row every second and a half, and fifteen hundred files read that
+        often would be most of what the app does."""
+        at, by_file = self._pool_cache
+        if time.time() - at > 10 or file not in by_file:
+            by_file = {s.file: s for s in self._export_pool()}
+            self._pool_cache = (time.time(), by_file)
+        return by_file.get(file)
+
+    def _multi_ports(self):
+        try:
+            return self._multi.ports()
+        except Exception:
+            return set()
+
+    @staticmethod
+    def _multi_refused(e):
+        return {'ok': False, 'error': str(e), 'field': getattr(e, 'field', None)}
+
+    def multiList(self):
+        """The servers to pick from (the same rows as the export screen) and
+        the list as it stands."""
+        got = self.exportList()
+        return {'ok': True, 'max': multi.MAX_SLOTS, 'rows': got['rows'],
+                'slots': self._multi.status(), 'mainPort': self._engine.port}
+
+    def multiStatus(self):
+        return {'ok': True, 'slots': self._multi.status(),
+                'mainPort': self._engine.port}
+
+    def multiAdd(self, file, port=None):
+        try:
+            slot = self._multi.add(file, port)
+        except multi.Refused as e:
+            return self._multi_refused(e)
+        return {'ok': True, 'slot': slot, 'slots': self._multi.status()}
+
+    def multiPort(self, old, new):
+        try:
+            port = self._multi.set_port(old, new)
+        except multi.Refused as e:
+            return self._multi_refused(e)
+        return {'ok': True, 'port': port, 'slots': self._multi.status()}
+
+    def multiRemove(self, port):
+        try:
+            self._multi.remove(port)
+        except multi.Refused as e:
+            return self._multi_refused(e)
+        return {'ok': True, 'slots': self._multi.status()}
+
+    def multiStart(self, port):
+        try:
+            self._multi.start(port)
+        except multi.Refused as e:
+            return {**self._multi_refused(e), 'slots': self._multi.status()}
+        return {'ok': True, 'slots': self._multi.status()}
+
+    def multiStop(self, port):
+        self._multi.stop(port)
+        return {'ok': True, 'slots': self._multi.status()}
+
+    def multiStopAll(self):
+        self._multi.stop_all()
+        return {'ok': True, 'slots': self._multi.status()}
+
+    def exportList(self):
+        """Every pinned server, for the export screen to tick from: the same
+        rows the picker's server list shows, one country at a time, with the
+        country put on each so the page can flag and name it. A config not
+        pinned to an address is left out - a phone given only the name would
+        look it up on a line that answers with the wrong address."""
+        pool = self._export_pool()
+        rows = []
+        for cc in sorted({s.country for s in pool}):
+            for r in self._engine.exits(cc, pool=pool):
+                if r.get('ip'):
+                    rows.append({**r, 'country': cc})
+        return {'ok': True, 'max': phoneexport.MAX_SERVERS, 'rows': rows}
+
+    def exportConfigs(self, files, name):
+        """Write the chosen servers (at most twelve) into one sing-box .json
+        for a phone, where Windows' own Save dialog says, under the name
+        given. See phoneexport.py for the file and the limit."""
+        try:
+            stem = phoneexport.clean_name(name)
+        except phoneexport.Invalid as e:
+            return {'ok': False, 'error': str(e), 'field': 'name'}
+        files = [f for f in dict.fromkeys(files or []) if isinstance(f, str)]
+        if not files:
+            return {'ok': False, 'error': 'Choose at least one server.'}
+        if len(files) > phoneexport.MAX_SERVERS:
+            return {'ok': False, 'error': f'At most {phoneexport.MAX_SERVERS} '
+                                          'servers in one file.'}
+        by_file = {s.file: s for s in self._export_pool()}
+        exits = []
+        for f in files:
+            s = by_file.get(f)
+            if s is None:
+                return {'ok': False, 'error': f'{f} is no longer in the list. '
+                                              'Open the screen again.'}
+            try:
+                ip, host = engine.px.read_config(s.path)
+            except SystemExit:
+                return {'ok': False, 'error': f'{f} could not be read.'}
+            if not host:
+                return {'ok': False, 'error': f'{f} has no server name to '
+                                              'check its certificate against.'}
+            try:
+                user, password = engine.Engine.read_auth(
+                    self._engine.auth_file_for(s))
+            except RuntimeError:
+                who = 'Windscribe' if s.provider == accounts.WINDSCRIBE else 'Surfshark'
+                return {'ok': False, 'error': f'There is no {who} account signed '
+                                              f'in to open {f} with.'}
+            exits.append({'ip': ip, 'name': host, 'user': user,
+                          'password': password})
+        config = phoneexport.build(exits)
+        try:
+            picked = self._window.create_file_dialog(
+                webview.SAVE_DIALOG,
+                directory=os.path.join(os.path.expanduser('~'), 'Downloads'),
+                save_filename=stem + '.json',
+                file_types=('sing-box config (*.json)',))
+        except Exception as e:
+            return {'ok': False, 'error': f'Could not open the Save dialog: {e}'}
+        if not picked:
+            return {'ok': False, 'cancelled': True}
+        path = picked if isinstance(picked, str) else picked[0]
+        if not path.lower().endswith('.json'):
+            path += '.json'
+        try:
+            phoneexport.write(path, config)
+        except OSError as e:
+            return {'ok': False, 'error': f'Could not write {path}: {e}'}
+        self._last_export = path
+        return {'ok': True, 'path': path, 'count': len(exits)}
+
+    def showExport(self):
+        """Show the file just written in its folder. Only that one: the page
+        never hands a path in."""
+        path = getattr(self, '_last_export', None)
+        if not path or not os.path.isfile(path):
+            return {'ok': False, 'error': 'The file is not there any more.'}
+        import subprocess
+        try:
+            subprocess.Popen(['explorer', '/select,', path])
+        except OSError as e:
+            return {'ok': False, 'error': str(e)}
+        return {'ok': True}
 
     # -- the ones worth keeping ------------------------------------------
 
@@ -2787,6 +3510,7 @@ class Api:
                             'label': spare.get('label') or spare.get('username') or '',
                             'provider': spare['provider']})
                 self._since = time.time()
+                self._holding = False
                 if isinstance(result, dict) and result.get('provider'):
                     self._mark_active(result['provider'], 'ok')
                 self._retray('on')
@@ -2814,16 +3538,30 @@ class Api:
                             f.write(tail)
                 except OSError:
                     pass
+                # A switch that found nothing to switch to. With the kill
+                # switch on, the line the old connection was holding stays
+                # held - that is the promise - and the page says so; off, or
+                # with nothing held, Windows goes back as it always did.
                 try:
-                    self._engine.disconnect(quiet=True)
+                    self._engine.disconnect(
+                        quiet=True, hold=self._engine.holding())
                 except Exception:
                     pass
+                blocked = held = locked = False
+                try:
+                    blocked = self._engine.blocked()
+                    held = self._engine.kill_holding()
+                    locked = self._engine.tun.locked()
+                except Exception:
+                    pass
+                self._holding = held
                 self._retray('off')
                 # The port goes with it: the one failure the page has to name
                 # a number in is the port being held by somebody else, and
                 # the page has no other way to know which port was tried.
                 self._emit('Failed', {'kind': kind, 'detail': str(e),
-                                      'port': self._engine.port})
+                                      'port': self._engine.port,
+                                      'blocked': blocked, 'locked': locked})
             finally:
                 self._busy = False
 
@@ -2860,14 +3598,23 @@ class Api:
             minutes = max(1, int((time.time() - self._since) / 60))
         self._since = None
         try:
+            # Never held: Disconnect is the one way out of the kill switch,
+            # and it puts the machine back whatever state it was in.
             self._engine.disconnect()
         except Exception as e:
             return {'ok': False, 'error': str(e)}
+        self._holding = False
         self._retray('off')
+        held = self._still_held()
+        if held:
+            return {'ok': False, 'error': held, 'held': True}
         # Straight away rather than on the next tick: the address just
         # changed back and the window is still showing the exit's.
         threading.Thread(target=self._look_up_self, daemon=True).start()
-        return {'ok': True, 'session': {'minutes': minutes}}
+        # With the lock on, Disconnect takes the connection down and the
+        # internet stays off: the page says that instead of "back to normal".
+        return {'ok': True, 'session': {'minutes': minutes},
+                'locked': self._engine.tun.locked()}
 
     def minimise(self):
         if self._window:
@@ -2884,11 +3631,15 @@ class Api:
         return bool(self._settings.get(key, WINDOW_DEFAULTS[key]))
 
     def _window_options(self):
-        return {key: self._window_option(key) for key in WINDOW_DEFAULTS}
+        out = {key: self._window_option(key) for key in WINDOW_DEFAULTS}
+        out['overlayOpacity'] = self._overlay_opacity()
+        return out
 
     def _set_window_option(self, key, on):
         self._settings[key] = bool(on)
         save_settings(self._settings)
+        if key == 'speedOverlay' and not on:
+            self._overlay_feed(None)
         self._apply_window()
         self._retray()
         # The same switches are in Settings - tell the page, so a flip from
@@ -2996,6 +3747,11 @@ def install_safety(api):
         if not api._settings.get('keepOnClose'):
             try:
                 api._engine.disconnect(quiet=True)
+            except Exception:
+                pass
+            # And the Multi connection workers with it, by the same rule.
+            try:
+                api._multi.stop_all()
             except Exception:
                 pass
         try:
@@ -3134,6 +3890,7 @@ class Tray:
             Menu.SEPARATOR,
             switch('lockWindow', 'Lock position'),
             switch('onTop', 'Always on top'),
+            switch('speedOverlay', 'Speed on screen'),
             Menu.SEPARATOR,
             Item('Quit', self._quit))
         self.icon = pystray.Icon(APP_NAME, self._image('off'),
@@ -3202,7 +3959,9 @@ class Tray:
         connect call takes: auto, "fr", "fr/par", "fr:windscribe", and
         "file:<config>" for one exit by name."""
         code = code or ''
-        if not code or code == 'auto':
+        if code == 'auto':
+            return 'Whichever answers first'
+        if not code:
             code = DEFAULT_PICK
         if code.startswith('file:'):
             base = os.path.basename(code[5:])
@@ -4501,7 +5260,33 @@ def main():
     )
     api._window = window
 
-    tray = Tray(api, on_quit=lambda: window.destroy())
+    # The speed over the top of the screen. Made now, hidden, so showing it
+    # later is a platform call and not a window being built mid-connection.
+    overlay = None
+    if not elsewhere:
+        try:
+            overlay = webview.create_window(
+                OVERLAY_TITLE, os.path.join(paths.UI_DIR, 'overlay.html'),
+                width=OVERLAY_SIZE[0], height=OVERLAY_SIZE[1],
+                # pywebview's own floor is 200 x 100, which would leave the
+                # one line of numbers floating in a tall dark box.
+                min_size=OVERLAY_SIZE, frameless=True, easy_drag=False,
+                on_top=True, focus=False, hidden=True, resizable=False,
+                shadow=False, text_select=False, zoomable=False,
+                background_color='#0b0d0c')
+        except Exception:
+            traceback.print_exc()
+    api._overlay = overlay
+
+    def quit_all():
+        if overlay is not None:
+            try:
+                overlay.destroy()
+            except Exception:
+                pass
+        window.destroy()
+
+    tray = Tray(api, on_quit=quit_all)
     api._tray = tray
     api._quit = tray._quit
 
@@ -4565,6 +5350,8 @@ def main():
                      lambda: threading.Thread(target=api._watch_self,
                                               daemon=True).start(),
                      lambda: threading.Thread(target=api._watch_traffic,
+                                              daemon=True).start(),
+                     lambda: threading.Thread(target=api._watch_drop,
                                               daemon=True).start()):
             try:
                 step()
@@ -4652,6 +5439,10 @@ def main():
             return False
 
         undo()
+        if overlay is not None:
+            # The last window open keeps the app running: the speed one
+            # goes with the main one.
+            threading.Thread(target=overlay.destroy, daemon=True).start()
         return True
 
     window.events.closing += closing

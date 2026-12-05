@@ -614,12 +614,45 @@ def test_via():
         shut.close()
 
 
+def test_share_password():
+    """Share on Wi-Fi: a device on the network gives the password, and is
+    never taken to this machine itself."""
+    import base64
+    check('the rule: 8 or more', px.lan_password_valid('1234567'), False)
+    check('the rule: printable ASCII', px.lan_password_valid('café-café'), False)
+    check('the rule: a good one', px.lan_password_valid('correct horse 42'), True)
+    was = px.LAN_PASSWORD
+    try:
+        px.LAN_PASSWORD = None
+        check('no password set lets nobody in', px.lan_password_ok('anything'), False)
+        px.LAN_PASSWORD = 'correct horse 42'
+        check('the right password', px.lan_password_ok('correct horse 42'), True)
+        check('the wrong password', px.lan_password_ok('correct horse 43'), False)
+        check('no password given', px.lan_password_ok(None), False)
+    finally:
+        px.LAN_PASSWORD = was
+    token = base64.b64encode(b'anyone:correct horse 42')
+    head = (b'GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n'
+            b'Proxy-Authorization: Basic ' + token + b'\r\n\r\n')
+    check('the password out of a Basic header', px.basic_password(head), 'correct horse 42')
+    check('no header, no password',
+          px.basic_password(b'GET / HTTP/1.1\r\nHost: x\r\n\r\n'), None)
+    own = {'192.168.1.5'}
+    for host, want in (('127.0.0.1', True), ('localhost', True), ('[::1]', True),
+                       ('169.254.1.1', True), ('0.0.0.0', True),
+                       ('192.168.1.5', True), ('192.168.1.6', False),
+                       ('example.com', False), ('', True)):
+        check(f'is {host or "(nothing)"} this machine',
+              px.target_is_this_machine(host, own=own), want)
+
+
+
 def main():
     for test in (test_keepalive, test_body, test_pipelining, test_connect,
                  test_connect_refused, test_connect_407, test_long_poll,
                  test_dead_exit,
                  test_chunked, test_socks5, test_socks5_refused, test_meter,
-                 test_ledger, test_via):
+                 test_ledger, test_via, test_share_password):
         test()
     print()
     if failed:

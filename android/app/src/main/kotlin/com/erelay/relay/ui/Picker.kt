@@ -93,6 +93,8 @@ class PickerModel(
     val onTestAll: () -> Unit = {},
     /** The picker opened: the moment a stale list gets a fresh quick test. */
     val onOpen: () -> Unit = {},
+    /** Back from the favourites to everything - the foot of that list. */
+    val onShowAll: () -> Unit = {},
 )
 
 /**
@@ -257,9 +259,6 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
         CompositionLocalProvider(LocalNarrow provides narrow) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-            if (q.isEmpty()) {
-                item(key = "auto") { AutoRow(m.picked == "auto") { m.onChoose("auto") } }
-            }
             item(key = "head") {
                 Heading(when {
                     q.isNotEmpty() -> "MATCHES"
@@ -284,9 +283,32 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
                 item(key = "head-untimed") { Heading("NOT TESTED YET", untimed.size) }
                 items(untimed, key = { it.code }, contentType = { "country" }) { c -> CountryItem(c, m, expanded) }
             }
+            // The way back out of the favourites. The source chip does switch
+            // it, but a list of two with nothing saying the rest is only
+            // hidden reads as a list of two.
+            if (m.source == "starred" && q.isEmpty()) {
+                item(key = "fav-foot") { FavouritesFoot(m.onShowAll) }
+            }
             item { Spacer(Modifier.height(24.dp)) }
         }
         }
+    }
+}
+
+@Composable
+private fun FavouritesFoot(onShowAll: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp)
+            .clip(shape)
+            .border(1.dp, Tone.control, shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Only your favorites are shown.", style = Type.small, modifier = Modifier.weight(1f))
+        Text("Show all locations", style = Type.strong.copy(fontSize = 13.sp, color = Tone.ok),
+            modifier = Modifier.press(shape = RoundedCornerShape(8.dp), onClick = onShowAll)
+                .padding(horizontal = 6.dp, vertical = 6.dp))
     }
 }
 
@@ -412,34 +434,6 @@ private fun SourceChip(name: String, onClick: () -> Unit) {
         Text(name, style = Type.small.copy(color = Tone.textMuted, fontWeight = FontWeight.W600),
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
         Icon(Glyph.chevDown, null, Modifier.padding(start = 4.dp).size(13.dp), tint = Tone.textOff)
-    }
-}
-
-/** Fastest available: the default, drawn as the one featured card. */
-@Composable
-private fun AutoRow(picked: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .press(shape = shape, sink = true, onClick = onClick)
-            .clip(shape)
-            .background(Tone.surface.copy(alpha = 0.72f))
-            .background(Brush.linearGradient(listOf(Tone.accent.copy(alpha = 0.16f), Tone.ok.copy(alpha = 0.06f))))
-            .border(if (picked) 1.5.dp else 1.dp, if (picked) Tone.ok.copy(alpha = 0.7f) else Tone.accent.copy(alpha = 0.25f), shape)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Tone.accent.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center) {
-            Icon(Glyph.sparkle, null, Modifier.size(20.dp), tint = Tone.accent)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Fastest available", style = Type.strong.copy(fontSize = 16.sp))
-            Text("Races every location, takes the first to answer", style = Type.small,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
     }
 }
 

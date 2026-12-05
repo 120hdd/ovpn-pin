@@ -1022,6 +1022,9 @@ class RelayVpnService : VpnService() {
     private fun stopTunnel() {
         watcher?.cancel()
         watcher = null
+        speedJob?.cancel()
+        speedJob = null
+        speedLine = ""
         stalled = false
         // A race in flight - the first one, or one replacing a stalled exit -
         // ends here rather than finishing on its own and opening something
@@ -1101,8 +1104,53 @@ class RelayVpnService : VpnService() {
             lastProgressAt = now
         }
         Log.i(TAG, text)
+        if (text.startsWith("connected")) startSpeed()
         notificationManager().notify(NOTIFICATION, notification(text))
         sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName))
+    }
+
+    // -- speed in the notification ----------------------------------------------
+    //
+    // Android's own count of this app's bytes, every two seconds. The core
+    // keeps no counter of its own, and does not need one: every socket the
+    // tunnel opens to its exit is this app's, so the app's traffic is the
+    // tunnel's (with the Wi-Fi share and multi connection ports in it too,
+    // which are carried the same way). TLS adds a few percent; nobody reads a
+    // speed to the percent.
+
+    @Volatile private var speedLine = ""
+    private var speedJob: Job? = null
+
+    private fun startSpeed() {
+        if (speedJob?.isActive == true) return
+        val uid = android.os.Process.myUid()
+        speedJob = scope.launch {
+            var rx = android.net.TrafficStats.getUidRxBytes(uid)
+            var tx = android.net.TrafficStats.getUidTxBytes(uid)
+            // UNSUPPORTED (-1) on a phone that does not count per app: no line.
+            if (rx < 0 || tx < 0) return@launch
+            var at = android.os.SystemClock.elapsedRealtime()
+            while (isActive) {
+                delay(2000)
+                val r = android.net.TrafficStats.getUidRxBytes(uid)
+                val t = android.net.TrafficStats.getUidTxBytes(uid)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val secs = ((now - at).coerceAtLeast(1)) / 1000.0
+                val line = "↓ ${rate((r - rx) / secs)}   ↑ ${rate((t - tx) / secs)}"
+                rx = r; tx = t; at = now
+                if (line != speedLine && status.startsWith("connected")) {
+                    speedLine = line
+                    notificationManager().notify(NOTIFICATION, notification(status))
+                }
+            }
+        }
+    }
+
+    /** Bytes a second, said the way a speed is: 0 B/s, 840 KB/s, 4.2 MB/s. */
+    private fun rate(bps: Double): String = when {
+        bps < 1024 -> "${bps.toInt().coerceAtLeast(0)} B/s"
+        bps < 1024 * 1024 -> "${(bps / 1024).toInt()} KB/s"
+        else -> String.format(java.util.Locale.US, "%.1f MB/s", bps / (1024 * 1024))
     }
 
     /**
@@ -1184,6 +1232,10 @@ class RelayVpnService : VpnService() {
             .setContentText(body)
             .setShowWhen(up)
             .setUsesChronometer(up)
+            // The speed beside the app's name in the header, where it does
+            // not push the place off the line under it.
+            .setSubText(if (up && speedLine.isNotEmpty()) speedLine else null)
+            .setOnlyAlertOnce(true)
             .setWhen(if (up) since * 1000 else System.currentTimeMillis())
             .setSmallIcon(R.drawable.ic_relay)
             .setContentIntent(open)

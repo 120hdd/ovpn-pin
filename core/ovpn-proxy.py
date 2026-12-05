@@ -1214,16 +1214,37 @@ class SplitRules:
         only    what is listed goes through the exit, the rest straight out
 
     Listed means: the program that opened the connection, a name or any
-    domain above it, or an address in a listed range. A name is matched as
-    a name and never looked up to compare its address - that would hand
-    every site anybody visits to this line's resolver.
+    domain above it, or an address in a listed range.
+
+    With the Iran switch on (`smart` in the file), a name the list does not
+    know is also looked up on this line - here, with no adapter up, that is
+    Windows' own resolver, the line's - and goes straight when the answer
+    is an Iranian address. That is how an Iranian site on a foreign CDN is
+    found: asked through the exit its answer is foreign, asked here it is
+    Iran's. It hands the names of sites visited to the line's resolver,
+    which the person chose knowingly; without the switch nothing is looked
+    up. Answers are kept for five minutes, a lookup that takes longer than
+    LOOKUP_WAIT goes through the exit, and Iran's filtering address
+    (10.10.34.x) is private, so it never counts.
     """
+
+    LOOKUP_WAIT = 1.5
+    KEEP = 300.0          # an answer, either way
+    KEEP_FAILED = 30.0    # no answer in time: asked again soon
+    KEEP_MAX = 4096
+    TRIP = 4              # timeouts in a row before the line is left alone
+    TRIP_FOR = 60.0
 
     def __init__(self, path=None):
         self.path = path
         self.stamp = None
         self.checked = 0.0
         self.lock = threading.Lock()
+        self.seen = collections.OrderedDict()   # name -> (iranian, until)
+        self.asking = {}                        # name -> its lookup in flight
+        self.pool = None
+        self.misses = 0                          # timeouts in a row
+        self.quiet_until = 0.0                   # the breaker, while tripped
         self._set({'mode': 'off'})
 
     def _set(self, data):
@@ -1237,6 +1258,22 @@ class SplitRules:
             spans.append((int(net.network_address), int(net.broadcast_address)))
         spans.sort()
         self.mode = mode if mode in ('bypass', 'only') else 'off'
+        self.smart = bool(data.get('smart')) and self.mode == 'bypass'
+        # New rules (and so, often, a new network): nothing the line said
+        # before is taken on trust.
+        self.seen.clear()
+        self.misses = 0
+        self.quiet_until = 0.0
+        iran = []
+        for text in data.get('iranNets') or ():
+            try:
+                net = ipaddress.IPv4Network(text, strict=False)
+            except ValueError:
+                continue
+            iran.append((int(net.network_address), int(net.broadcast_address)))
+        iran.sort()
+        self.iran_lo = [a for a, _ in iran]
+        self.iran_hi = [b for _, b in iran]
         self.names = frozenset(n.lower() for n in data.get('names') or ())
         self.apps = frozenset(a.lower() for a in data.get('apps') or ())
         self.lo = [a for a, _ in spans]
@@ -1289,12 +1326,92 @@ class SplitRules:
             host = host.partition('.')[2]
         return False
 
+    def _iranian(self, value):
+        try:
+            ip = ipaddress.IPv4Address(value)
+        except ValueError:
+            return False
+        if not ip.is_global:
+            return False
+        v = int(ip)
+        i = bisect.bisect_right(self.iran_lo, v)
+        return i > 0 and self.iran_hi[i - 1] >= v
+
+    def _remember(self, name, verdict, keep):
+        with self.lock:
+            self.seen[name] = (verdict, time.monotonic() + keep)
+            self.seen.move_to_end(name)
+            while len(self.seen) > self.KEEP_MAX:
+                self.seen.popitem(last=False)
+
+    def _line_says_iran(self, host):
+        """Whether this line's resolver answers `host` with an Iranian
+        address. One lookup per name however many connections ask at once;
+        an answer that comes after LOOKUP_WAIT is still kept for the next.
+        After TRIP timeouts in a row the line is not asked for TRIP_FOR
+        seconds, so a resolver that has gone quiet costs nothing."""
+        name = host.strip('[]').rstrip('.').lower()
+        if not name or not self.iran_lo:
+            return False
+        try:
+            ipaddress.ip_address(name)
+            return False                     # an address, judged by the list
+        except ValueError:
+            pass
+        now = time.monotonic()
+        with self.lock:
+            hit = self.seen.get(name)
+            if hit and hit[1] > now:
+                return hit[0]
+            if now < self.quiet_until:
+                return False
+            if self.pool is None:
+                self.pool = cf.ThreadPoolExecutor(
+                    max_workers=8, thread_name_prefix='line-dns')
+            future = self.asking.get(name)
+            fresh = future is None
+            if fresh:
+                future = self.pool.submit(
+                    socket.getaddrinfo, name, None, socket.AF_INET,
+                    socket.SOCK_STREAM)
+                self.asking[name] = future
+        if fresh:
+            # Outside the lock: a lookup already done runs its callback
+            # here, on this thread, and the callback takes the lock itself.
+            def landed(f, name=name):
+                with self.lock:
+                    self.asking.pop(name, None)
+                try:
+                    infos = f.result()
+                except Exception:
+                    self._remember(name, False, self.KEEP_FAILED)
+                    return
+                self._remember(name, any(self._iranian(i[4][0])
+                                         for i in infos), self.KEEP)
+            future.add_done_callback(landed)
+        try:
+            infos = future.result(timeout=self.LOOKUP_WAIT)
+        except cf.TimeoutError:
+            with self.lock:
+                self.misses += 1
+                if self.misses >= self.TRIP:
+                    self.quiet_until = time.monotonic() + self.TRIP_FOR
+                    self.misses = 0
+            return False
+        except (OSError, UnicodeError, ValueError):
+            return False
+        with self.lock:
+            self.misses = 0
+        return any(self._iranian(info[4][0]) for info in infos)
+
     def straight(self, host, app=None):
         self._fresh()
         if self.mode == 'off':
             return False
         listed = self.listed(host, app)
-        return listed if self.mode == 'bypass' else not listed
+        if self.mode == 'bypass':
+            return listed or (self.smart and self._line_says_iran(host or ''))
+        return not listed
 
 
 SPLIT = SplitRules()
@@ -1331,7 +1448,12 @@ def straight_to(host, port):
     # exit for it must not mean reaching the services this machine keeps on
     # 127.0.0.1 - a database, a dev server, Relay's own window - that were
     # only ever meant for whoever is sitting at it.
-    if getattr(_CALLER, 'lan', False) and _reaches_this_machine(host):
+    # Link-local and this PC's own LAN addresses count as well (see "who may
+    # use it"): a service listening on the Wi-Fi address is this machine's
+    # just as much as one on 127.0.0.1.
+    if getattr(_CALLER, 'lan', False) and (
+            _reaches_this_machine(host)
+            or target_is_this_machine(host, resolve=True)):
         raise OSError('that is this machine, and you are not on it')
     sock = socket.create_connection((host, int(port)), timeout=15)
     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -1837,12 +1959,13 @@ def recv_exactly(sock, n):
     return buf
 
 
-def socks_target(client):
+def socks_target(client, need_password=False):
     """The SOCKS5 greeting and request, as far as the address being asked for.
 
-    No authentication is offered or wanted: this listens on the loopback, and
-    a password between a program and a proxy on the same machine protects
-    nothing that the machine itself does not already.
+    No authentication is offered or wanted on the loopback: a password
+    between a program and a proxy on the same machine protects nothing that
+    the machine itself does not already. A client from the Wi-Fi
+    (`need_password`) is another matter - see "who may use it".
 
     A name stays a name. Whatever the client sends goes into the CONNECT
     untouched and the exit resolves it - which is what the socks5h form of
@@ -1853,8 +1976,25 @@ def socks_target(client):
     ver, nmethods = struct.unpack('!BB', recv_exactly(client, 2))
     if ver != 5:
         raise OSError(f'not SOCKS5 (version byte {ver:#04x})')
-    recv_exactly(client, nmethods)
-    client.sendall(b'\x05\x00')
+    methods = recv_exactly(client, nmethods)
+    if need_password:
+        # Shared on the Wi-Fi: username/password (RFC 1929) or nothing. A
+        # client that offers only "no authentication" is told no method is
+        # acceptable, which is how SOCKS5 says "this one needs a password".
+        if 2 not in methods:
+            client.sendall(b'\x05\xff')
+            raise PermissionError('a shared client offered no password')
+        client.sendall(b'\x05\x02')
+        ver, ulen = struct.unpack('!BB', recv_exactly(client, 2))
+        recv_exactly(client, ulen)
+        plen = recv_exactly(client, 1)[0]
+        given = recv_exactly(client, plen).decode('utf-8', 'replace')
+        if ver != 1 or not lan_password_ok(given):
+            client.sendall(b'\x01\x01')
+            raise PermissionError('a shared client gave the wrong password')
+        client.sendall(b'\x01\x00')
+    else:
+        client.sendall(b'\x05\x00')
 
     ver, cmd, _, atyp = struct.unpack('!BBBB', recv_exactly(client, 4))
     if ver != 5:
@@ -1962,8 +2102,9 @@ def serve_socks(client, exit_, quiet, note):
     TCP intact, which is one long-lived connection instead of a request per
     message - and the exit still only ever sees a CONNECT.
     """
+    shared = bool(getattr(_CALLER, 'lan', False))
     try:
-        host, port = socks_target(client)
+        host, port = socks_target(client, need_password=shared)
     except (OSError, ValueError, UnicodeError) as e:
         log('FAIL', f'socks5 handshake: {e}')
         if not quiet:
@@ -1972,6 +2113,11 @@ def serve_socks(client, exit_, quiet, note):
         return
 
     target = f'{host}:{port}'
+    if shared and target_is_this_machine(host):
+        log('SHARE', f'refused socks5 {target}: that is this machine')
+        socks_refuse(client, 2)
+        client.close()
+        return
     note.going_to(target)
 
     if SPLIT.straight(host, note.app):
@@ -2022,10 +2168,38 @@ def serve_http(client, exit_, quiet, first, note):
         return
     verb = head.split(b'\r\n', 1)[0].decode('latin-1', 'replace').split(' ')[0].upper()
 
+    shared = bool(getattr(_CALLER, 'lan', False))
+    if shared and not lan_password_ok(basic_password(head)):
+        # 407 with a challenge is what makes a phone's proxy screen ask for
+        # the password it has not been given - or say it was the wrong one.
+        log('SHARE', f'asked {verb} for the share password')
+        try:
+            client.sendall(b'HTTP/1.1 407 Proxy Authentication Required\r\n'
+                           b'Proxy-Authenticate: Basic realm="'
+                           + LAN_REALM.encode() + b'"\r\n'
+                           b'Connection: close\r\nContent-Length: 0\r\n\r\n')
+        except OSError:
+            pass
+        client.close()
+        return
+
     if verb == 'CONNECT':
-        target = head.split(b'\r\n', 1)[0].decode('latin-1', 'replace').split(' ')[1]
-        note.going_to(target)
+        try:
+            target = head.split(b'\r\n', 1)[0].decode('latin-1', 'replace').split(' ')[1]
+        except IndexError:
+            client.close()
+            return
         host, port = split_target(target, 443)
+        if shared and target_is_this_machine(host):
+            log('SHARE', f'refused CONNECT {target}: that is this machine')
+            try:
+                client.sendall(b'HTTP/1.1 403 Forbidden\r\n'
+                               b'Connection: close\r\nContent-Length: 0\r\n\r\n')
+            except OSError:
+                pass
+            client.close()
+            return
+        note.going_to(target)
         if SPLIT.straight(host, note.app):
             serve_straight(client, note, host, port, quiet, target,
                            b'HTTP/1.1 200 Connection established\r\n\r\n',
@@ -2092,6 +2266,15 @@ def serve_http(client, exit_, quiet, first, note):
         return
 
     host, port = split_target(head_host(head), 80)
+    if shared and target_is_this_machine(host):
+        log('SHARE', f'refused {verb} {host}: that is this machine')
+        try:
+            client.sendall(b'HTTP/1.1 403 Forbidden\r\n'
+                           b'Connection: close\r\nContent-Length: 0\r\n\r\n')
+        except OSError:
+            pass
+        client.close()
+        return
     if host and SPLIT.straight(host, note.app):
         note.going_to(host)
         serve_straight(client, note, host, port, quiet, f'{verb} {host}',
@@ -3093,32 +3276,282 @@ def pick_live(folder, auth, jobs, timeout, bind=None, limit=140):
 # is a thing other people find and use - on a hotel's or a university's Wi-Fi,
 # in particular, where "same network" means hundreds of strangers and the
 # bandwidth is somebody's Surfshark account. So the second line of defence,
-# behind the firewall rule the window adds, is here: a client whose address
-# is not loopback, private, link-local or carrier-grade NAT is closed on
-# before a byte is read. Those are the ranges a home or office LAN is made
-# of (and a phone's hotspot, and Tailscale, which lives in 100.64/10);
-# nothing on the public internet is in them.
+# behind the firewall rule the window adds, is here, in three parts.
+#
+#   Who. A client is let in only from inside the subnet of one of this
+#   machine's own network adapters, and only where that subnet is one of the
+#   private ranges - the Wi-Fi the phone and this PC actually share. Not
+#   "any private address": 10/8 is also what a corporate WAN or the far side
+#   of a VPN is made of. And no longer carrier-grade NAT (100.64/10) or
+#   link-local (169.254/16): the first is a provider's network or a mesh VPN
+#   full of other people's machines, the second is what an adapter gives
+#   itself when there is no network at all, and neither is a LAN somebody
+#   chose to share with.
+#
+#   Whether they know the password. Sharing cannot be turned on without one
+#   (the window asks for it, and main() refuses to listen beyond the loopback
+#   with none). HTTP clients send it as Proxy-Authorization: Basic, SOCKS5
+#   clients through username/password authentication (RFC 1929). The user
+#   name is not checked - phones' proxy screens disagree about whether it may
+#   be empty - only the password is.
+#
+#   Where to. A shared client is not at this keyboard, so it may not use the
+#   proxy to reach this machine: loopback, link-local, the unspecified address
+#   and this PC's own addresses are refused as targets, whether named
+#   literally or, on the path that goes around the exit, by what a name
+#   resolves to.
+#
+# The loopback is always allowed and never asked for a password: it is this
+# machine, and the window itself checks the connection through it.
 
-LAN_ALLOWED = tuple(ipaddress.ip_network(n) for n in (
-    '127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16',
-    '100.64.0.0/10', '169.254.0.0/16'))
+LAN_PRIVATE = tuple(ipaddress.ip_network(n) for n in (
+    '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+LOOPBACK_NET = ipaddress.ip_network('127.0.0.0/8')
+
+# The password a shared proxy asks for, from the environment rather than the
+# command line: a command line is printed by `stop`, listed by the process
+# table and copied into logs, and an environment block is none of those.
+LAN_PASSWORD_ENV = 'OVPN_LAN_PASSWORD'
+LAN_PASSWORD = None
+LAN_REALM = 'Relay'
+
+# How long a reading of this machine's adapters is trusted. A laptop moves
+# between networks; a phone on the new one should not be refused for long.
+_SUBNETS = {'at': 0.0, 'nets': ()}
+SUBNETS_FRESH = 30.0
 
 
-def client_allowed(addr):
-    """Whether a connection from that address may use a shared proxy.
-
-    Anything that does not parse is refused, and an IPv4 address that arrived
-    wrapped in IPv6 (::ffff:192.168.1.5, which a dual-stack socket reports) is
-    unwrapped first - otherwise the check would turn away every phone on a
-    machine that happened to listen both ways.
-    """
+def _parse_ip(addr):
+    """An address as ipaddress has it, IPv4-in-IPv6 unwrapped, or None."""
     try:
         ip = ipaddress.ip_address(str(addr).split('%')[0])
     except ValueError:
-        return False
+        return None
     if getattr(ip, 'ipv4_mapped', None):
         ip = ip.ipv4_mapped
-    return any(ip in net for net in LAN_ALLOWED if ip.version == net.version)
+    return ip
+
+
+def _windows_subnets():
+    """(address, prefix) for every IPv4 unicast address Windows has, from
+    GetAdaptersAddresses - the one place the prefix length is kept."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SOCKADDR(ctypes.Structure):
+        # Bytes, not c_char: a c_char array reads as a string that ends at
+        # the first NUL, and an address with a zero in it (10.0.0.5, or the
+        # port bytes in front of it) came back short.
+        _fields_ = [('family', ctypes.c_ushort), ('data', ctypes.c_ubyte * 14)]
+
+    class SOCKET_ADDRESS(ctypes.Structure):
+        _fields_ = [('lpSockaddr', ctypes.POINTER(SOCKADDR)),
+                    ('iSockaddrLength', ctypes.c_int)]
+
+    class UNICAST(ctypes.Structure):
+        pass
+    UNICAST._fields_ = [
+        ('Length', wintypes.ULONG), ('Flags', wintypes.DWORD),
+        ('Next', ctypes.POINTER(UNICAST)), ('Address', SOCKET_ADDRESS),
+        ('PrefixOrigin', ctypes.c_int), ('SuffixOrigin', ctypes.c_int),
+        ('DadState', ctypes.c_int), ('ValidLifetime', wintypes.ULONG),
+        ('PreferredLifetime', wintypes.ULONG),
+        ('LeaseLifetime', wintypes.ULONG),
+        ('OnLinkPrefixLength', ctypes.c_ubyte)]
+
+    class ADAPTER(ctypes.Structure):
+        pass
+    ADAPTER._fields_ = [
+        ('Length', wintypes.ULONG), ('IfIndex', wintypes.DWORD),
+        ('Next', ctypes.POINTER(ADAPTER)), ('AdapterName', ctypes.c_char_p),
+        ('FirstUnicastAddress', ctypes.POINTER(UNICAST))]
+
+    size = wintypes.ULONG(16 * 1024)
+    get = ctypes.windll.iphlpapi.GetAdaptersAddresses
+    for _ in range(3):
+        buf = ctypes.create_string_buffer(size.value)
+        # AF_INET, and skip the anycast/multicast/DNS lists nobody reads here.
+        got = get(2, 0x2 | 0x4 | 0x8, None, buf, ctypes.byref(size))
+        if got == 0:
+            break
+        if got != 111:                       # ERROR_BUFFER_OVERFLOW
+            return []
+    else:
+        return []
+    out = []
+    node = ctypes.cast(buf, ctypes.POINTER(ADAPTER))
+    while node:
+        uni = node.contents.FirstUnicastAddress
+        while uni:
+            sa = uni.contents.Address.lpSockaddr
+            if sa and sa.contents.family == 2:
+                raw = bytes(sa.contents.data)[2:6]
+                out.append((socket.inet_ntoa(raw),
+                            int(uni.contents.OnLinkPrefixLength)))
+            uni = uni.contents.Next
+        node = node.contents.Next
+    return out
+
+
+def _posix_subnets():
+    """The same, on Linux, by asking each interface for its netmask."""
+    import fcntl
+    out = []
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for _, name in socket.if_nameindex():
+            req = struct.pack('256s', name.encode()[:15])
+            try:
+                addr = fcntl.ioctl(probe.fileno(), 0x8915, req)[20:24]
+                mask = fcntl.ioctl(probe.fileno(), 0x891b, req)[20:24]
+            except OSError:
+                continue
+            prefix = bin(int.from_bytes(mask, 'big')).count('1')
+            out.append((socket.inet_ntoa(addr), prefix))
+    finally:
+        probe.close()
+    return out
+
+
+def own_addresses():
+    """This machine's IPv4 addresses, however they can be learnt."""
+    found = set()
+    try:
+        for a, _ in local_subnets(raw=True):
+            found.add(a)
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None,
+                                       socket.AF_INET):
+            found.add(info[4][0])
+    except OSError:
+        pass
+    return found
+
+
+def local_subnets(raw=False, fresh=False):
+    """The private networks this machine's adapters sit on - the only places
+    a shared client may come from. `raw` gives every (address, prefix) seen,
+    before the private-range filter. Read again every SUBNETS_FRESH seconds."""
+    now = time.time()
+    if not raw and not fresh and now - _SUBNETS['at'] < SUBNETS_FRESH:
+        return _SUBNETS['nets']
+    try:
+        pairs = _windows_subnets() if os.name == 'nt' else _posix_subnets()
+    except Exception:
+        pairs = []
+    if raw:
+        return pairs
+    nets = []
+    for addr, prefix in pairs:
+        try:
+            net = ipaddress.ip_network(f'{addr}/{prefix}', strict=False)
+        except ValueError:
+            continue
+        # A /0 or /1 "subnet" is a misreading or a VPN's catch-all, never a
+        # Wi-Fi; nothing wider than a /8 is let through.
+        if net.prefixlen < 8:
+            continue
+        if any(net.subnet_of(p) for p in LAN_PRIVATE) and net not in nets:
+            nets.append(net)
+    _SUBNETS.update(at=now, nets=tuple(nets))
+    return _SUBNETS['nets']
+
+
+def client_allowed(addr, subnets=None):
+    """Whether a connection from that address may use a shared proxy.
+
+    The loopback always may. Anything else has to be inside one of the
+    private subnets this machine's own adapters are on (`subnets`, read from
+    the system when not given). Anything that does not parse is refused, and
+    an IPv4 address that arrived wrapped in IPv6 (::ffff:192.168.1.5, which a
+    dual-stack socket reports) is unwrapped first.
+    """
+    ip = _parse_ip(addr)
+    if ip is None or ip.version != 4:
+        return False
+    if ip in LOOPBACK_NET:
+        return True
+    nets = local_subnets() if subnets is None else subnets
+    if not any(ip in n for n in nets) and subnets is None:
+        # The adapters may have changed since they were last read - a laptop
+        # that has just joined a different Wi-Fi. Asked once more, now.
+        nets = local_subnets(fresh=True)
+    return any(ip in n for n in nets)
+
+
+def target_is_this_machine(host, resolve=False, own=None):
+    """Whether a shared client is asking to be taken to this PC itself:
+    loopback, link-local, unspecified or one of this machine's addresses.
+
+    By literal always, and - with `resolve`, for the path that goes around
+    the exit on this machine's own line - by what the name resolves to.
+    Through the exit a name is resolved over there, where it cannot reach
+    here, so only the literal and the obvious names are checked for it.
+    """
+    host = str(host or '').strip().strip('[]').rstrip('.').lower()
+    if not host:
+        return True
+    if host == 'localhost' or host.endswith('.localhost'):
+        return True
+    own = own_addresses() if own is None else set(own)
+
+    def bad(ip):
+        return (ip.is_loopback or ip.is_link_local or ip.is_unspecified
+                or ip.is_multicast or str(ip) in own)
+
+    ip = _parse_ip(host)
+    if ip is not None:
+        return bad(ip)
+    if not resolve:
+        return False
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    for info in infos:
+        ip = _parse_ip(info[4][0])
+        if ip is not None and bad(ip):
+            return True
+    return False
+
+
+def lan_password_valid(text):
+    """The rule a share password has to meet - the window's rule too
+    (engine.lan_password_ok), and the phone's (Go and Android): 8 to 128
+    characters of printable ASCII, 0x20-0x7E. ASCII so that a password set
+    on one device can be typed into any other's proxy screen."""
+    return (isinstance(text, str) and 8 <= len(text) <= 128
+            and all(0x20 <= ord(c) <= 0x7e for c in text))
+
+
+def lan_password_ok(given):
+    """Constant-time, and never true when no password is set."""
+    import hmac
+    want = LAN_PASSWORD
+    if not want or given is None:
+        return False
+    return hmac.compare_digest(str(given).encode('utf-8'),
+                               want.encode('utf-8'))
+
+
+def basic_password(head):
+    """The password half of a Proxy-Authorization: Basic header, or None."""
+    for line in head.split(b'\r\n')[1:]:
+        name, _, value = line.partition(b':')
+        if name.strip().lower() != b'proxy-authorization':
+            continue
+        kind, _, token = value.strip().partition(b' ')
+        if kind.lower() != b'basic':
+            return None
+        try:
+            pair = base64.b64decode(token.strip(), validate=True).decode(
+                'utf-8', 'replace')
+        except (ValueError, TypeError):
+            return None
+        return pair.partition(':')[2]
+    return None
 
 
 def is_loopback_host(host):
@@ -3193,6 +3626,18 @@ def clear_clients(port):
 
 
 def serve(listen_host, listen_port, exit_, quiet):
+    global LAN_PASSWORD
+    # Before anything binds. A proxy open to the network with no password
+    # would be the open proxy "who may use it" exists to prevent, so it does
+    # not start at all - whatever asked for it, the window or a terminal.
+    if not is_loopback_host(listen_host):
+        LAN_PASSWORD = os.environ.get(LAN_PASSWORD_ENV) or None
+        if not lan_password_valid(LAN_PASSWORD):
+            LAN_PASSWORD = None
+            die(f'will not listen on {listen_host} without a password',
+                f'Sharing beyond this machine needs a password of 8 to 128 '
+                f'printable ASCII characters in ${LAN_PASSWORD_ENV}. Devices then '
+                'give it as the proxy password.')
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     # Not on Windows. There SO_REUSEADDR does not mean "reuse the port I just
     # stopped listening on" - it means "bind it even though someone else is
@@ -3259,7 +3704,9 @@ def serve(listen_host, listen_port, exit_, quiet):
     # port 80 - and the only way to tell it not to is to offer it SOCKS5.
     print(f'  {C["head"]}In Telegram, choose SOCKS5 rather than HTTP{C["off"]}')
     print(f'      {C["bold"]}{listen_host}{C["off"]}   port '
-          f'{C["bold"]}{listen_port}{C["off"]}   no username, no password')
+          f'{C["bold"]}{listen_port}{C["off"]}   '
+          + ('any username, the share password' if LAN_PASSWORD
+             else 'no username, no password'))
     print(f'      {C["dim"]}Same port. On HTTP it sends a request per message;'
           f'{C["off"]}')
     print(f'      {C["dim"]}on SOCKS5 it keeps one connection and is quicker.'
@@ -3296,7 +3743,8 @@ def serve(listen_host, listen_port, exit_, quiet):
     shared = not is_loopback_host(listen_host)
     if shared:
         log('SHARE', f'open to the local network on {listen_host}:{listen_port}'
-                     ' - private, link-local and CGNAT clients only')
+                     ' - clients on this PC\'s own private subnets only, '
+                     'with the share password')
     try:
         while True:
             try:
@@ -3316,8 +3764,8 @@ def serve(listen_host, listen_port, exit_, quiet):
                     # scanner retrying forever should not fill the log.
                     if who[0] not in _REFUSED_SAID and len(_REFUSED_SAID) < 64:
                         _REFUSED_SAID.add(who[0])
-                        log('SHARE', f'refused {who[0]}: not a local-network '
-                                     'address')
+                        log('SHARE', f'refused {who[0]}: not on a private '
+                                     'subnet this PC is on')
                     try:
                         client.close()
                     except OSError:

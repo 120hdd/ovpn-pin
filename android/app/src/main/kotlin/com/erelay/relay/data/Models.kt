@@ -138,6 +138,15 @@ data class Exit(
     val why: String,
 )
 
+/** One pinned server and the country it is in: a row of the export and multi connection screens. */
+data class PoolServer(val country: String, val countryName: String, val exit: Exit)
+
+/** Multi connection: one server on one port of the phone's own loopback. */
+data class MultiSlot(val port: Int, val file: String)
+
+/** How one Multi connection port stands: `off`, `on` or `failed`, and who is using it. */
+data class MultiLive(val state: String = "off", val clients: Int = 0, val error: String = "")
+
 /** One row of what the log sheet lists: a destination, and who went there. */
 data class HostRow(
     val host: String,

@@ -55,6 +55,7 @@ happens here, once, and the phone is on its own afterwards.
 """
 
 import argparse
+import collections
 import datetime
 import glob
 import importlib.util
@@ -129,7 +130,13 @@ def exit_name(filename, from_comment):
 
 
 def answers(ip, name, user, password, bind, timeout=8):
-    """Whether that address will take these credentials right now.
+    """How long that address took to answer, or why it did not.
+
+    (seconds, None) when it took the credentials, (None, reason) when it did
+    not. The reason is kept rather than thrown away: this used to return a
+    bare None for every failure, which made a run whose 120 addresses all
+    refused read exactly like a run pointed at an empty folder - both ended
+    in one sentence, and the sentence blamed the paths.
 
     ovpn-proxy's own can_connect, which stops at the 200 and fetches nothing.
     Worth having because the two ways an address fails here are invisible in
@@ -141,12 +148,18 @@ def answers(ip, name, user, password, bind, timeout=8):
     this line and eight answer in under a second, and the folder ordering
     cannot tell you which is which because it sorts by how fast the *tunnel*
     was, a different question about a different port.
+
+    A third reason is the caller's own --bind. A source address the route to
+    the exit cannot carry fails the same way on every config in the folder,
+    which is the one shape the reasons make obvious and a bare None hid
+    completely.
     """
     try:
-        return px.can_connect(px.Exit(ip, 443, name, user, password, bind),
+        took = px.can_connect(px.Exit(ip, 443, name, user, password, bind),
                               timeout)
-    except Exception:
-        return None
+    except Exception as e:
+        return None, str(e) or type(e).__name__
+    return took, None
 
 
 def gather(paths, limit, check=None, every_address=False):
@@ -169,6 +182,7 @@ def gather(paths, limit, check=None, every_address=False):
     Without it, nothing here touches the network.
     """
     seen, out, read = set(), [], 0
+    refused = collections.Counter()
     for path in paths:
         read += 1
         ip, from_comment = px.read_config(path)
@@ -180,8 +194,14 @@ def gather(paths, limit, check=None, every_address=False):
         if key in seen:
             continue
         if check is not None:
-            took = answers(ip, name, *check)
-            if took is None:
+            took, why = answers(ip, name, *check)
+            if why is not None:
+                # Said per address rather than swallowed. Nothing else in the
+                # run can tell an address filtered on this line from one that
+                # refused the account, and both leave the phone with a node
+                # that never connects.
+                refused[why] += 1
+                print(f'    {name:<30}{ip:<17}{why}')
                 continue        # another address for this exit may still do
             print(f'    {name:<30}{ip:<17}{took:.2f}s')
         seen.add(key)
@@ -193,7 +213,24 @@ def gather(paths, limit, check=None, every_address=False):
         if limit and len(out) >= limit:
             break
     if not out:
-        px.die('none of those paths held a pinned config')
+        if not refused:
+            # No check ran, so nothing here can have been refused: the paths
+            # are what held nothing, and saying so is the whole story.
+            px.die('none of those paths held a pinned config')
+        # Every address failed, which is a different fault from every path
+        # failing and needs a different thing done about it. The tally is what
+        # tells them apart: one reason repeated is the line or the --bind, a
+        # spread of reasons is the exits themselves.
+        px.die(f'none of the {read} configs read answered',
+               '\n'.join(f'{n:>5}  {why}' for why, n in refused.most_common())
+               + '\n'
+               'The paths held pinned configs and the pins were read; it is\n'
+               'the addresses that did not take them. One reason repeated\n'
+               'across all of them is the line rather than the exits - a\n'
+               '--bind the route cannot carry fails this way on every one.\n'
+               'Left out, the checks leave by the default route. Without\n'
+               '--check at all, no address is asked and the file is written\n'
+               'from the pins as they are.')
     return out, read
 
 

@@ -54,6 +54,12 @@ fun OrbStage(
     still: Boolean = false, onTap: (() -> Unit)? = null, onHold: (() -> Unit)? = null,
     /** Colours other than the state's own: the resting set on screens before a connection exists. */
     toneOverride: com.erelay.relay.ui.theme.StateTone? = null,
+    /**
+     * The route globe round the orb, on the home screen: drawn instead of
+     * the two orbit rings, its far side under the sphere and its near side
+     * over it. Null elsewhere, where the rings stay.
+     */
+    globe: GlobeState? = null,
 ) {
     val tone = toneOverride ?: toneOf(mode)
     val accent by animateColorAsState(tone.accent, tween(460), label = "accent")
@@ -110,8 +116,19 @@ fun OrbStage(
             val ha = if (halo < 0.5f) halo / 0.5f * 0.3f else (1 - halo) / 0.5f * 0.3f
             drawCircle(accent.copy(alpha = ha), radius = 72.5f * unit * hs, style = Stroke(1f * unit))
 
-            ring(190f * unit, 184f * unit, -12f, if (still) 210f else outer.value, 1f, accent, beadBrush, flow, unit)
-            ring(163f * unit, 170f * unit, 0f, if (still) 40f else inner.value, 0.62f, accent, beadBrush, flow, unit)
+            if (globe == null) {
+                ring(190f * unit, 184f * unit, -12f, if (still) 210f else outer.value, 1f, accent, beadBrush, flow, unit)
+                ring(163f * unit, 170f * unit, 0f, if (still) 40f else inner.value, 0.62f, accent, beadBrush, flow, unit)
+            }
+        }
+
+        val light = com.erelay.relay.ui.theme.Tone.light
+        val ink = if (light) Color(0xFF465450) else Color(0xFFB0BEBA)
+        val me = if (light) Color(0xFF1E2826) else Color(0xFFEBF5F1)
+        val tick = if (globe != null) globeClock(globe, still, paused) else null
+        if (globe != null) {
+            globe.setMode(mode)
+            RouteGlobe(globe, tick!!, front = false, accent, ink, me, Modifier.fillMaxSize())
         }
 
         val colors = remember(mode, com.erelay.relay.ui.theme.Tone.signal, toneOverride) {
@@ -130,6 +147,8 @@ fun OrbStage(
                 v.paused = paused
             },
         )
+
+        if (globe != null) RouteGlobe(globe, tick!!, front = true, accent, ink, me, Modifier.fillMaxSize())
 
         // The sphere is a button too: the same press as Connect, on the body
         // itself rather than the whole stage, so a thumb resting on the empty

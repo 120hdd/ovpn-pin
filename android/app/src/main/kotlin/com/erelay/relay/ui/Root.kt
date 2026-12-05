@@ -236,6 +236,7 @@ fun Root(core: RelayCore) {
                 tunnelReady = tunnel.ready, picked = picked,
                 pickLabel = nameOfPick(picked, names, countries.associate { it.code to it.cities }),
                 countries = countries.size,
+                known = countries.mapTo(HashSet()) { it.code.substringBefore('/').lowercase() },
                 serverCount = serverCount, loaded = loaded, hasCredentials = hasCredentials,
                 deadCount = dead.dead, hint = hint, hintBad = hintBad, feel = feel,
             ),
@@ -277,6 +278,7 @@ fun Root(core: RelayCore) {
                 onSources = { over2 = Over2.SOURCES },
                 onTestAll = { core.quickTest().let { if (!it.ok) Toast.makeText(context, it.text, Toast.LENGTH_SHORT).show() } },
                 onOpen = { if (core.quickDue()) core.quickTest() },
+                onShowAll = { scope.launch { core.setSource("all") } },
             ),
             onClose = { over = Over.NONE },
         )

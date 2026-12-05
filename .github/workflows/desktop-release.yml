@@ -86,6 +86,10 @@ jobs:
             'app/pin-test.py',
             'app/sweep-test.py',
             'app/tun-test.py',
+            'app/hold-test.py',
+            'app/updates-test.py',
+            'app/phoneexport-test.py',
+            'app/multi-test.py',
             'app/split-test.py',
             'app/connect-test.py',
             'core/ovpn-proxy-test.py'

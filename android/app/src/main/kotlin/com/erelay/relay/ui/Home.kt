@@ -95,6 +95,8 @@ data class HomeState(
     val hint: String,
     val hintBad: Boolean,
     val feel: com.erelay.relay.data.Feel = com.erelay.relay.data.Feel(),
+    /** Every country on offer, by code: the nodes the route globe lights. */
+    val known: Set<String> = emptySet(),
 ) {
     /** Whether the chosen way out has what it needs to start. */
     val canStart get() = if (way == Way.PROVIDER) hasCredentials && serverCount > 0 else tunnelReady
@@ -257,6 +259,17 @@ private fun Stage(s: HomeState, orbPaused: Boolean, onAct: () -> Unit, onReconne
                     autoSize = FitText(Type.eyebrow.fontSize, floor = 8.dp))
             }
             val tappable = s.feel.orbTap && (mode == Mode.BUSY || mode == Mode.ON || s.canStart)
+            // The route globe: from where this phone is to where it goes out -
+            // where the traffic actually comes out once it does, else where
+            // it is meant to.
+            val globe = com.erelay.relay.orb.rememberGlobe()
+            val exitCode = (if (mode == Mode.ON) s.seen?.country else null)
+                ?: s.picked.removePrefix("file:").take(2).lowercase().takeIf { it.length == 2 && it.all(Char::isLetter) }
+                ?: ""
+            androidx.compose.runtime.SideEffect {
+                globe.route(s.realIp?.country ?: "ir", exitCode, s.known)
+                globe.feed(s.traffic.downRate, s.traffic.upRate)
+            }
             Box(Modifier.size(shown), contentAlignment = Alignment.Center) {
                 OrbStage(mode, paceOf(s.traffic), orbPaused,
                     Modifier
@@ -268,7 +281,8 @@ private fun Stage(s: HomeState, orbPaused: Boolean, onAct: () -> Unit, onReconne
                         },
                     size = full,
                     still = !s.feel.orbMotion, onTap = if (tappable) onAct else null,
-                    onHold = if (tappable && mode == Mode.ON) onReconnect else null)
+                    onHold = if (tappable && mode == Mode.ON) onReconnect else null,
+                    globe = globe)
             }
         }
     }

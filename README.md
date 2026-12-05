@@ -65,6 +65,12 @@ If **Pin** is disabled, check that **From** contains `.ovpn` files and, when usi
 3. Click **Connect**. When connected, the **Seen as** address should appear.
 4. Click **Disconnect** when finished.
 
+**Kill switch.** *Block internet if the connection drops* is on by default (**Settings → Connection**). If the connection drops, nothing goes out on your normal line until you reconnect or press **Disconnect**. In Tunnel mode, if `sing-box.exe` itself stops (a crash, or an antivirus removing it), Windows Firewall takes over and blocks the internet for everything except Relay, until Relay reconnects, you press **Disconnect**, or Relay is opened again. Lifting that block needs administrator approval (one UAC prompt).
+
+**Internet only through Relay (the lock).** Off by default; it is under the kill switch. With it on, this PC is kept offline whenever Relay is not connected: from Windows starting until you connect, after **Disconnect**, and after Relay is quit or crashes. Opening Relay does not lift it. There are two ways out: connect, or turn the lock off. Turning it on or off needs administrator approval (one UAC prompt each time), and turning it off puts your firewall settings back as they were.
+
+**Iranian sites straight out.** In **Settings → Split tunnelling**, the Iran switch sends Iranian destinations on your normal line and everything else through the exit. A name the list does not know is also looked up on your line, and goes straight when it answers with an Iranian address, unless your DNS is one of the Iranian proxy-DNS services (Shecan, 403, Begzar, Electro, Radar), whose answers say nothing about where a site really is.
+
 Relay keeps account data and settings in `%LOCALAPPDATA%\Relay`. You can move the extracted app folder later without moving those settings.
 
 ### If it does not connect
@@ -72,6 +78,39 @@ Relay keeps account data and settings in `%LOCALAPPDATA%\Relay`. You can move th
 - Check the account in **Settings → Accounts**. Surfshark needs its service credentials.
 - If the server list is empty, fetch the provider's configs in **Accounts**, then pin them in **Settings → Servers** as described above.
 - If Windows still points to a proxy after an unexpected shutdown, open Relay again and disconnect; it restores the previous system proxy setting.
+
+### If the internet stays blocked after Relay is gone
+
+Opening Relay again lifts the kill switch's firewall block. It does not lift the lock (*Internet only through Relay*): for that, turn the lock off in **Settings**, and do it before removing Relay. If Relay is no longer on this computer, lift either one by hand: open PowerShell **as administrator** and run the two blocks below. The first removes Relay's own filters and says how many it found (none is fine); if one cannot be removed it stops and says so, which usually means this PowerShell is not running as administrator. The second puts Windows Firewall back.
+
+```powershell
+$wfp = Add-Type -PassThru -Namespace RelayManual -Name Wfp -MemberDefinition @'
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmEngineOpen0(IntPtr server, uint authn, IntPtr identity, IntPtr session, out IntPtr engine);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmFilterDeleteByKey0(IntPtr engine, ref Guid key);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmEngineClose0(IntPtr engine);
+'@
+$engine = [IntPtr]::Zero
+if ($wfp::FwpmEngineOpen0([IntPtr]::Zero, [uint32]::MaxValue, [IntPtr]::Zero, [IntPtr]::Zero, [ref]$engine) -ne 0) { throw 'Could not open the Windows filtering engine.' }
+$removed = 0
+$stuck = 0
+foreach ($i in 0..63) {
+    [Guid]$key = '6d0a1c5e-3b7f-4e52-b0{0:x2}-0052656c6179' -f $i
+    $code = $wfp::FwpmFilterDeleteByKey0($engine, [ref]$key)
+    if ($code -eq 0) { $removed++ } elseif ($code -ne 2150760451 -and $code -ne 2150760456) { $stuck++ }
+}
+[void]$wfp::FwpmEngineClose0($engine)
+if ($stuck) { throw "$stuck of Relay's filters could not be removed. Is this PowerShell running as administrator?" }
+Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Relay\Hold' -Recurse -ErrorAction SilentlyContinue
+"Removed $removed of Relay's filters."
+```
+
+```powershell
+Set-NetFirewallProfile -Profile Domain,Private,Public -DefaultOutboundAction NotConfigured
+Remove-NetFirewallRule -Group 'Relay kill switch' -ErrorAction SilentlyContinue
+Remove-Item 'HKLM:\SOFTWARE\Relay\KillSwitch' -Recurse -ErrorAction SilentlyContinue
+```
+
+(Relay saves your previous firewall setting under that registry key and normally puts it back exactly; `NotConfigured` is the Windows default. The lock is a value in the same key, so removing the key turns the lock off as well. If this PC blocked outbound traffic by default before Relay, set that again in your firewall manager afterwards.)
 
 For the Windows PowerShell tools, see [windows/README.md](windows/README.md). For app build and advanced settings, see [app/README.md](app/README.md).
 

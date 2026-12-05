@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Relay speed</title>
+<!-- The speed on screen: a click-through strip at the top of the screen
+     while a connection is up (main.py, _overlay_feed). It never takes the
+     focus and has nothing to press, so it is two numbers and nothing else:
+     down first, because that is the one people watch, up beside it quieter.
+     Fed by window.onTraffic with the same reading the home's meter gets. -->
+<style>
+  @font-face {
+    font-family: 'IBM Plex Mono Relay';
+    src: url('fonts/IBMPlexMono-500.woff2') format('woff2');
+    font-weight: 500;
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono Relay';
+    src: url('fonts/IBMPlexMono-400.woff2') format('woff2');
+    font-weight: 400;
+  }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #0b0d0c; color: #e9f2ec;
+    -webkit-user-select: none; user-select: none; cursor: default;
+  }
+  body {
+    display: flex; align-items: center; gap: 14px;
+    padding: 0 14px 0 12px; box-sizing: border-box;
+    font: 500 12.5px/1 'IBM Plex Mono Relay', 'Cascadia Mono', Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    /* A hairline of the connection's colour along the bottom, the only
+       colour in the strip: it says "through Relay" without a word. */
+    box-shadow: inset 0 -1px 0 rgba(79, 220, 188, 0.55);
+  }
+  .live {
+    flex: none; width: 6px; height: 6px; border-radius: 50%;
+    background: #4fdcbc;
+    animation: breathe 2.4s ease-in-out infinite;
+  }
+  @keyframes breathe { 50% { opacity: 0.35; } }
+  .rate { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  .rate svg { width: 9px; height: 9px; align-self: center; }
+  .rate--down svg { color: #4fdcbc; }
+  .rate--up { margin-left: auto; color: #8a968f; font-weight: 400; }
+  .rate--up svg { color: #8a968f; }
+  .rate b { font-weight: inherit; min-width: 5ch; text-align: right; }
+  .rate small { font-size: 10.5px; color: #7d8983; }
+  @media (prefers-reduced-motion: reduce) { .live { animation: none; } }
+</style>
+</head>
+<body>
+  <i class="live" aria-hidden="true"></i>
+  <span class="rate rate--down" title="Download">
+    <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1v7M2 5.5 5 8.5 8 5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <b id="down">0</b><small id="downUnit">KB/s</small>
+  </span>
+  <span class="rate rate--up" title="Upload">
+    <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 9V2M2 4.5 5 1.5 8 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <b id="up">0</b><small id="upUnit">KB/s</small>
+  </span>
+<script>
+  // Bytes a second as a number and a unit, never more than four figures.
+  function rate(n) {
+    n = Math.max(0, Number(n) || 0);
+    if (n >= 1e9) return [(n / 1e9).toFixed(2), 'GB/s'];
+    if (n >= 1e6) return [(n / 1e6).toFixed(n >= 1e8 ? 0 : 1), 'MB/s'];
+    return [(n / 1e3).toFixed(n >= 1e5 ? 0 : 1), 'KB/s'];
+  }
+  // The reading arrives once a second; easing between readings keeps the
+  // numbers from stepping, the same way the home's meter does.
+  const shown = { down: 0, up: 0 };
+  const want = { down: 0, up: 0 };
+  function paint() {
+    for (const k of ['down', 'up']) {
+      shown[k] += (want[k] - shown[k]) * 0.25;
+      const [v, u] = rate(shown[k]);
+      document.getElementById(k).textContent = v;
+      document.getElementById(k + 'Unit').textContent = u;
+    }
+    requestAnimationFrame(paint);
+  }
+  window.onTraffic = (t) => {
+    if (!t || !t.live) return;
+    want.down = t.downRate || 0;
+    want.up = t.upRate || 0;
+  };
+  requestAnimationFrame(paint);
+</script>
+</body>
+</html>

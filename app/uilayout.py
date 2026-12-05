@@ -534,13 +534,19 @@ def run(window, only=None, verbose=False):
     # The page has to have finished booting, or the first scene measures a
     # window that is still empty and calls it clean.
     time.sleep(2.5)
+    # This copy's window, by caption AND process. The caption alone is also
+    # the caption of a built Relay the person has open, and matching on it
+    # photographed their live window for every scene - with their real
+    # address in it - while the audit measured this one.
+    title = getattr(window, 'title', None) or 'Relay'
     try:
         import ctypes
         import vdesk
         # Not on another desktop: forward there takes the person with it.
         if not vdesk.wanted():
-            handle = ctypes.windll.user32.FindWindowW(None, 'Relay')
-            ctypes.windll.user32.SetForegroundWindow(handle)
+            handle = uishot.find_window(title, os.getpid())
+            if handle:
+                ctypes.windll.user32.SetForegroundWindow(handle)
             time.sleep(0.4)
     except Exception:
         pass
@@ -550,7 +556,7 @@ def run(window, only=None, verbose=False):
         it costs a millisecond and it survives the page being reloaded."""
         p.w.evaluate_js(auditor + ';null')
         got = p.w.evaluate_js('window.__audit({})') or {}
-        got['shot'] = uishot.shot(name, OUT)
+        got['shot'] = uishot.shot(name, OUT, title, os.getpid())
         report[name] = got
         return got
 

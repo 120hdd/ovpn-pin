@@ -340,6 +340,22 @@ VIRTUAL_ADAPTERS = re.compile(
     r'npcap|openvpn|tunnel|vpn|isatap|teredo', re.I)
 
 
+# And a password, which the firewall cannot give. "From the local subnet"
+# is everyone on a cafe's Wi-Fi, so sharing cannot be turned on without one:
+# devices give it as the proxy password (HTTP) or the SOCKS5 password, and
+# the worker refuses anything else (core/ovpn-proxy.py, "who may use it") -
+# it will not even start listening beyond the loopback without one.
+LAN_PASSWORD_MIN = 8
+LAN_PASSWORD_MAX = 128
+
+
+def lan_password_ok(text):
+    """8 to 128 characters of printable ASCII (0x20-0x7E), so a password
+    set here can be typed into any phone's proxy screen. The worker's own
+    rule, so the two cannot disagree about a password."""
+    return px.lan_password_valid(text)
+
+
 def firewall_rule_name(port):
     return FIREWALL_RULE.format(port=int(port))
 
@@ -662,7 +678,8 @@ class Engine:
 
     def __init__(self, sysproxy, folder=None, auth_file=None,
                  set_system_proxy=True, port=None, route_with='proxy',
-                 split_settings=None, lan_share=False):
+                 split_settings=None, lan_share=False, kill_switch=True,
+                 lan_password=None):
         self.sysproxy = sysproxy
         self.folder = folder or paths.servers_dir()
         # Every folder worth looking in, the primary one first. A list rather
@@ -707,10 +724,25 @@ class Engine:
         # set this machine as its HTTP proxy. Off, the port is reachable
         # from this machine alone, which is what it always was.
         self.lan_share = bool(lan_share)
+        # What devices on the Wi-Fi give as the proxy password. Handed to
+        # the worker in its environment, never on its command line, which
+        # `stop` prints and the process table lists.
+        self.lan_password = lan_password or None
         # A proxy of the person's own to reach the exits through, as
         # (host, port), or None to dial them straight. Set by the window from
         # the upstream-proxy settings; see the via property.
         self._via = None
+        # "Block internet if the connection drops". On, the machine stays
+        # pointed at the worker's port - the proxy setting or the adapter -
+        # through a switch to another exit and after the worker dies, so
+        # nothing leaks out on the bare line in between; only Disconnect, or
+        # quitting, puts it back. See disconnect(hold=) and blocked().
+        self.kill_switch = kill_switch is not False
+        # Whether a worker is meant to be up: set when a connect succeeds,
+        # cleared the moment a disconnect starts. A worker that is gone while
+        # this is set went without being asked - which is what the window's
+        # watcher looks for.
+        self.expected_up = False
         self.tun = tun.Tun(px.alive)
         self.child = None
         self.exit_info = None
@@ -768,9 +800,11 @@ class Engine:
             out[s.provider] = out.get(s.provider, 0) + 1
         return out
 
-    def scan(self):
+    def scan(self, folders=None):
+        """Every config in the folders read (or in `folders`, for a caller
+        that needs more than what is on offer - the phone export)."""
         out, seen = [], set()
-        for folder in self.sources():
+        for folder in (folders if folders is not None else self.sources()):
             try:
                 names = os.listdir(folder)
             except OSError:
@@ -1232,7 +1266,7 @@ class Engine:
         name = place_of(server, note)
         return city_key(name), name
 
-    def exits(self, country, provider=None, city=None):
+    def exits(self, country, provider=None, city=None, pool=None):
         """Every individual exit in one country, with what is known about it.
 
         The list has always been countries, because ninety-one endpoints is
@@ -1244,7 +1278,7 @@ class Engine:
         found = self.fresh_reach()
         notes = windscribe.meta()
         out = []
-        for s in self.shown():
+        for s in (self.shown() if pool is None else pool):
             if s.country != country:
                 continue
             if provider and s.provider != provider:
@@ -1895,11 +1929,22 @@ class Engine:
         argv = paths.worker_argv(ip, host, self.port,
                                  auth_file or self.auth_file,
                                  listen=self.listen_host(), via=self.via)
+        env = dict(os.environ)
+        env.pop(px.LAN_PASSWORD_ENV, None)
+        if self.lan_share:
+            if not lan_password_ok(self.lan_password):
+                # The window never gets here - sharing cannot be turned on
+                # without a password - but the worker would refuse anyway,
+                # and this says why in words rather than in its log.
+                raise RuntimeError('Share on Wi-Fi needs a password of 8 or '
+                                   'more characters')
+            env[px.LAN_PASSWORD_ENV] = self.lan_password
         flags = 0x08 | 0x200 if os.name == 'nt' else 0   # DETACHED, NEW_GROUP
         with open(out_path, 'w', encoding='utf-8') as out:
             return subprocess.Popen(
                 argv, stdin=subprocess.DEVNULL, stdout=out,
-                stderr=subprocess.STDOUT, creationflags=flags), out_path
+                stderr=subprocess.STDOUT, creationflags=flags,
+                env=env), out_path
 
     def _wait_listening(self, child, out_path, seconds=20):
         for _ in range(seconds * 4):
@@ -1934,10 +1979,57 @@ class Engine:
             raise RuntimeError(f'port-taken: {said[:600]}')
         raise RuntimeError(f'did-not-start: {said[-400:]}')
 
+    def holding(self):
+        """Whether a switch should keep the machine pointed at the port while
+        the worker behind it is replaced: the kill switch is on, and the
+        machine is pointed at us now."""
+        # The firewall's hold counts: it is the kill switch still at work
+        # after the adapter went, and lifting it before the next worker is
+        # up would put the seconds in between on the bare line. The lock's
+        # hold does not: it is there whether or not anything was connected,
+        # and no switch lifts it.
+        return bool(self.kill_switch
+                    and (self.engaged() or self.tun.held_by_kill_switch()))
+
+    def engaged(self):
+        """Whether Windows is pointed at this port, either way."""
+        try:
+            return bool(self.tun.engaged_for(self.port)
+                        or self.sysproxy.engaged_for(self.port))
+        except Exception:
+            return False
+
+    def blocked(self):
+        """The kill switch at work: Windows pointed at a port with no worker
+        behind it, on purpose, so nothing goes out until a reconnect or a
+        Disconnect. What the window shows instead of "Disconnected"."""
+        if self.running():
+            return False
+        return bool((self.kill_switch and self.engaged())
+                    or self.tun.held_by_firewall())
+
+    def kill_holding(self):
+        """What a drop finds: whether the kill switch is keeping the line
+        held, so the window says Blocked and leaves things as they are -
+        or not, and the machine is put back the way Disconnect would.
+
+        With the kill switch off, the lock's hold does not count: it is
+        there whatever happened to the connection, so the drop is still
+        tidied up and the lock goes on holding by itself."""
+        if self.running():
+            return False
+        if self.kill_switch:
+            return bool(self.engaged() or self.tun.held_by_firewall())
+        return bool(self.tun.held_by_kill_switch())
+
     def connect(self, country, progress, provider=None, only=None,
                 city=None):
         with self.lock:
-            self.disconnect(quiet=True)
+            # A switch from one exit to another. With the kill switch on, the
+            # machine stays pointed at the port while the old worker goes and
+            # the new one is found, so the seconds in between fail rather
+            # than leaving on the bare line.
+            self.disconnect(quiet=True, hold=self.holding())
 
             took, server, ip, host = self.find_exit(
                 country, progress, provider=provider, only=only,
@@ -1956,6 +2048,7 @@ class Engine:
                               'city': server.city, 'provider': server.provider,
                               'answered': round(took, 2),
                               'pid': child.pid, 'since': time.time()}
+            self.expected_up = True
             # Deliberately NOT verified here. The connection is live the
             # moment the machine is pointed at a listening proxy; asking a
             # website to confirm it is a second network round trip, and
@@ -1964,14 +2057,20 @@ class Engine:
             # afterwards and fills the address in when it arrives.
             return self.status()
 
-    def disconnect(self, quiet=False):
+    def disconnect(self, quiet=False, hold=False):
         """The machine goes back first, then the proxy stops.
 
         That order matters and is the only one that is safe: stopping the
         proxy while the machine still points at it leaves every request
         failing for as long as the restore takes, and if anything goes wrong
         in between, it leaves it failing for good.
+
+        Unless failing is the point. With `hold` - a switch to another exit
+        with the kill switch on - the machine is left pointed at the port
+        and only the worker stops, so what is in flight fails until the next
+        worker answers there. Disconnect, quitting and recovery never pass it.
         """
+        self.expected_up = False
         # Only put Windows back if Windows is currently pointed at *us*.
         #
         # Two copies of this app share a data folder, and so share the file
@@ -1981,7 +2080,8 @@ class Engine:
         # off the first copy's connection, which is somebody's actual VPN.
         # Ours to put back means ours to have changed. The adapter is held to
         # the same rule.
-        self.release()
+        if not hold:
+            self.release()
         rec = px.read_state(self.port)
         if rec:
             try:
@@ -2043,6 +2143,14 @@ class Engine:
         adapter = self.set_system_proxy and self.route_with == 'tun'
         self.hand_split(adapter)
         if not self.set_system_proxy:
+            # Windows left alone - which means put back: not on a port the
+            # connection before this one held, nor under its adapter.
+            if self.sysproxy.stashed():
+                self.sysproxy.restore()
+            if self.tun.running() and not self.tun.engaged_for(self.port):
+                self.tun.stop()
+            if self.tun.held_by_firewall():
+                self.tun.release_firewall()
             return
         if adapter:
             if progress:
@@ -2050,14 +2158,39 @@ class Engine:
             # The person's own proxy, when the exit is reached through it,
             # carries the tunnel as much as gost does.
             carrier = program_on(self.via[1]) if self.via else None
-            self.tun.start(self.port, keep=[keep] if keep else [],
-                           watch=watch, own=[sys.executable],
-                           carriers=[carrier] if carrier else [],
-                           split_rules=split.rules(self.split))
+            want = dict(keep=[keep] if keep else [], own=[sys.executable],
+                        carriers=[carrier] if carrier else [],
+                        split_rules=split.rules(self.split))
+            # The adapter that held the line through a switch is kept as it
+            # is, when it is the adapter this connection would have started
+            # anyway: taking it down to bring the same one up again would be
+            # a gap on the bare line and a second UAC prompt. It is told the
+            # new worker to watch instead. The new exit's address is not in
+            # its route exclusions, and does not need to be - the worker's
+            # connection to it is left out by process, as this app's are.
+            if (self.kill_switch and self.tun.engaged_for(self.port)
+                    and self.tun.same_config(self.port, **want)):
+                self.tun.rewatch(watch)
+                self.tun.set_hold(True)
+                return
+            self.tun.start(self.port, watch=watch, hold=self.kill_switch,
+                           **want)
+            if self.sysproxy.stashed():
+                self.sysproxy.restore()
         else:
             if progress:
                 progress({'phase': 'routing'})
             self.sysproxy.engage('127.0.0.1', self.port)
+            # A firewall hold from an adapter that died (tun.KILL_PS) let this
+            # worker out - it is one of the programs it allows - but nothing
+            # else. With the proxy setting carrying traffic again it has done
+            # its job; no adapter is coming to lift it, so it is lifted here.
+            if self.tun.held_by_firewall():
+                self.tun.release_firewall()
+            # And an adapter still up for another port would go on carrying
+            # the whole machine there.
+            if self.tun.running() and not self.tun.engaged_for(self.port):
+                self.tun.stop()
 
     def hand_split(self, adapter=None):
         """Give the split rules to whichever is deciding: the worker, by its
@@ -2067,7 +2200,8 @@ class Engine:
         """
         if adapter is None:
             adapter = self.set_system_proxy and self.route_with == 'tun'
-        split.write_worker_file(None if adapter else self.split)
+        split.write_worker_file(None if adapter else self.split,
+                                resolver=None if adapter else tun.line_dns())
 
     def release(self):
         """Take Windows off the worker, whichever way it was put on - and
@@ -2076,6 +2210,11 @@ class Engine:
             self.tun.stop()
         if self.sysproxy.engaged_for(self.port):
             self.sysproxy.restore()
+        # And the kill switch's firewall hold, left when sing-box went by
+        # itself (tun.KILL_PS). Disconnect and quitting are the "let go" it
+        # waits for; one UAC prompt from an unelevated window.
+        if self.tun.held_by_firewall():
+            self.tun.release_firewall()
         # Whatever still reaches the worker now - a program pointed at the
         # port by hand - is the worker's to decide again.
         self.hand_split(adapter=False)
@@ -2145,19 +2284,28 @@ class Engine:
                        if held.get('pid') else
                        ', and it is not ours. Pick another port.'))
 
-            self.disconnect(quiet=True)
+            # Held through the move with the kill switch on: the old port
+            # stays the machine's until the new one is engaged in its place.
+            held = self.holding()
+            self.disconnect(quiet=True, hold=held)
+            old = self.port
             self.port = port
             child, out_path = self._spawn(info['ip'], info['host'])
             self._wait_listening(child, out_path)
             self.child = child
+            if held and self.tun.engaged_for(old):
+                # An adapter carrying traffic to the old port is no use on
+                # the new one; _engage brings up the right one.
+                self.tun.stop()
             self._engage(keep=info.get('ip'), watch=child.pid)
             # Everything already known about this exit survives the move -
             # the country, how fast it answered, and the address Cloudflare
             # confirmed. Only the process is new.
             self.exit_info = {**info, 'pid': child.pid}
+            self.expected_up = True
             return {'moved': True, 'busy': False, **self.status()}
 
-    def set_lan_share(self, on):
+    def set_lan_share(self, on, force=False):
         """Offer the connection to the other devices on the Wi-Fi, or stop.
 
         Applied now for the same reason set_port is: a switch that says
@@ -2171,6 +2319,9 @@ class Engine:
         Returns what the window needs: 'now' when a running worker was
         restarted, 'next' when there was nothing up and it will simply bind
         the new address when it starts.
+
+        `force` restarts a worker that is already sharing: it holds the old
+        password in its environment, so a new password needs a new worker.
         """
         on = bool(on)
         with self.lock:
@@ -2186,11 +2337,11 @@ class Engine:
             # under the old setting, and the two can disagree.
             wide = rec.get('host') not in (paths.LOOPBACK_HOST, 'localhost')
             self.lan_share = on
-            if wide == on:
+            if wide == on and not force:
                 return {'applied': 'now', 'moved': False}
 
             info = self.exit_info or {'ip': rec['ip'], 'host': rec['name']}
-            self.disconnect(quiet=True)
+            self.disconnect(quiet=True, hold=self.holding())
             # A Windscribe exit opens with its own credential; the one that
             # was raced for decides, as it did the first time.
             auth = (windscribe.AUTH_FILE
@@ -2202,6 +2353,7 @@ class Engine:
             self._engage(keep=None if info.get('tunnel') else info.get('ip'),
                          watch=child.pid)
             self.exit_info = {**info, 'pid': child.pid}
+            self.expected_up = True
             return {'applied': 'now', 'moved': True}
 
     def lan_clients(self):
@@ -2362,6 +2514,15 @@ class Engine:
                'systemProxy': self.set_system_proxy,
                'routeWith': self.route_with,
                'tun': adapter,
+               # Pointed at a port nobody answers, on purpose (kill switch).
+               # Or held by the firewall, once the adapter itself is gone.
+               'blocked': bool(not rec and ((self.kill_switch and engaged)
+                                            or self.tun.held_by_firewall())),
+               # "Internet only through Relay" is on: the firewall's hold
+               # is the resting state, and only a connection or turning the
+               # lock off gets anything out.
+               'locked': self.tun.locked(),
+               'killSwitch': self.kill_switch,
                'owed_restore': bool(self.sysproxy.stashed())}
         if rec:
             out['exit'] = {'ip': rec['ip'], 'host': rec['name'],

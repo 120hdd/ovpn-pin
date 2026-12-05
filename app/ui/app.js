@@ -281,6 +281,7 @@ function countryName(code) {
 }
 
 function nameOf(code) {
+  if (code === 'auto') return 'Whichever answers first';
   // A named exit says the country and the host it was pinned from. The
   // filename carries both - "at-vie.ws.at-007.totallyacdn.com_1.2.3.4.ovpn" -
   // which is why it can be read back without the exits list to hand.
@@ -310,7 +311,8 @@ function render() {
   const act = $('act');
   const visualState = state.mode === 'fail' ? 'fail'
     : (state.mode === 'off' && state.ended ? 'ended' : state.mode);
-  act.dataset.mode = state.mode === 'fail' ? 'off' : state.mode;
+  act.dataset.mode = state.blocked && state.mode !== 'busy' && state.mode !== 'on'
+    ? 'held' : state.mode === 'fail' ? 'off' : state.mode;
   // Owned here rather than switched off once in boot(). Adding an account is
   // a repaint and not a restart, so a button disabled at boot stayed disabled
   // for the rest of the session no matter what was signed in afterwards.
@@ -357,9 +359,14 @@ function render() {
     ? state.countries.find((x) => x.code === state.live.code) : null;
   // Nothing chosen yet: the card says so, and Connect opens the list.
   // Its flag even when the place is not in the list on offer right now.
-  const named = state.picked ? (c || (where ? { code: where } : null)) : live;
-  $('pickLabel').textContent = state.picked ? nameOf(state.picked)
-    : (live ? live.name : 'Choose a location');
+  // "Whichever answers first" has no place of its own until it connects;
+  // then the card names, and flies the flag of, the country that answered.
+  const auto = state.picked === 'auto';
+  const named = auto ? live
+    : state.picked ? (c || (where ? { code: where } : null)) : live;
+  $('pickLabel').textContent = auto ? (live ? live.name : nameOf('auto'))
+    : state.picked ? nameOf(state.picked)
+      : (live ? live.name : 'Choose a location');
   $('pickFlag').style.backgroundImage = named ? flagUrl(named.code) : '';
   freshen($('pickFlag'), named ? named.code : '');
   freshen($('pickLabel'), $('pickLabel').textContent);
@@ -368,6 +375,10 @@ function render() {
   const shown = state.mode === 'on' && state.live && state.live.code
     ? state.live.code : (c ? c.code : '');
   $('wash').style.backgroundImage = shown ? flagUrl(shown) : '';
+  // The route globe round the orb: from where this PC is to where it goes.
+  if (window.netRing) {
+    window.netRing.route(state.realCc || 'ir', shown, state.countries.map((x) => x.code));
+  }
   freshen($('wash'), shown);
 }
 
@@ -417,6 +428,23 @@ function openPicker() {
   requestAnimationFrame(sample);
 }
 
+/* The way back out of the favourites, at the foot of that list. The line
+   above the list does switch it, but it reads as a heading: a list of two
+   with nothing saying the rest is only hidden looks like a list of two. */
+function favouritesFoot() {
+  const foot = document.createElement('div');
+  foot.className = 'favfoot';
+  const say = document.createElement('span');
+  say.textContent = 'Only your favorites are shown.';
+  const all = document.createElement('button');
+  all.type = 'button';
+  all.className = 'favfoot__all';
+  all.textContent = 'Show all locations';
+  all.addEventListener('click', () => useSource('all'));
+  foot.append(say, all);
+  return foot;
+}
+
 function drawList(query) {
   const list = $('list');
   const q = (query || '').trim();
@@ -445,15 +473,8 @@ function drawList(query) {
   const wasAt = list.scrollTop;
   list.replaceChildren();
 
-  // What the list is and how many, as the first line of it - the phone's
-  // "FASTEST FIRST 72". The count keeps its id: it is what the drive reads.
-  const head = document.createElement('p');
-  head.className = 'listsplit listsplit--top' + (q ? ' is-search' : '');
-  head.textContent = q ? 'Matches ' : (state.sortBy === 'load' ? 'Emptiest first ' : 'A–Z ');
-  const tally = document.createElement('b');
-  tally.id = 'listCount';
-  head.append(tally);
-  list.append(head);
+  // How many is on the line above the list (#listCount, beside the pool's
+  // name), as it was before the redesign.
   paintTotals();
 
   let found = sortCountries(
@@ -467,6 +488,11 @@ function drawList(query) {
     found = found.slice().sort((a, b) => pos(a) - pos(b));
   }
   const untimedAt = -1;
+  /* The sign columns, worked out once for the whole list and from every
+     country in it rather than from the ones a search left on screen - a
+     column that appears and disappears as you type is worse than one that
+     is sometimes empty. */
+  const tagCols = tagColumns();
   if (!found.length) {
     $('listCount').textContent = '0';
     const e = document.createElement('p');
@@ -475,6 +501,7 @@ function drawList(query) {
       : inFavourites() ? 'No favorites yet. Tap the heart on a place in All.'
         : 'No servers here yet.';
     list.append(e);
+    if (inFavourites()) list.append(favouritesFoot());
     return;
   }
 
@@ -561,6 +588,7 @@ function drawList(query) {
 
   const build = (c, via, heads) => {
     const code = via ? `${c.code}:${via}` : c.code;
+    let tagsFor = null;
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'row' + (state.picked === code ? ' is-picked' : '')
@@ -571,9 +599,10 @@ function drawList(query) {
     // quarter of the row tinted the colour of a flag is a decoration that
     // reads as a state - and with a time, a load and a verdict now on the
     // same line, the line needs the room more than it needs the picture.
-    // The flag as cloth on the card's left edge, fading out to the right.
+    // A round flag at the start of the row (the look from before the
+    // redesign, which drew it as cloth across the card's left edge).
     const chip = document.createElement('span');
-    chip.className = via ? 'flag flag--dot' : 'cloth';
+    chip.className = via ? 'flag flag--dot' : 'flag';
     if (!via) chip.style.setProperty('--flag', flagUrl(c.code));
     row.append(chip);
 
@@ -648,31 +677,41 @@ function drawList(query) {
         lead.textContent = turned ? 'Account refused' : 'Blocked here';
         meta.append(lead);
       }
-      // "11 servers" breaks before the number, never inside it.
-      const rest = [places, `${c.count} server${c.count === 1 ? '' : 's'}`]
-        .filter(Boolean).map((s) => s.replace(/ /g, '\u00a0')).join(' \u00b7 ');
-      // Blocked, the line says that and nothing more: beside two provider
-      // marks there was no room for the counts, which ended up as "\u00b7 \u2026".
-      // They are still the row's tooltip.
+      // The line as it was before the redesign: the country's code, how many
+      // relays, then what the last test found - a time when it answered,
+      // nothing at all before it has been asked. "11 relays" breaks before
+      // the number, never inside it. A blocked or refused country says that
+      // instead, in front, with the rest kept as the line's tooltip.
+      const rest = [c.code.toUpperCase(), places,
+                    `${c.count} relay${c.count === 1 ? '' : 's'}`]
+        .filter(Boolean).map((s) => s.replace(/ /g, '\u00a0')).join(' \u00b7 ')
+        + reachSaid(c);
       const blocked = meta.firstChild && meta.firstChild.dataset
         && ['high', 'acct'].includes(meta.firstChild.dataset.level);
       if (blocked) meta.title = rest.replace(/\u00a0/g, ' ');
       else meta.append((meta.childNodes.length ? ' \u00b7 ' : '') + rest);
-      // Who runs these exits and what they offer, on a line of their own:
-      // the provider's mark, then 10G and P2P in their colours.
-      const badges = document.createElement('span');
-      badges.className = 'row__badges';
+      copy.append(name, meta);
+      // Who backs the place, as signs in fixed columns at the end of the
+      // row: one slot per provider, always in the same order, and an empty
+      // slot where a country has nobody - so the S is always under the S
+      // and the star and plus never shift by the width of a missing sign.
+      const tags = document.createElement('span');
+      tags.className = 'row__tags';
       const by = c.by || {};
-      for (const k of Object.keys(by).filter((k) => by[k] > 0).sort()) {
-        badges.append(providerTag(k, by[k], (c.byTested || {})[k] || 0,
-                                  (c.byOk || {})[k] || 0, (c.byPing || {})[k]));
+      for (const k of tagCols) {
+        tags.append((by[k] || 0) > 0
+          ? providerTag(k, by[k], (c.byTested || {})[k] || 0,
+                        (c.byOk || {})[k] || 0, (c.byPing || {})[k])
+          : tagGap());
       }
-      copy.append(name, meta, badges);
+      row.dataset.tags = '1';
+      tagsFor = tags;
     }
     // A provider or group row: its name and its line, nothing more.
     if (!copy.childNodes.length) copy.append(name, meta);
-    // No tick. The chosen row's card is outlined instead - see .group.is-in.
+    // No tick. The chosen row is outlined instead - see .row.is-picked.
     row.append(copy);
+    if (tagsFor) row.append(tagsFor);
     // The phone's chevron, inside the row at its right-hand end.
     if (!via) {
       const many = (c.cityList || []).length > (inFavourites() ? 0 : 1);
@@ -710,7 +749,8 @@ function drawList(query) {
   // and then froze for a fifth of a second while they landed. No single
   // batch is now big enough to miss a frame.
   const rest = found.slice(AT_ONCE);
-  if (!rest.length) return;
+  const foot = inFavourites() ? favouritesFoot() : null;
+  if (!rest.length) { if (foot) list.append(foot); return; }
   const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 16));
   let at = 0;
   const more = () => {
@@ -724,6 +764,7 @@ function drawList(query) {
     if (wasAt && list.scrollTop !== wasAt) list.scrollTop = wasAt;
     at += AT_ONCE;
     if (at < rest.length) later(more);
+    else if (foot) list.append(foot);
   };
   later(more);
 }
@@ -882,6 +923,10 @@ window.onProgress = (p) => {
 window.onConnected = (status) => {
   if (state.acctMoved) { state.acctMoved = false; acctRefresh(); }
   state.mode = 'on';
+  state.blocked = false;
+  // Came up over a block the kill switch left and could not lift: what uses
+  // the Windows proxy works, and nothing else does until it is lifted.
+  if (status.exitWarning) setHint(status.exitWarning, true);
   // The status carries the port it is really on, and after a move that is
   // the newer of the two answers - this one comes from the engine, while
   // state.port is whatever the last painted sheet was told.
@@ -957,10 +1002,16 @@ window.onFailed = (err) => {
       // less than another location does.
       const why = (err.detail || '').replace(/^all-refused:?\s*/, '');
       const line = /timed out|filtered/.test(why) && !/refused|other/.test(why);
+      if (state.picked === 'auto') {
+        return 'No server accepted just now'
+          + (why ? ` (${why})` : '') + '. '
+          + (line ? 'This line may be blocking them: try again later.'
+                  : 'Try again in a moment.');
+      }
       return `No ${nameOf(state.picked)} server accepted just now`
         + (why ? ` (${why})` : '') + '. '
         + (line ? 'This line may be blocking them: choose another location, or try again later.'
-                : 'Try again, or choose another location.');
+                : 'Try again, or let it take whichever answers first.');
     })(),
     // Not the same failure as the one above, and the wrong advice for it.
     // A 407 is the account being turned away, and it is the same account at
@@ -1037,6 +1088,14 @@ window.onFailed = (err) => {
   where.title = msg;
   where.dataset.why = '1';
   setHint(msg, err.kind !== 'cancelled');
+  state.blocked = !!err.blocked;
+  if (err.blocked) {
+    setStatus('BLOCKED', 'fail', first, '');
+    $('statusWhere').title = msg;
+    $('statusWhere').dataset.why = '1';
+    setHint('The kill switch is still holding the line from the last connection. '
+      + 'Pick another location, or press Disconnect to let the internet back.');
+  }
   render();
 };
 
@@ -1044,18 +1103,52 @@ $('statusWhere').addEventListener('click', () => {
   if ($('statusWhere').dataset.why) notesPanel(true);
 });
 
-window.onDisconnected = (info) => {
+window.onDisconnected = (info, locked) => {
   state.mode = 'off';
   state.ended = true;
   state.live = null;
+  state.blocked = false;
   setIp($('exitIp'), '—', false);
   $('exitPlace').textContent = 'not connected';
-  setStatus(idleWord(), 'off', '', '');
-  setHint(info && info.minutes
-    ? `Windows is back to normal. Routed for ${info.minutes} minute${info.minutes === 1 ? '' : 's'}.`
-    : 'Windows is back to normal.');
+  setStatus(idleWord(), 'off', locked ? 'Offline until you connect' : '', '');
+  const routed = info && info.minutes
+    ? ` Routed for ${info.minutes} minute${info.minutes === 1 ? '' : 's'}.` : '';
+  setHint(locked
+    ? `Disconnected. The lock is on, so this PC stays offline until you connect or turn it off.${routed}`
+    : `Windows is back to normal.${routed}`);
   render();
   lanPane.refresh();
+};
+
+/* The kill switch at work: the connection went, and Windows is left pointed
+   at Relay on purpose so nothing leaves on the bare line. The button reads
+   Disconnect - the one way to let the internet back - and picking a place
+   reconnects. */
+function showBlocked(why) {
+  state.mode = 'off';
+  state.blocked = true;
+  state.live = null;
+  setIp($('exitIp'), '—', false);
+  $('exitPlace').textContent = 'blocked';
+  setStatus('BLOCKED', 'fail', why || 'The connection dropped. Nothing goes out until you reconnect', '');
+  render();
+}
+
+window.onBlocked = (b) => {
+  const how = b && b.reason === 'adapter'
+    ? 'The tunnel stopped, and Windows Firewall is holding everything but Relay.'
+    : 'The connection dropped.';
+  showBlocked(how.replace(/\.$/, '') + ' — nothing leaves until you reconnect');
+  setHint(`${how} The kill switch is keeping your own address hidden: pick a location to reconnect, or press Disconnect to let the internet back.`, true);
+};
+
+/* It went by itself and the kill switch is off: Windows is back as
+   Disconnect would leave it, and the page says the connection is gone. */
+window.onDropped = () => {
+  state.blocked = false;
+  window.onDisconnected(null);
+  setStatus('DROPPED', 'fail', 'The connection went by itself', '');
+  setHint('The connection dropped, and Windows went back to your own line (the kill switch is off).', true);
 };
 
 /* The Window screen: the tray menu's switches, plus keeping the connection
@@ -1166,6 +1259,7 @@ window.onTray = (ask) => {
 
 window.onRealIp = (info) => {
   state.realIp = info && info.ip;
+  if (info && info.country) { state.realCc = String(info.country).toLowerCase(); render(); }
   setIp($('realIp'), (info && info.ip) || 'unknown', true);
   $('realPlace').textContent = (info && info.country)
     ? nameOf(info.country) : 'could not check';
@@ -1590,6 +1684,7 @@ function setFlow(v) {
 const slowMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 window.onTraffic = (t) => {
+  if (window.netRing) window.netRing.feed(t && t.live && state.mode === 'on' ? t : null);
   if (!t || !t.live || state.mode !== 'on') {
     flux.stop();
     $('logOpen').dataset.live = 'false';
@@ -1823,10 +1918,17 @@ async function onAct() {
     await window.pywebview.api.cancel();
     return;
   }
-  if (state.mode === 'on') {
+  if (state.mode === 'on' || state.blocked) {
     setStatus('DISCONNECTING', 'off', 'Putting Windows back', '');
     const r = await window.pywebview.api.disconnect();
-    window.onDisconnected(r && r.session);
+    if (r && r.held) {
+      // The firewall's part would not lift (a refused UAC prompt): still
+      // blocked, and said as that rather than "back to normal".
+      showBlocked(r.error);
+      return;
+    }
+    state.blocked = false;
+    window.onDisconnected(r && r.session, r && r.locked);
     return;
   }
   // Nowhere chosen: choosing is the first step, and picking connects.
@@ -2470,6 +2572,567 @@ const splitPane = (() => {
 /* Off, the proxy listens on this machine only. On, it listens on the LAN
    too, which needs a Windows Firewall rule - the backend asks for it with a
    UAC prompt, so the page says so before the click. */
+/* Export for phones. The list is every server on offer, quickest first;
+   up to twelve can be ticked, and the rest stop taking ticks at twelve. */
+/* Multi connection: more exits, each on a port of its own, with Windows
+   pointed at none of them. The list of ports on top - each a server, a port
+   you can change while it is stopped, a switch, and what it is moving - and
+   the servers to add from underneath, the same rows as the export screen. */
+const multiPane = (() => {
+  const api = () => window.pywebview.api;
+  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
+  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws' };
+  let rows = [];                 // the servers, from multiList
+  let byFile = new Map();
+  let slots = [];                // from the backend, as they stand
+  let max = 12;
+  let provider = 'all';
+  let open = false;
+  let timer = null;
+  const busy = new Set();        // ports with a start or stop in flight
+  const editing = new Set();     // ports whose field has focus: not repainted
+
+  const countryName = (cc) => {
+    const c = state.countries.find((x) => x.code === cc);
+    return c ? c.name : nameOf(cc);
+  };
+  const shortHost = (h) => String(h || '').split('.')[0];
+  const whoOf = (r) => (r && r.provider === 'windscribe' ? 'windscribe' : 'surfshark');
+
+  function mark(who, cls = 'xp__logo') {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', `${cls} xp__logo--${who}`);
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', MARKS[who]);
+    svg.append(use);
+    return svg;
+  }
+
+  function icon(id) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ico');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', `#${id}`);
+    svg.append(use);
+    return svg;
+  }
+
+  function take(r) {
+    if (r && Array.isArray(r.slots)) slots = r.slots;
+    paintTag();
+  }
+
+  function paintTag() {
+    const on = slots.filter((s) => s.state === 'on').length;
+    $('mcTag').hidden = !on;
+    $('mcTag').textContent = on ? `${on} on` : '';
+  }
+
+  /* ---------------------------------------------------------- the ports */
+
+  function slotRow(s) {
+    const r = byFile.get(s.file);
+    const who = whoOf(r);
+    const el = document.createElement('div');
+    el.className = 'mc__row';
+    el.setAttribute('role', 'listitem');
+    el.dataset.state = s.state;
+    el.dataset.port = s.port;
+
+    const flag = document.createElement('i');
+    flag.className = 'xp__flag';
+    if (r) flag.style.backgroundImage = flagUrl(r.country);
+
+    const copy = document.createElement('span');
+    copy.className = 'xp__copy';
+    const b = document.createElement('b');
+    b.textContent = r ? (r.cityName ? `${countryName(r.country)} · ${r.cityName}` : countryName(r.country))
+      : 'No longer in the list';
+    const small = document.createElement('small');
+    small.className = 'mono';
+    small.textContent = r ? `${shortHost(r.host)}  ${r.ip}` : s.file;
+    const name = document.createElement('span');
+    name.className = 'mc__name';
+    name.title = NAMES[who];
+    name.append(b, mark(who));
+    copy.append(name, small);
+
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'toggle';
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-label', `Port ${s.port}`);
+    sw.setAttribute('aria-checked', String(s.state === 'on' || s.state === 'starting'));
+    sw.disabled = busy.has(s.port) || s.state === 'starting' || !s.known;
+    sw.append(document.createElement('span'));
+    sw.addEventListener('click', () => flip(s.port, s.state === 'on' || s.state === 'starting'));
+
+    const line = document.createElement('div');
+    line.className = 'mc__line';
+    const dot = document.createElement('i');
+    dot.className = 'mc__dot';
+    const addr = document.createElement('span');
+    addr.className = 'mc__addr mono';
+    addr.textContent = '127.0.0.1:';
+    const port = document.createElement('input');
+    port.className = 'mc__port mono';
+    port.type = 'text';
+    port.inputMode = 'numeric';
+    port.maxLength = 5;
+    port.spellcheck = false;
+    port.value = String(s.port);
+    port.setAttribute('aria-label', 'Port');
+    const locked = s.state === 'on' || s.state === 'starting';
+    port.readOnly = locked;
+    port.title = locked ? 'Stop it to change the port' : 'Change the port';
+    port.addEventListener('focus', () => editing.add(s.port));
+    port.addEventListener('blur', () => editing.delete(s.port));
+    port.addEventListener('change', () => { editing.delete(s.port); setPort(s.port, port); });
+    port.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') port.blur();
+      if (e.key === 'Escape') { port.value = String(s.port); port.blur(); }
+    });
+    const cp = document.createElement('button');
+    cp.type = 'button';
+    cp.className = 'mc__icon';
+    cp.title = 'Copy the address';
+    cp.setAttribute('aria-label', `Copy 127.0.0.1:${s.port}`);
+    cp.append(icon('i-copy'));
+    cp.addEventListener('click', () => copyText(cp, `127.0.0.1:${s.port}`));
+
+    const meta = document.createElement('span');
+    meta.className = 'mc__meta mono';
+    if (s.state === 'on' && s.traffic) {
+      meta.textContent = `↓${rateWords(s.traffic.downRate)} ↑${rateWords(s.traffic.upRate)}`;
+    } else if (s.state === 'starting') {
+      meta.textContent = 'starting…';
+    } else if (s.state === 'failed') {
+      meta.textContent = 'did not start';
+    } else {
+      meta.textContent = '';
+    }
+
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'mc__icon mc__rm';
+    rm.title = 'Remove';
+    rm.setAttribute('aria-label', `Remove port ${s.port}`);
+    rm.append(icon('i-x'));
+    rm.disabled = busy.has(s.port);
+    rm.addEventListener('click', () => remove(s.port));
+
+    line.append(dot, addr, port, cp, meta, rm);
+    el.append(flag, copy, sw, line);
+    if (s.state === 'failed' && s.error) {
+      const why = document.createElement('p');
+      why.className = 'mc__why';
+      why.textContent = s.error;
+      el.append(why);
+    }
+    return el;
+  }
+
+  function paintSlots() {
+    // A field being typed into is left alone: repainting it every second
+    // and a half would take the number out from under the cursor.
+    if (editing.size) return paintMeters();
+    const list = $('mcSlots');
+    list.textContent = '';
+    for (const s of slots) list.append(slotRow(s));
+    $('mcNone').hidden = slots.length > 0;
+    $('mcActs').hidden = !slots.length;
+    const on = slots.filter((s) => s.state === 'on').length;
+    $('mcSum').textContent = `${on} of ${slots.length} on`;
+    $('mcStartAll').disabled = slots.every((s) => s.state === 'on' || s.state === 'starting' || !s.known);
+    $('mcStopAll').disabled = !slots.some((s) => s.state === 'on');
+    $('mcCount').textContent = `${slots.length} / ${max}`;
+    $('mcCount').dataset.full = String(slots.length >= max);
+    paintTag();
+  }
+
+  function paintMeters() {
+    for (const s of slots) {
+      const el = document.querySelector(`#mcSlots .mc__row[data-port="${s.port}"] .mc__meta`);
+      if (el && s.state === 'on' && s.traffic) {
+        el.textContent = `↓${rateWords(s.traffic.downRate)} ↑${rateWords(s.traffic.upRate)}`;
+      }
+    }
+  }
+
+  /* ------------------------------------------------------ the servers */
+
+  function build() {
+    const list = $('mcList');
+    list.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (const r of rows) {
+      const who = whoOf(r);
+      const row = document.createElement('div');
+      row.className = 'xp__row mc__pick';
+      row.setAttribute('role', 'listitem');
+      if (r.ok === false) row.dataset.dead = 'true';
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'mc__add';
+      add.setAttribute('aria-label', `Add ${r.host}`);
+      add.append(icon('i-plus'));
+      add.addEventListener('click', () => addServer(r.file));
+      const flag = document.createElement('i');
+      flag.className = 'xp__flag';
+      flag.style.backgroundImage = flagUrl(r.country);
+      const copy = document.createElement('span');
+      copy.className = 'xp__copy';
+      const b = document.createElement('b');
+      b.textContent = r.cityName ? `${countryName(r.country)} · ${r.cityName}` : countryName(r.country);
+      const small = document.createElement('small');
+      small.className = 'mono';
+      small.textContent = `${shortHost(r.host)}  ${r.ip}`;
+      copy.append(b, small);
+      const meta = document.createElement('span');
+      meta.className = 'xp__meta';
+      const t = document.createElement('span');
+      t.className = 'mono';
+      t.textContent = r.ok && r.ms != null ? `${Math.round(r.ms)} ms` : r.ok === false ? 'no answer' : '';
+      const by = document.createElement('span');
+      by.className = 'xp__by';
+      by.title = NAMES[who];
+      by.append(mark(who));
+      meta.append(t, by);
+      row.append(add, flag, copy, meta);
+      r.el = row; r.add = add; r.who = who;
+      r.hay = `${countryName(r.country)} ${r.country} ${r.cityName || ''} ${r.host} ${r.ip} ${NAMES[who]}`.toLowerCase();
+      frag.append(row);
+    }
+    list.append(frag);
+  }
+
+  function paintPick() {
+    const q = $('mcSearch').value.trim().toLowerCase();
+    const inList = new Set(slots.map((s) => s.file));
+    const full = slots.length >= max;
+    const per = { surfshark: 0, windscribe: 0 };
+    let shown = 0;
+    for (const r of rows) {
+      if (!r.el) continue;
+      per[r.who] += 1;
+      const visible = (provider === 'all' || r.who === provider) && (!q || r.hay.includes(q));
+      r.el.hidden = !visible;
+      if (visible) shown += 1;
+      const added = inList.has(r.file);
+      r.el.dataset.on = String(added);
+      r.add.disabled = full && !added;
+      r.add.title = added ? 'Already in the list - add it again on another port'
+        : full ? `At most ${max}` : 'Add on the next free port';
+    }
+    for (const b of document.querySelectorAll('#mcWho [data-who]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.who === provider));
+      const n = b.querySelector('.xp__n');
+      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe : per[b.dataset.who];
+    }
+    $('mcEmpty').hidden = shown > 0;
+  }
+
+  function paint() { paintSlots(); paintPick(); }
+
+  /* ------------------------------------------------------- the actions */
+
+  async function addServer(file) {
+    const r = await api().multiAdd(file);
+    if (!r || !r.ok) { said($('mcSaid'), (r && r.error) || 'Could not add it.', 'bad'); return; }
+    said($('mcSaid'), `Added on port ${r.slot.port}. Turn it on when you need it.`, 'good');
+    take(r); paint();
+  }
+
+  async function setPort(old, input) {
+    const want = input.value.trim();
+    if (want === String(old)) return;
+    const r = await api().multiPort(old, want);
+    if (!r || !r.ok) {
+      said($('mcSaid'), (r && r.error) || 'Could not change the port.', 'bad');
+      input.value = String(old);
+      return;
+    }
+    said($('mcSaid'), `Now on ${r.port}.`, 'good');
+    take(r); paint();
+  }
+
+  async function flip(port, isOn) {
+    busy.add(port);
+    if (!isOn) {
+      slots = slots.map((s) => (s.port === port ? { ...s, state: 'starting' } : s));
+      said($('mcSaid'), `Starting ${port}…`, 'work');
+    }
+    paint();
+    let r;
+    try { r = isOn ? await api().multiStop(port) : await api().multiStart(port); } catch (e) { r = { ok: false, error: String(e) }; }
+    busy.delete(port);
+    take(r);
+    if (r && r.ok) said($('mcSaid'), isOn ? `Stopped ${port}.` : `127.0.0.1:${port} is on.`, 'good');
+    else said($('mcSaid'), (r && r.error) || 'It did not start.', 'bad');
+    paint();
+  }
+
+  async function remove(port) {
+    busy.add(port);
+    const r = await api().multiRemove(port);
+    busy.delete(port);
+    take(r);
+    said($('mcSaid'), r && r.ok ? `Removed ${port}.` : (r && r.error) || '', r && r.ok ? '' : 'bad');
+    paint();
+  }
+
+  async function startAll() {
+    $('mcStartAll').disabled = true;
+    // One at a time: each signs in to the account, and a burst of sign-ins
+    // is exactly what a provider reads as abuse.
+    for (const s of slots.slice()) {
+      if (s.state === 'on' || s.state === 'starting' || !s.known) continue;
+      // eslint-disable-next-line no-await-in-loop
+      await flip(s.port, false);
+    }
+  }
+
+  async function stopAll() {
+    const r = await api().multiStopAll();
+    take(r);
+    said($('mcSaid'), 'All stopped.', '');
+    paint();
+  }
+
+  async function poll() {
+    if (!open) return;
+    let r;
+    try { r = await api().multiStatus(); } catch (e) { r = null; }
+    if (r && r.ok && open) {
+      // A row mid-start or mid-stop keeps what the click made it.
+      const mine = new Map(slots.filter((s) => busy.has(s.port)).map((s) => [s.port, s]));
+      slots = r.slots.map((s) => mine.get(s.port) || s);
+      paintSlots();
+    }
+    timer = setTimeout(poll, 1500);
+  }
+
+  async function load() {
+    let r;
+    try { r = await api().multiList(); } catch (e) { r = null; }
+    if (!r || !r.ok) { said($('mcSaid'), 'Could not read the server list.', 'bad'); return; }
+    max = r.max || 12;
+    const rank = (x) => (x.ok ? 0 : x.ok === false ? 2 : 1);
+    rows = r.rows.slice().sort((a, b) => rank(a) - rank(b)
+      || (a.ms ?? 1e9) - (b.ms ?? 1e9)
+      || countryName(a.country).localeCompare(countryName(b.country)));
+    byFile = new Map(rows.map((x) => [x.file, x]));
+    take(r);
+    build();
+    paint();
+  }
+
+  $('mcSearch').addEventListener('input', paintPick);
+  for (const b of document.querySelectorAll('#mcWho [data-who]')) {
+    b.addEventListener('click', () => { provider = b.dataset.who; paintPick(); });
+  }
+  $('mcStartAll').addEventListener('click', startAll);
+  $('mcStopAll').addEventListener('click', stopAll);
+
+  // The menu says how many are on, from the start.
+  setTimeout(async () => {
+    try { take(await api().multiStatus()); } catch (e) { /* not ready yet */ }
+  }, 1500);
+
+  return {
+    screen(slug) {
+      const was = open;
+      open = slug === 'multi';
+      if (open && !was) { said($('mcSaid'), ''); load().then(() => { clearTimeout(timer); timer = setTimeout(poll, 1500); }); }
+      if (!open) { clearTimeout(timer); timer = null; }
+    },
+  };
+})();
+
+const exportPane = (() => {
+  const api = () => window.pywebview.api;
+  let rows = [];                  // each with .el and .box once built
+  let max = 12;
+  const chosen = new Set();       // by file name, kept across searches
+  let onlyChosen = false;
+  let provider = 'all';
+  let loaded = false;
+  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
+  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws' };
+
+  const countryName = (cc) => {
+    const c = state.countries.find((x) => x.code === cc);
+    return c ? c.name : nameOf(cc);
+  };
+  const shortHost = (h) => String(h || '').split('.')[0];
+  const timeOf = (r) => (r.ok && r.ms != null ? `${Math.round(r.ms)} ms`
+    : r.ok === false ? 'no answer' : '');
+
+  function defaultName() {
+    const codes = [...new Set(rows.filter((r) => chosen.has(r.file)).map((r) => r.country))];
+    const d = new Date();
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return `relay-${codes.slice(0, 4).join('-') || 'phone'}-${day}`;
+  }
+
+  function mark(who) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', `xp__logo xp__logo--${who}`);
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', MARKS[who] || MARKS.surfshark);
+    svg.append(use);
+    return svg;
+  }
+
+  /* Built once per load. Ticking and searching only change what is shown
+     and what can be ticked - fifteen hundred rows rebuilt on every tick
+     made the box lag behind the click. */
+  function build() {
+    const list = $('xpList');
+    list.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (const r of rows) {
+      const who = r.provider === 'windscribe' ? 'windscribe' : 'surfshark';
+      const row = document.createElement('label');
+      row.className = 'xp__row';
+      if (r.ok === false) row.dataset.dead = 'true';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.addEventListener('change', () => {
+        if (box.checked) { if (chosen.size < max) chosen.add(r.file); } else chosen.delete(r.file);
+        if ($('xpName').dataset.auto !== 'false') $('xpName').value = defaultName();
+        if (onlyChosen && !chosen.size) onlyChosen = false;
+        paint();
+      });
+      const flag = document.createElement('i');
+      flag.className = 'xp__flag';
+      flag.style.backgroundImage = flagUrl(r.country);
+      const copy = document.createElement('span');
+      copy.className = 'xp__copy';
+      const b = document.createElement('b');
+      b.textContent = r.cityName ? `${countryName(r.country)} · ${r.cityName}` : countryName(r.country);
+      const small = document.createElement('small');
+      small.className = 'mono';
+      small.textContent = `${shortHost(r.host)}  ${r.ip}`;
+      copy.append(b, small);
+      const meta = document.createElement('span');
+      meta.className = 'xp__meta';
+      const t = document.createElement('span');
+      t.className = 'mono';
+      t.textContent = timeOf(r);
+      const logo = mark(who);
+      const by = document.createElement('span');
+      by.className = 'xp__by';
+      by.title = NAMES[who];
+      by.append(logo);
+      meta.append(t, by);
+      row.append(box, flag, copy, meta);
+      r.el = row; r.box = box; r.who = who;
+      r.hay = `${countryName(r.country)} ${r.country} ${r.cityName || ''} ${r.host} ${r.ip} ${NAMES[who]}`.toLowerCase();
+      frag.append(row);
+    }
+    list.append(frag);
+  }
+
+  function paint() {
+    const q = $('xpSearch').value.trim().toLowerCase();
+    const full = chosen.size >= max;
+    let shown = 0;
+    const per = { surfshark: 0, windscribe: 0 };
+    for (const r of rows) {
+      if (!r.el) continue;
+      per[r.who] += 1;
+      const on = chosen.has(r.file);
+      const visible = (!onlyChosen || on) && (provider === 'all' || r.who === provider)
+        && (!q || r.hay.includes(q));
+      r.el.hidden = !visible;
+      if (visible) shown += 1;
+      r.el.dataset.on = String(on);
+      r.box.checked = on;
+      r.box.disabled = !on && full;
+    }
+    for (const b of document.querySelectorAll('#xpWho [data-who]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.who === provider));
+      const n = b.querySelector('.xp__n');
+      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe : per[b.dataset.who];
+    }
+    $('xpEmpty').hidden = shown > 0 || !loaded;
+    $('xpCount').textContent = `${chosen.size} / ${max}`;
+    $('xpCount').dataset.full = String(full);
+    $('xpOnly').hidden = !chosen.size;
+    $('xpOnly').setAttribute('aria-pressed', String(onlyChosen));
+    $('xpGo').disabled = !chosen.size;
+    $('xpGo').textContent = chosen.size ? `Export ${chosen.size}` : 'Export';
+  }
+
+  async function load() {
+    let r;
+    try { r = await api().exportList(); } catch (e) { r = null; }
+    if (!r || !r.ok) {
+      said($('xpSaid'), 'Could not read the server list.', 'bad');
+      return;
+    }
+    max = r.max || 12;
+    // Answering first, quickest first; then untested; then the ones that
+    // did not answer - the same order the picker uses.
+    const rank = (x) => (x.ok ? 0 : x.ok === false ? 2 : 1);
+    rows = r.rows.slice().sort((a, b) => rank(a) - rank(b)
+      || (a.ms ?? 1e9) - (b.ms ?? 1e9)
+      || countryName(a.country).localeCompare(countryName(b.country)));
+    const there = new Set(rows.map((x) => x.file));
+    for (const f of [...chosen]) if (!there.has(f)) chosen.delete(f);
+    build();
+    loaded = true;
+    if (!$('xpName').value) $('xpName').value = defaultName();
+    paint();
+  }
+
+  async function go() {
+    const name = $('xpName').value.trim();
+    $('xpGo').disabled = true;
+    $('xpShow').hidden = true;
+    said($('xpSaid'), 'Choose where to save it…', 'work');
+    let r;
+    try { r = await api().exportConfigs([...chosen], name); } catch (e) { r = { ok: false, error: String(e) }; }
+    $('xpGo').disabled = !chosen.size;
+    if (r && r.ok) {
+      said($('xpSaid'), `Saved ${r.count} server${r.count === 1 ? '' : 's'} to ${r.path}`, 'good');
+      $('xpShow').hidden = false;
+    } else if (r && r.cancelled) {
+      said($('xpSaid'), '');
+    } else {
+      said($('xpSaid'), (r && r.error) || 'Nothing was written.', 'bad');
+      if (r && r.field === 'name') $('xpName').focus();
+    }
+  }
+
+  $('xpSearch').addEventListener('input', paint);
+  $('xpOnly').addEventListener('click', () => { onlyChosen = !onlyChosen; paint(); });
+  for (const b of document.querySelectorAll('#xpWho [data-who]')) {
+    b.addEventListener('click', () => { provider = b.dataset.who; paint(); });
+  }
+  $('xpName').addEventListener('input', () => { $('xpName').dataset.auto = 'false'; });
+  $('xpClear').addEventListener('click', () => {
+    chosen.clear(); onlyChosen = false;
+    $('xpName').dataset.auto = 'true';
+    $('xpName').value = defaultName();
+    said($('xpSaid'), ''); $('xpShow').hidden = true;
+    paint();
+  });
+  $('xpGo').addEventListener('click', go);
+  $('xpShow').addEventListener('click', async () => {
+    const r = await api().showExport();
+    if (r && !r.ok) said($('xpSaid'), r.error, 'bad');
+  });
+
+  return {
+    screen(slug) { if (slug === 'export') load(); },
+  };
+})();
+
 const lanPane = (() => {
   const api = () => window.pywebview.api;
   let on = false;
@@ -2479,6 +3142,10 @@ const lanPane = (() => {
   let snap = null;         // the last lanShareState answer
   let timer = null;
   let note = null;         // {text, kind} from the last press, until the next
+  let notice = '';         // why sharing was turned off at start, until it is on
+  let pwSet = false;       // whether a password is kept (never the password)
+  let pwShown = '';        // the password, while Show is pressed
+  let pwAsking = false;    // the password form is open
 
   const supported = () => typeof api().setLanShare === 'function'
     && typeof api().lanShareState === 'function';
@@ -2489,10 +3156,14 @@ const lanPane = (() => {
     sw.setAttribute('aria-checked', String(on));
     sw.dataset.busy = pressing ? '1' : '0';
     sw.disabled = pressing;
-    $('lanBody').hidden = !on;
+    $('lanBody').hidden = !on || pwAsking;
     $('lanUac').hidden = on;
-    said($('lanSaid'), note ? note.text : '', note && note.kind);
+    $('lanPwAsk').hidden = !pwAsking;
+    said($('lanSaid'), note ? note.text : (!on && notice ? notice : ''),
+         note ? note.kind : (notice ? 'bad' : ''));
     if (!on) return;
+    $('lanPw').textContent = pwShown || '\u2022'.repeat(8);
+    $('lanPwShow').textContent = pwShown ? 'Hide' : 'Show';
 
     const s = snap || {};
     const addrs = s.addrs || [];
@@ -2555,15 +3226,48 @@ const lanPane = (() => {
     }, 10000);
   }
 
-  async function set(want) {
+  /* A password a phone can be typed: 14 characters from letters and digits
+     that cannot be mistaken for each other (no 0/O, 1/l/I). */
+  function suggest() {
+    const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const n = new Uint32Array(14);
+    crypto.getRandomValues(n);
+    return Array.from(n, (x) => abc[x % abc.length]).join('');
+  }
+  const pwValid = (t) => t.length >= 8 && t.length <= 128 && /^[\x20-\x7e]+$/.test(t);
+
+  function askPassword() {
+    pwAsking = true;
+    note = null;
+    $('lanPwIn').value = '';
+    $('lanPwRule').classList.remove('is-bad');
+    paint();
+    $('lanPwIn').focus();
+  }
+
+  async function set(want, password) {
     if (pressing) return;
+    if (want && password === undefined && !pwSet) { askPassword(); return; }
     pressing = true;
     note = { text: want ? 'Waiting for Windows to ask permission…' : 'Turning off…', kind: 'work' };
     paint();
     let r;
-    try { r = await api().setLanShare(want); } catch (err) { r = { ok: false, error: String(err) }; }
+    try {
+      r = password === undefined ? await api().setLanShare(want)
+        : await api().setLanShare(want, password);
+    } catch (err) { r = { ok: false, error: String(err) }; }
     pressing = false;
+    if (r && r.needPassword) {
+      pwSet = false;
+      askPassword();
+      note = { text: r.error, kind: 'bad' };
+      paint();
+      return;
+    }
     if (r && r.ok) {
+      if (password !== undefined) { pwSet = true; pwShown = ''; }
+      pwAsking = false;
+      notice = '';
       on = !!r.lanShare;
       applied = r.applied || null;
       note = r.warning ? { text: r.warning, kind: 'bad' }
@@ -2592,7 +3296,42 @@ const lanPane = (() => {
     poll();
   }
 
-  $('lanSwitch').addEventListener('click', () => set(!on));
+  $('lanSwitch').addEventListener('click', () => {
+    if (pwAsking) { pwAsking = false; paint(); return; }
+    set(!on);
+  });
+  $('lanPwMake').addEventListener('click', () => {
+    $('lanPwIn').value = suggest();
+    $('lanPwRule').classList.remove('is-bad');
+  });
+  $('lanPwCancel').addEventListener('click', () => { pwAsking = false; note = null; paint(); });
+  $('lanPwAsk').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const pw = $('lanPwIn').value;
+    if (!pwValid(pw)) {
+      $('lanPwRule').classList.add('is-bad');
+      $('lanPwRule').textContent = pw.length < 8
+        ? 'At least 8 characters.'
+        : 'Only English letters, digits, spaces and punctuation: a phone has to be able to type it.';
+      return;
+    }
+    $('lanPwRule').textContent = 'English letters, digits, spaces and punctuation.';
+    set(true, pw);
+  });
+  $('lanPwChange').addEventListener('click', askPassword);
+  async function fetchPw() {
+    let r;
+    try { r = await api().lanSharePassword(); } catch (err) { r = null; }
+    return r && r.ok ? r.password : '';
+  }
+  $('lanPwShow').addEventListener('click', async () => {
+    pwShown = pwShown ? '' : await fetchPw();
+    paint();
+  });
+  $('lanCopyPw').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    copyText(btn, await fetchPw());
+  });
   $('lanFix').addEventListener('click', fix);
   $('lanCopyAddr').addEventListener('click', (e) => {
     copyText(e.currentTarget, (snap && snap.addrs && snap.addrs[0]) || '');
@@ -2607,6 +3346,8 @@ const lanPane = (() => {
       $('prefLan').hidden = !has;
       if (!has) return;
       if (!pressing) on = !!info.lanShare;
+      if ('lanSharePasswordSet' in info) pwSet = !!info.lanSharePasswordSet;
+      if ('lanShareNotice' in info) notice = info.lanShareNotice || '';
       paint();
       if (on && visible()) { poll(); schedule(); }
     },
@@ -2643,6 +3384,7 @@ function paintPrefs(info) {
   if (info.reachPerProvider) state.reachPer = info.reachPerProvider;
   paintReachPer();
   paintAbout(info);
+  paintSafety(info);
   paintFailover(info.failover);
 
   // Whether anything can connect at all. What is signed in as what is the
@@ -3548,7 +4290,7 @@ function ready() {
 async function bootSteps() {
   const info = await window.pywebview.api.boot();
   state.countries = info.countries || [];
-  state.picked = info.picked && info.picked !== 'auto' ? info.picked : 'de';
+  state.picked = info.picked || 'de';
   state.way = info.mode || 'surfshark';
   state.systemProxy = info.systemProxy !== false;
   state.port = info.port || state.port;
@@ -3724,6 +4466,13 @@ for (const card of document.querySelectorAll('.prov')) {
   const go = () => {
     if (state.screen !== card.dataset.provider) showScreen(card.dataset.provider);
   };
+  // The whole card opens the page, as it is drawn in the list. The tick, the
+  // step button and the refresh are their own controls and do not.
+  card.addEventListener('click', (e) => {
+    if (state.screen !== 'accounts') return;
+    if (e.target.closest('.prov__use, button, a, input')) return;
+    go();
+  });
   // The switch on the row is its own control: pressing it does not open
   // the page.
   head.addEventListener('click', (e) => { if (!e.target.closest('.prov__use')) go(); });
@@ -3760,6 +4509,94 @@ function paintFailover(f) {
 $('acctDlgBack').addEventListener('click', () => acctShowForm(false));
 
 /* About: where this copy is, and the way to open each place. */
+/* The kill switch and the lock, from what the app read off the machine:
+   a lock that did not take is never shown as on. */
+function paintSafety(info) {
+  $('killSwitch').setAttribute('aria-checked', String(info.killSwitch !== false));
+  const lock = info.lock || {};
+  $('lockdown').setAttribute('aria-checked', String(!!lock.on));
+  // What the lock cannot hold, when it is on and that is not nothing.
+  const gaps = [].concat(lock.problems || []).filter(Boolean);
+  if (lock.on && lock.leaks) gaps.push(lock.leaks);
+  $('lockSub').textContent = lock.on && gaps.length
+    ? gaps.join(' ')
+    : 'offline whenever Relay is not connected';
+  $('lockSub').classList.toggle('is-bad', !!(lock.on && gaps.length));
+}
+
+$('killSwitch').addEventListener('click', async () => {
+  const sw = $('killSwitch');
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  sw.setAttribute('aria-checked', String(on));
+  const r = await window.pywebview.api.setKillSwitch(on);
+  if (!r || !r.ok) { sw.setAttribute('aria-checked', String(!on)); return; }
+  sw.setAttribute('aria-checked', String(r.killSwitch));
+  if (r.held) {
+    said($('safetySaid'), r.held, 'bad');
+  } else if (r.released) {
+    state.blocked = false;
+    window.onDisconnected(null, r.locked);
+    said($('safetySaid'), 'Off, and the block it was holding is lifted.', 'good');
+  } else {
+    said($('safetySaid'), on ? 'A drop now blocks the internet until you reconnect or disconnect.'
+      : 'A drop now falls back to your own line.', 'good');
+  }
+});
+
+$('lockdown').addEventListener('click', async () => {
+  const sw = $('lockdown');
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  sw.setAttribute('aria-checked', String(on));
+  sw.disabled = true;
+  said($('safetySaid'), on ? 'Asking Windows for approval to hold everything but Relay…'
+    : 'Asking Windows for approval to put the firewall back…', 'work');
+  let r;
+  try { r = await window.pywebview.api.setLockdown(on); } finally { sw.disabled = false; }
+  paintSafety({ killSwitch: $('killSwitch').getAttribute('aria-checked') === 'true',
+                lock: (r && r.lock) || {} });
+  if (!r || !r.ok) {
+    said($('safetySaid'), (r && r.error) || 'Nothing changed.', 'bad');
+    return;
+  }
+  said($('safetySaid'), r.said || (r.lock && r.lock.on
+    ? 'On. Whenever Relay is not connected, this PC is offline.'
+    : 'Off. The firewall is back as it was.'), r.said ? 'bad' : 'good');
+  if (state.mode !== 'on' && !(r.lock && r.lock.on)) {
+    setStatus(idleWord(), 'off', '', '');
+  }
+});
+
+/* About: whether GitHub has a newer copy. Asked only when pressed. */
+let updateUrl = '';
+$('updateCheck').addEventListener('click', async () => {
+  const b = $('updateCheck');
+  b.disabled = true;
+  $('updateSay').textContent = 'asking GitHub…';
+  let r;
+  try { r = await window.pywebview.api.checkUpdate(); } catch (e) { r = null; }
+  b.disabled = false;
+  if (!r || r.ok === false) {
+    $('updateSay').textContent = (r && r.error) || 'GitHub did not answer. Try again later.';
+    $('updateOpen').hidden = true;
+    return;
+  }
+  if (r.newer) {
+    updateUrl = r.url || '';
+    $('updateTitle').textContent = `Version ${r.latest || r.tag} is out`;
+    $('updateSay').textContent = `this copy is ${r.current || 'older'}`;
+    $('updateTag').textContent = r.tag || '';
+    $('updateOpen').hidden = false;
+  } else {
+    $('updateTitle').textContent = 'Check for a newer version';
+    $('updateSay').textContent = `up to date${r.latest ? ` · newest is ${r.latest}` : ''}`;
+    $('updateOpen').hidden = true;
+  }
+});
+$('updateOpen').addEventListener('click', async () => {
+  const r = await window.pywebview.api.openReleases(updateUrl);
+  if (r && !r.ok) $('updateSay').textContent = r.error;
+});
+
 function paintAbout(info) {
   $('aboutVersion').textContent = `version ${info.version || 'dev'}`;
   $('aboutPort').textContent = `127.0.0.1:${info.port || state.port || ''}`;
@@ -5028,6 +5865,7 @@ function acctPaint() {
   // never anything to refresh.
   const ws = acct.rows.find((r) => r.provider === 'windscribe' && r.active);
   $('wsRefresh').hidden = !ws;
+  $('wsRefreshCard').hidden = !ws;
 }
 
 /* The number across the top of Accounts: how many providers have both an
@@ -5389,6 +6227,12 @@ $('wsRefresh').addEventListener('click', async (e) => {
   await acctRefresh();
 });
 
+// The card's own refresh, in the list: the same ask as the one on the page.
+$('wsRefreshCard').addEventListener('click', (e) => {
+  e.stopPropagation();
+  $('wsRefresh').click();
+});
+
 $('acctPeek').addEventListener('click', () => {
   const field = $('acctPass');
   const showing = field.type === 'text';
@@ -5486,6 +6330,8 @@ function showScreen(slug) {
   state.screen = found ? slug : null;
   splitPane.hide();
   lanPane.screen(state.screen);
+  exportPane.screen(state.screen);
+  multiPane.screen(state.screen);
   if (state.screen === 'iran') iranPage.opened();
   if (state.screen === 'addprov') paintAddProv();
   // The floor belongs to the top level and nowhere else. Behind a screen
@@ -6144,8 +6990,9 @@ async function toggleExits(code, after) {
 
     const said_ = exitCell(x.ok, x.ms, x.why);
 
-    void meta;   // the address is not shown in the quiet list
-    row.append(sign, name, said_);
+    // The address, as the list showed it before the redesign: with several
+    // servers in one city it is the one thing that tells them apart.
+    row.append(sign, name, meta, said_);
     if (!inFavourites()) row.append(starFor(`file:${x.file}`));
     box.append(row);
   }
@@ -6238,6 +7085,29 @@ function providerTag(key, count, tested, ok, ping) {
       : `none of ${tested} answered`;
   t.title = `${name} · ${count} relay${count === 1 ? '' : 's'} · ${said_}`;
   return t;
+}
+
+/* Which providers this list has signs for, in the order they are always
+   drawn in. Only the ones that actually back something: a column standing
+   empty down the whole list is 18px of nothing on every row. */
+function tagColumns() {
+  const seen = new Set();
+  for (const c of state.countries || []) {
+    const by = c.by || {};
+    for (const key of Object.keys(by)) if (by[key] > 0) seen.add(key);
+  }
+  const known = Object.keys(PROVIDER_NAMES).filter((k) => seen.has(k));
+  const rest = [...seen].filter((k) => !(k in PROVIDER_NAMES)).sort();
+  return known.concat(rest);
+}
+
+/* A provider's column, where this country has no such provider. It holds the
+   space and says nothing - the row__tag--none rule takes the box away and
+   leaves the width. */
+function tagGap() {
+  const el = document.createElement('span');
+  el.className = 'row__tag row__tag--none';
+  return el;
 }
 
 function isFavourite(code) {
@@ -6829,10 +7699,9 @@ function paintSourceHead() {
     tab.disabled = !r;
     tab.setAttribute('aria-selected', String(tab.dataset.source === here));
   }
-  // The three tabs are the whole choice now; the button that opened the
-  // other pools is gone from the head. A list left on one of those still
-  // leaves by any tab, none of which reads as selected.
-  $('sourcePick').hidden = true;
+  // The line above the list is the choice again (the look from before the
+  // redesign): it names the pool and opens the sheet with every one of them.
+  $('sourcePick').hidden = false;
 }
 $('srcTabs').addEventListener('click', (e) => {
   const tab = e.target.closest('[data-source]');
@@ -6986,6 +7855,7 @@ function setupAt(step, at) {
 }
 
 function setupFail(why) {
+  try { window.pywebview.api.logSetup(setup.provider, why || 'no reason given'); } catch (e) { /* no backend */ }
   $('setupTitle').textContent = 'Setup did not finish';
   $('setupError').textContent = why || 'Something went wrong.';
   $('setupError').hidden = false;

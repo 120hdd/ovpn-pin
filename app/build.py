@@ -552,6 +552,12 @@ def main():
         '--hidden-import', 'sweep',
         '--hidden-import', 'pin',
         '--hidden-import', 'demo',
+        # The kill switch's filters below the firewall, and the About
+        # screen's update check (imported inside the function that asks).
+        '--hidden-import', 'hold',
+        '--hidden-import', 'updates',
+        '--hidden-import', 'phoneexport',
+        '--hidden-import', 'multi',
         # Named like the rest of them. main.py imports it, but every
         # local module here is declared rather than discovered, and one
         # that is not is a build that runs and a window that cannot

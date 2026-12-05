@@ -55,7 +55,10 @@ private enum class Screen(val title: String, val note: String) {
     ACCOUNTS("Accounts", "your providers, sign-ins and servers"),
     CONNECTION("Connection", "your own tunnel, and what it leaves alone"),
     SERVERS("Servers", "finding them, pinning them, timing them"),
-    LOOK("Look and feel", "theme, haptics, the orb"),
+    SHARE("Share this connection", "Wi-Fi and hotspot, with a password"),
+    EXPORT("Export for phones", "up to 12 servers as one sing-box file"),
+    MULTI("Multi connection", "several servers at once, each on its own port"),
+    LOOK("App", "haptics, tapping the orb, the tile, motion"),
     ABOUT("About", "version, where things are kept"),
 }
 
@@ -110,7 +113,8 @@ fun Prefs(
         when (screen) {
             Screen.MENU -> {
                 Spacer(Modifier.height(4.dp))
-                for (s in listOf(Screen.ACCOUNTS, Screen.CONNECTION, Screen.SERVERS, Screen.LOOK, Screen.ABOUT)) {
+                for (s in listOf(Screen.ACCOUNTS, Screen.CONNECTION, Screen.SERVERS, Screen.SHARE,
+                        Screen.EXPORT, Screen.MULTI, Screen.LOOK, Screen.ABOUT)) {
                     MenuRow(s.title, s.note) { screen = s }
                     if (s != Screen.ABOUT) Divider()
                 }
@@ -119,6 +123,9 @@ fun Prefs(
             Screen.CONNECTION -> Connection(core, tunnel, allowLan)
             Screen.SERVERS -> Servers(core, serverCount, countryCount, pinPlan, pinRun,
                 deadCount, asideCount, onImport, onDrop)
+            Screen.SHARE -> ShareScreen(core)
+            Screen.EXPORT -> ExportScreen(core)
+            Screen.MULTI -> MultiScreen(core)
             Screen.LOOK -> Look(feel, onFeel)
             Screen.ABOUT -> About(core)
         }
@@ -407,6 +414,8 @@ private fun Connection(core: RelayCore, tunnel: TunnelPlan, allowLan: Boolean) {
         SaidLine(lanSaid)
     }
 
+    AlwaysOnPane()
+
     var domain by remember(tunnel.domain) { mutableStateOf(tunnel.domain) }
     var password by remember { mutableStateOf("") }
     var api by remember { mutableStateOf("") }
@@ -646,33 +655,8 @@ private fun Progress(done: Int, total: Int) {
 
 @Composable
 private fun Look(feel: com.erelay.relay.data.Feel, onFeel: (com.erelay.relay.data.Feel) -> Unit) {
-    val chosen = com.erelay.relay.ui.theme.Palette.of(feel.theme)
-    Pane(icon = Glyph.layers, title = "Theme",
-        help = "The page and every surface on it. Text and the status colours stay the same " +
-            "in all of them, so a status reads the same however dark the page. Black " +
-            "switches an OLED screen's pixels off, which saves battery on a phone that keeps " +
-            "a tunnel up all evening.") {
-        for (row in com.erelay.relay.ui.theme.Palette.entries.chunked(4)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (p in row) Swatch(p, p == chosen, Modifier.weight(1f)) {
-                    onFeel(feel.copy(theme = p.key))
-                }
-                // A short last row keeps its swatches the size of the rest.
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-    }
-
-    Pane(icon = Glyph.sparkle, title = "Orb colours",
-        help = "Traffic light: silver when not connected, yellow while connecting, green when " +
-            "connected, red if it failed - the state reads at a glance from across a room. Desktop: the " +
-            "desktop app's own colours, lavender at rest.") {
-        Segment(listOf("signal", "desktop"), feel.orbColors,
-            { if (it == "signal") "Traffic light" else "Desktop" },
-            { onFeel(feel.copy(orbColors = it)) })
-    }
-
+    // Theme and orb colours were here. They are gone from the screen, as on
+    // the desktop; whatever was chosen before still applies.
     Pane(icon = Glyph.activity, title = "Touch") {
         ToggleRow("Haptic feedback",
             "A light tick under each press, and a buzz when the tunnel comes up or fails.",
@@ -767,6 +751,45 @@ private fun About(core: RelayCore) {
         Line("Version", core.appVersion)
         Line("Core", core.version)
         Line("Data", core.dataFolder)
+    }
+
+    // Asked only when pressed: nothing here runs on its own.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var asking by remember { mutableStateOf(false) }
+    var answer by remember { mutableStateOf<com.erelay.relay.Updates.Answer?>(null) }
+    Pane(icon = Glyph.refresh, title = "Updates",
+        help = "One request to GitHub for the public list of releases, only when you press the " +
+            "button. Nothing about this phone is sent with it.") {
+        val a = answer
+        Text(when {
+            asking -> "Asking GitHub…"
+            a == null -> "Copies passed along from person to person never hear of a newer one. Check here."
+            !a.ok -> a.error
+            a.newer -> "Relay ${a.latest} is out. This is ${core.appVersion}."
+            else -> "This is the newest: ${core.appVersion}."
+        }, style = Type.small.copy(color = if (a != null && !a.ok) Tone.fail else Tone.textMuted))
+        ButtonRow {
+            if (a != null && a.ok && a.newer) {
+                Btn("Get ${a.latest}", {
+                    try {
+                        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(a.url)))
+                    } catch (e: Exception) {
+                        core.copy(a.url)
+                    }
+                }, strong = true, icon = Glyph.arrowDown)
+            }
+            Btn(if (asking) "Checking…" else "Check for updates", {
+                asking = true
+                scope.launch {
+                    answer = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.erelay.relay.Updates.check(core.appVersion)
+                    }
+                    asking = false
+                }
+            }, enabled = !asking)
+        }
     }
 }
 

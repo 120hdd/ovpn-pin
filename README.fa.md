@@ -65,6 +65,12 @@ Get-Content .\Relay-windows-x64-*.zip.sha256
 3. **Connect** را بزنید. پس از اتصال، باید یک نشانی در بخش **Seen as** ببینید.
 4. برای قطع اتصال، **Disconnect** را بزنید.
 
+**کیل‌سوییچ.** گزینهٔ *Block internet if the connection drops* به‌طور پیش‌فرض روشن است. اگر اتصال قطع شود، تا وقتی دوباره وصل نشوید یا **Disconnect** را نزنید، هیچ ترافیکی از اینترنت معمولی شما بیرون نمی‌رود. در حالت Tunnel، اگر خودِ برنامهٔ تونل از کار بیفتد (کرش، یا آنتی‌ویروسی که `sing-box.exe` را پاک کند)، ویندوز کار را به دست می‌گیرد و اینترنت را برای همهٔ برنامه‌ها جز Relay می‌بندد، تا وقتی Relay دوباره وصل شود، **Disconnect** را بزنید یا Relay را دوباره باز کنید. برداشتن این بستن به تأیید مدیر سیستم نیاز دارد (یک پنجرهٔ UAC). فعلاً این بستن فقط با فایروال ویندوز است (لایهٔ اولِ قفل، که پایین‌تر آمده)؛ پس برنامه‌ای که در فایروال ویندوز قانونِ *allow* مخصوص خودش را دارد با آن نگه داشته نمی‌شود. قفل آن‌ها را هم نگه می‌دارد.
+
+**اینترنت فقط از راه Relay (قفل).** گزینهٔ *Internet only through Relay* به‌طور پیش‌فرض خاموش است و در **Settings**، زیر کیل‌سوییچ قرار دارد. کیل‌سوییچ وقتی کار می‌کند که اتصال قطع شود. قفل برای بقیهٔ وقت‌هاست: وقتی روشن است، این کامپیوتر هر زمان که Relay وصل نیست آفلاین نگه داشته می‌شود. یعنی از لحظهٔ بالا آمدن ویندوز تا وقتی وصل شوید، بعد از **Disconnect**، و بعد از بسته شدن یا کرش Relay. باز کردن Relay آن را برنمی‌دارد. دو راه بیرون آمدن هست: وصل شدن، یا خاموش کردن قفل. روشن و خاموش کردنش هر بار به تأیید مدیر سیستم نیاز دارد (یک پنجرهٔ UAC)، و با خاموش شدن، تنظیم‌های فایروال به همان حالت قبل برمی‌گردد.
+
+**سایت‌های ایرانی مستقیم.** در **Settings → Split tunnelling**، کلید Iran مقصدهای ایرانی را از اینترنت معمولی شما و بقیه را از سرور خارج می‌فرستد. نامی که در فهرست نیست هم روی خط شما پرسیده می‌شود و اگر جوابش یک آدرس ایرانی باشد مستقیم می‌رود؛ مگر DNS شما یکی از سرویس‌های DNS ایرانیِ پراکسی‌دار (شکن، ۴۰۳، بگذر، الکترو، رادار) باشد، که جوابشان نشان نمی‌دهد سایت واقعاً کجاست.
+
 حساب‌ها و تنظیمات در `%LOCALAPPDATA%\Relay` ذخیره می‌شوند. بعداً می‌توانید پوشهٔ استخراج‌شدهٔ برنامه را جابه‌جا کنید.
 
 ### اگر وصل نشد
@@ -72,6 +78,39 @@ Get-Content .\Relay-windows-x64-*.zip.sha256
 - حساب را در **Settings → Accounts** بررسی کنید. برای Surfshark باید *Service credentials* را وارد کرده باشید.
 - اگر فهرست سرورها خالی است، کانفیگ‌ها را از کارت سرویس در **Accounts** دریافت کنید و طبق مرحلهٔ بالا در **Settings → Servers** پین کنید.
 - اگر بعد از بسته‌شدن ناگهانی برنامه، پراکسی ویندوز روشن ماند، Relay را دوباره باز کنید و اتصال را قطع کنید تا تنظیم قبلی برگردد.
+
+### اگر بعد از حذف Relay اینترنت بسته ماند
+
+باز کردن دوبارهٔ Relay، بستنِ فایروالیِ کیل‌سوییچ را برمی‌دارد. قفل (*Internet only through Relay*) را برنمی‌دارد: برای آن، قفل را در **Settings** خاموش کنید، و این کار را پیش از حذف Relay انجام دهید. اگر Relay دیگر روی این کامپیوتر نیست، هر دو را می‌شود دستی برداشت: PowerShell را **با دسترسی مدیر (Run as administrator)** باز کنید و دو تکهٔ زیر را به ترتیب اجرا کنید. اولی فیلترهای خودِ Relay را برمی‌دارد و می‌گوید چند تا پیدا کرد (صفر هم اشکالی ندارد)؛ اگر یکی را نتواند بردارد همان‌جا می‌ایستد و می‌گوید، که معمولاً یعنی این PowerShell با دسترسی مدیر باز نشده است. دومی فایروال ویندوز را برمی‌گرداند.
+
+```powershell
+$wfp = Add-Type -PassThru -Namespace RelayManual -Name Wfp -MemberDefinition @'
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmEngineOpen0(IntPtr server, uint authn, IntPtr identity, IntPtr session, out IntPtr engine);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmFilterDeleteByKey0(IntPtr engine, ref Guid key);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmEngineClose0(IntPtr engine);
+'@
+$engine = [IntPtr]::Zero
+if ($wfp::FwpmEngineOpen0([IntPtr]::Zero, [uint32]::MaxValue, [IntPtr]::Zero, [IntPtr]::Zero, [ref]$engine) -ne 0) { throw 'Could not open the Windows filtering engine.' }
+$removed = 0
+$stuck = 0
+foreach ($i in 0..63) {
+    [Guid]$key = '6d0a1c5e-3b7f-4e52-b0{0:x2}-0052656c6179' -f $i
+    $code = $wfp::FwpmFilterDeleteByKey0($engine, [ref]$key)
+    if ($code -eq 0) { $removed++ } elseif ($code -ne 2150760451 -and $code -ne 2150760456) { $stuck++ }
+}
+[void]$wfp::FwpmEngineClose0($engine)
+if ($stuck) { throw "$stuck of Relay's filters could not be removed. Is this PowerShell running as administrator?" }
+Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Relay\Hold' -Recurse -ErrorAction SilentlyContinue
+"Removed $removed of Relay's filters."
+```
+
+```powershell
+Set-NetFirewallProfile -Profile Domain,Private,Public -DefaultOutboundAction NotConfigured
+Remove-NetFirewallRule -Group 'Relay kill switch' -ErrorAction SilentlyContinue
+Remove-Item 'HKLM:\SOFTWARE\Relay\KillSwitch' -Recurse -ErrorAction SilentlyContinue
+```
+
+(Relay تنظیم قبلی فایروال را در همان کلید رجیستری نگه می‌دارد و معمولاً دقیقاً همان را برمی‌گرداند؛ `NotConfigured` حالت پیش‌فرض ویندوز است. قفل هم مقداری در همین کلید است، پس با پاک شدن کلید قفل هم خاموش می‌شود. اگر این کامپیوتر پیش از Relay ترافیک خروجی را به‌طور پیش‌فرض می‌بست، بعد از این دستورها آن را دوباره در مدیر فایروال خود تنظیم کنید.)
 
 ابزارهای PowerShell ویندوز در [windows/README.md](windows/README.md) و تنظیمات پیشرفتهٔ اپ در [app/README.md](app/README.md) آمده‌اند.
 

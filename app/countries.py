@@ -84,6 +84,8 @@ NAMES = {
     'tr': 'Turkey',         'tw': 'Taiwan',
     'ua': 'Ukraine',        'uk': 'United Kingdom',
     'gb': 'United Kingdom', 'us': 'United States',
+    'gh': 'Ghana',          'im': 'Isle of Man',
+    'li': 'Liechtenstein',  'mc': 'Monaco',
     'uy': 'Uruguay',        'uz': 'Uzbekistan',
     've': 'Venezuela',      'vn': 'Vietnam',
     'za': 'South Africa',
@@ -140,12 +142,12 @@ CITIES = {
 # are the near places and a list that buries them in Asia hides them.
 CONTINENT_ORDER = ('Europe', 'Middle East', 'Asia', 'North America', 'South America', 'Africa', 'Oceania', 'Antarctica')
 CONTINENTS = {
-    'Europe': ('ad', 'al', 'am', 'at', 'az', 'ba', 'be', 'bg', 'by', 'ch', 'cy', 'cz', 'de', 'dk', 'ee', 'es', 'fi', 'fr', 'gb', 'ge', 'gr', 'hr', 'hu', 'ie', 'is', 'it', 'lt', 'lu', 'lv', 'md', 'me', 'mk', 'mt', 'nl', 'no', 'pl', 'pt', 'ro', 'rs', 'ru', 'se', 'si', 'sk', 'tr', 'ua', 'uk'),
+    'Europe': ('ad', 'al', 'am', 'at', 'az', 'ba', 'be', 'bg', 'by', 'ch', 'cy', 'cz', 'de', 'dk', 'ee', 'es', 'fi', 'fr', 'gb', 'ge', 'gr', 'hr', 'hu', 'ie', 'im', 'is', 'it', 'li', 'lt', 'lu', 'lv', 'mc', 'md', 'me', 'mk', 'mt', 'nl', 'no', 'pl', 'pt', 'ro', 'rs', 'ru', 'se', 'si', 'sk', 'tr', 'ua', 'uk'),
     'Middle East': ('ae', 'bh', 'il', 'iq', 'ir', 'jo', 'kw', 'lb', 'om', 'qa', 'sa', 'sy', 'ye'),
     'Asia': ('af', 'bd', 'bn', 'bt', 'cn', 'hk', 'id', 'in', 'jp', 'kg', 'kh', 'kr', 'kz', 'la', 'lk', 'mm', 'mn', 'mo', 'my', 'np', 'ph', 'pk', 'sg', 'th', 'tw', 'uz', 'vn'),
     'North America': ('bs', 'bz', 'ca', 'cr', 'do', 'gl', 'gt', 'hn', 'jm', 'mx', 'pa', 'pr', 'sv', 'us'),
     'South America': ('ar', 'bo', 'br', 'cl', 'co', 'ec', 'pe', 'py', 'uy', 've'),
-    'Africa': ('dz', 'eg', 'ke', 'ma', 'ng', 'tn', 'za'),
+    'Africa': ('dz', 'eg', 'gh', 'ke', 'ma', 'ng', 'tn', 'za'),
     'Oceania': ('au', 'nz'),
     'Antarctica': ('aq',),
 }

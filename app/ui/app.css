@@ -5828,11 +5828,15 @@ canvas.blob__body {
 }
 #reach .reach__all .ico { width: 14px; height: 14px; }
 
+/* ==== The phone-style list cards (Android desktop, #12), switched off with
+   the redesign below: the list is back to its flat rows from before. The
+   #list rules here are scoped to [data-look='new'], which nothing sets;
+   the generic pieces (row__dot, row__lead, marks) still apply. ==== */
 /* The list's own heading, with the count: FASTEST FIRST 72. */
 .listsplit--top { margin: 10px 6px 2px; }
 
 /* Fastest available: the one featured card. */
-#list .row--auto {
+#picker[data-look='new'] #list .row--auto {
   height: auto; margin: 4px 0;
   padding: 11px 12px;
   border: 1px solid color-mix(in srgb, var(--accent, #a196ff) 25%, transparent);
@@ -5841,19 +5845,19 @@ canvas.blob__body {
     color-mix(in srgb, var(--accent, #a196ff) 16%, transparent),
     color-mix(in srgb, var(--ok) 6%, transparent));
 }
-#list .row--auto.is-picked {
+#picker[data-look='new'] #list .row--auto.is-picked {
   border: 1.5px solid color-mix(in srgb, var(--ok) 70%, transparent);
 }
-#list .row--auto::before, #list .row--auto::after { display: none; }
-#list .row--auto .row__auto-icon { width: 40px; height: 40px; border-radius: 13px; }
-#list .row--auto .row__name { font-size: 15px; font-weight: 650; }
-#list .row--auto .row__sub { font-size: 12px; white-space: normal; }
+#picker[data-look='new'] #list .row--auto::before, #picker[data-look='new'] #list .row--auto::after { display: none; }
+#picker[data-look='new'] #list .row--auto .row__auto-icon { width: 40px; height: 40px; border-radius: 13px; }
+#picker[data-look='new'] #list .row--auto .row__name { font-size: 15px; font-weight: 650; }
+#picker[data-look='new'] #list .row--auto .row__sub { font-size: 12px; white-space: normal; }
 
 /* A country: the card is the group, the row inside it is bare. */
 /* Tighter than the phone's card - padding, flag and the gaps between lines
    all a step down - so a 740px window shows five countries rather than
    three and a bit. The same three lines, the same order. */
-#list .group {
+#picker[data-look='new'] #list .group {
   margin: 3px 0;
   border: 1px solid var(--divider);
   border-radius: 18px;
@@ -5861,12 +5865,12 @@ canvas.blob__body {
   overflow: hidden;
   transition: border-color 160ms var(--ease), background 160ms var(--ease);
 }
-#list .group:hover { border-color: rgb(var(--wash) / 0.16); }
-#list .group.is-in {
+#picker[data-look='new'] #list .group:hover { border-color: rgb(var(--wash) / 0.16); }
+#picker[data-look='new'] #list .group.is-in {
   border: 1.5px solid color-mix(in srgb, var(--ok) 60%, transparent);
   background: color-mix(in srgb, var(--ok) 7%, transparent);
 }
-#list .group > .row {
+#picker[data-look='new'] #list .group > .row {
   height: auto;
   margin: 0;
   padding: 9px 4px 9px 10px;
@@ -5877,21 +5881,21 @@ canvas.blob__body {
   box-shadow: none;
   align-items: center;
 }
-#list .group > .row::before,
-#list .group > .row::after { display: none; }
-#list .group > .row:active { transform: none; }
-#list .group > .row > .flag { width: 38px; height: 38px; }
+#picker[data-look='new'] #list .group > .row::before,
+#picker[data-look='new'] #list .group > .row::after { display: none; }
+#picker[data-look='new'] #list .group > .row:active { transform: none; }
+#picker[data-look='new'] #list .group > .row > .flag { width: 38px; height: 38px; }
 /* A card not yet drawn holds a card's height, not an old flat row's 46px:
    content-visibility skips it, and the three lines inside spilled out of
    the 46px it was holding. */
-#list .group > .row { contain-intrinsic-size: auto 77px; }
+#picker[data-look='new'] #list .group > .row { contain-intrinsic-size: auto 77px; }
 /* The lines' own margins space them; the grid's gap on top was 4px more. */
-#list .group > .row .row__copy { gap: 0; }
-#list .group > .row .row__name {
+#picker[data-look='new'] #list .group > .row .row__copy { gap: 0; }
+#picker[data-look='new'] #list .group > .row .row__name {
   font-size: 15px; line-height: 20px; font-weight: 650;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-#list .group > .row .row__meta {
+#picker[data-look='new'] #list .group > .row .row__meta {
   margin-top: 2px;
   font-family: inherit; font-size: 12px; letter-spacing: 0;
   color: var(--text-off);
@@ -5900,7 +5904,7 @@ canvas.blob__body {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   overflow: hidden; white-space: normal;
 }
-#list .group > .row .row__meta b { color: var(--text); font-weight: 600; }
+#picker[data-look='new'] #list .group > .row .row__meta b { color: var(--text); font-weight: 600; }
 .row__dot {
   display: inline-block; width: 6px; height: 6px; margin: 0 5px 1px 0;
   border-radius: 50%; background: var(--ok); vertical-align: middle;
@@ -5923,40 +5927,40 @@ canvas.blob__body {
 .mark[data-kind="p2p"] { color: var(--ok); }
 
 /* The bolt, the star and the chevron, without the track. */
-#list .group .rail {
+#picker[data-look='new'] #list .group .rail {
   background: none; box-shadow: none; border: 0; padding: 0; gap: 0;
 }
-#list .group .rail .rowtest,
-#list .group .rail .star,
-#list .group .rail .expand { width: 36px; height: 36px; }
+#picker[data-look='new'] #list .group .rail .rowtest,
+#picker[data-look='new'] #list .group .rail .star,
+#picker[data-look='new'] #list .group .rail .expand { width: 36px; height: 36px; }
 /* The phone's IconButton: an 18dp glyph in a 36dp seat, in the quiet ink
    at full strength - not a 14px glyph at 62%, which on the card read as a
    control that was switched off. */
-#list .group .rail .ico { width: 18px; height: 18px; }
-#list .group .rail .rowtest:not([data-idle="true"]),
-#list .group .rail .star { opacity: 1; }
+#picker[data-look='new'] #list .group .rail .ico { width: 18px; height: 18px; }
+#picker[data-look='new'] #list .group .rail .rowtest:not([data-idle="true"]),
+#picker[data-look='new'] #list .group .rail .star { opacity: 1; }
 /* A city inside the card: the phone's 32dp seats. */
-#list .group__in .rail .rowtest,
-#list .group__in .rail .star,
-#list .group__in .rail .expand { width: 32px; height: 32px; }
+#picker[data-look='new'] #list .group__in .rail .rowtest,
+#picker[data-look='new'] #list .group__in .rail .star,
+#picker[data-look='new'] #list .group__in .rail .expand { width: 32px; height: 32px; }
 
 /* The chevron turns over when its row is open. */
 .expand__chev {
   fill: none; stroke: currentColor; stroke-width: 2;
   stroke-linecap: round; stroke-linejoin: round;
 }
-.expand .expand__ico { transition: transform 220ms var(--ease); }
-.expand[data-on="true"] .expand__ico { transform: rotate(180deg); }
+#picker[data-look='new'] .expand .expand__ico { transition: transform 220ms var(--ease); }
+#picker[data-look='new'] .expand[data-on="true"] .expand__ico { transform: rotate(180deg); }
 
 /* Its cities, and a one-city country's servers, in a panel inside it. */
-#list .group__in,
-#list .group > .exits {
+#picker[data-look='new'] #list .group__in,
+#picker[data-look='new'] #list .group > .exits {
   margin: 0 12px 12px;
   border-radius: 14px;
   background: rgb(var(--deep) / 0.5);
   overflow: hidden;
 }
-#list .group__in > .row--city {
+#picker[data-look='new'] #list .group__in > .row--city {
   height: auto; min-height: 56px;
   margin: 0;
   padding: 9px 4px 9px 12px;
@@ -5966,20 +5970,20 @@ canvas.blob__body {
   background: transparent;
   box-shadow: none;
 }
-#list .group__in > .row--city:last-of-type { border-bottom: 0; }
-#list .group__in > .row--city::before,
-#list .group__in > .row--city::after { display: none; }
-#list .group__in > .row--city:hover { background: rgb(var(--wash) / 0.035); }
-#list .group__in > .row--city.is-picked { background: color-mix(in srgb, var(--ok) 7%, transparent); }
-#list .group__in .row--city .row__name { font-size: 13.5px; font-weight: 650; }
-#list .group__in .row--city .row__meta { font-family: inherit; font-size: 11.5px; letter-spacing: 0; }
-#list .group__in .row--city > .flag--dot { width: 14px; }
+#picker[data-look='new'] #list .group__in > .row--city:last-of-type { border-bottom: 0; }
+#picker[data-look='new'] #list .group__in > .row--city::before,
+#picker[data-look='new'] #list .group__in > .row--city::after { display: none; }
+#picker[data-look='new'] #list .group__in > .row--city:hover { background: rgb(var(--wash) / 0.035); }
+#picker[data-look='new'] #list .group__in > .row--city.is-picked { background: color-mix(in srgb, var(--ok) 7%, transparent); }
+#picker[data-look='new'] #list .group__in .row--city .row__name { font-size: 13.5px; font-weight: 650; }
+#picker[data-look='new'] #list .group__in .row--city .row__meta { font-family: inherit; font-size: 11.5px; letter-spacing: 0; }
+#picker[data-look='new'] #list .group__in .row--city > .flag--dot { width: 14px; }
 
 /* A one-city country's servers, inside its card: the column may shrink, so
    a long address gives way instead of pushing the row past the window. */
-#list .group > .exits { grid-template-columns: minmax(0, 1fr); padding: 4px; }
-#list .group > .exits .exit { min-width: 0; }
-#list .group > .exits .exit__meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#picker[data-look='new'] #list .group > .exits { grid-template-columns: minmax(0, 1fr); padding: 4px; }
+#picker[data-look='new'] #list .group > .exits .exit { min-width: 0; }
+#picker[data-look='new'] #list .group > .exits .exit__meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Narrow, and only really narrow - the phone's narrow layout: the bolt and
    the star go down to the badge line, so the name and the line under it have
@@ -5988,7 +5992,7 @@ canvas.blob__body {
    has room for the line beside all three, so it gets the phone's wide card:
    the three in one row, centred on the card. */
 @media (max-width: 340px) {
-  #list .group > .row:not(.row--via):not(.row--heads) {
+  #picker[data-look='new'] #list .group > .row:not(.row--via):not(.row--heads) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto auto;
     grid-template-areas:
@@ -5998,25 +6002,25 @@ canvas.blob__body {
     column-gap: 10px;
     row-gap: 0;
   }
-  #list .group > .row > .flag { grid-area: flag; width: 36px; height: 36px; }
-  #list .group > .row .row__copy,
-  #list .group > .row > .rail { display: contents; }
-  #list .group > .row .row__name { grid-area: name; }
-  #list .group > .row .row__meta { grid-area: meta; }
-  #list .group > .row .row__badges { grid-area: badges; margin-top: 4px; }
-  #list .group > .row > .rail .rowtest { grid-area: test; margin-top: 4px; }
-  #list .group > .row > .rail .star { grid-area: star; margin-top: 4px; }
-  #list .group > .row > .rail .expand { grid-area: chev; }
+  #picker[data-look='new'] #list .group > .row > .flag { grid-area: flag; width: 36px; height: 36px; }
+  #picker[data-look='new'] #list .group > .row .row__copy,
+  #picker[data-look='new'] #list .group > .row > .rail { display: contents; }
+  #picker[data-look='new'] #list .group > .row .row__name { grid-area: name; }
+  #picker[data-look='new'] #list .group > .row .row__meta { grid-area: meta; }
+  #picker[data-look='new'] #list .group > .row .row__badges { grid-area: badges; margin-top: 4px; }
+  #picker[data-look='new'] #list .group > .row > .rail .rowtest { grid-area: test; margin-top: 4px; }
+  #picker[data-look='new'] #list .group > .row > .rail .star { grid-area: star; margin-top: 4px; }
+  #picker[data-look='new'] #list .group > .row > .rail .expand { grid-area: chev; }
 }
 /* The red mark of a server that failed is an icon's width in the card,
    not the 118px column it held beside the times - which left the server's
    own name 66px. */
-#list .group .exit__why { width: 28px; height: 28px; justify-content: center; }
+#picker[data-look='new'] #list .group .exit__why { width: 28px; height: 28px; justify-content: center; }
 /* The names in the theme's own ink: an older rule writes them in a fixed
    light grey, which on the White theme was white on white. */
-#list .group .row__name,
-#list .row--auto .row__name { color: var(--text); }
-#list .row--auto .row__sub { color: var(--text-off); }
+#picker[data-look='new'] #list .group .row__name,
+#picker[data-look='new'] #list .row--auto .row__name { color: var(--text); }
+#picker[data-look='new'] #list .row--auto .row__sub { color: var(--text-off); }
 
 /* ----------------------------------------- controls brought back for the
    features behind them: how Windows is routed, the split tunnel, sharing on
@@ -6609,6 +6613,20 @@ canvas.blob__body {
   box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.16);
 }
 
+/* The old .go button (see "THE THREE PIECES" above) in the new home's slot.
+   Only where it sits and how tall it is: its face, its sliding word and its
+   two lights are the .go rules, unchanged. 40px because the lights were
+   sized to fit inside exactly that - taller and they float, shorter and the
+   overflow clips them into a band. */
+.home-go-slot {
+  flex: none;
+  height: 40px;
+  margin-top: 14px;
+  font-size: 15px;
+}
+.home-go-slot:disabled { opacity: 0.45; cursor: default; }
+.home-go-slot:disabled:active { transform: none; }
+
 .home-hint {
   display: flex; align-items: center; justify-content: center; gap: 12px;
   margin-top: 10px; min-height: 16px;
@@ -6651,6 +6669,7 @@ canvas.blob__body {
   .home-card__chips { margin-top: 6px; }
   .home-addr { padding: 8px 0 9px; }
   .home-go { height: 46px; margin-top: 10px; font-size: 16px; }
+  .home-go-slot { margin-top: 10px; }
   .home-hint { margin-top: 6px; }
 }
 
@@ -7435,492 +7454,497 @@ canvas.blob__body {
 #prefs .sv .fold__what { text-transform: none; letter-spacing: 0; }
 #prefs .sv .fold__cap { gap: 12px; }
 
+/* ==== The redesigned location list (Nov 2026), switched off: the list is
+   back to the look it had before, by request. Every rule below is scoped
+   to [data-look='new'], which nothing sets; the unscoped few (exit name
+   pieces, the home flag, Settings) still apply. Delete the attribute
+   from the selectors to bring the redesign back. ==== */
 /* ==== the location list, flat: the same language as the settings ==== */
-#picker, #srcDlg {
+#picker[data-look='new'], #srcDlg[data-look='new'] {
   --set-card: rgb(var(--wash) / 0.045);
   --set-card2: rgb(var(--wash) / 0.075);
   --set-line: rgb(var(--wash) / 0.07);
   --set-teal: #4fdcbc;
   --set-ink: #0b2a23;
 }
-#picker *, #srcDlg * { box-shadow: none !important; text-shadow: none !important; }
-#picker .sheet__top, #srcDlg .sheet__top { min-height: 56px; padding: 0 14px; gap: 10px; align-items: center; }
-#picker .sheet__kicker, #srcDlg .sheet__kicker { display: none; }
-#picker .sheet__heading, #srcDlg .sheet__heading { justify-content: center; }
-#picker .sheet__title, #srcDlg .sheet__title { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: 0; }
-#picker #pickerClose, #srcDlg #srcClose {
+#picker[data-look='new'] *, #srcDlg[data-look='new'] * { box-shadow: none !important; text-shadow: none !important; }
+#picker[data-look='new'] .sheet__top, #srcDlg[data-look='new'] .sheet__top { min-height: 56px; padding: 0 14px; gap: 10px; align-items: center; }
+#picker[data-look='new'] .sheet__kicker, #srcDlg[data-look='new'] .sheet__kicker { display: none; }
+#picker[data-look='new'] .sheet__heading, #srcDlg[data-look='new'] .sheet__heading { justify-content: center; }
+#picker[data-look='new'] .sheet__title, #srcDlg[data-look='new'] .sheet__title { font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: 0; }
+#picker[data-look='new'] #pickerClose, #srcDlg[data-look='new'] #srcClose {
   width: 30px; height: 30px; min-width: 0; border-radius: 50%;
   background: rgb(var(--wash) / 0.09); color: var(--text);
   box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.1) !important;
 }
-#picker #pickerClose:hover, #srcDlg #srcClose:hover { background: rgb(var(--wash) / 0.16); }
-#picker #pickerClose svg, #srcDlg #srcClose .ico { width: 13px; height: 13px; }
+#picker[data-look='new'] #pickerClose:hover, #srcDlg[data-look='new'] #srcClose:hover { background: rgb(var(--wash) / 0.16); }
+#picker[data-look='new'] #pickerClose svg, #srcDlg[data-look='new'] #srcClose .ico { width: 13px; height: 13px; }
 
 /* search: one flat field */
-#picker .rig { margin: 0 14px 8px; padding: 0; height: 40px; border-radius: 10px; background: var(--set-card); overflow: hidden; }
-#picker .rig__glow, #picker .rig__dark, #picker .rig__pale, #picker .rig__edge,
-#picker .rig__spark, #picker .rig__keyring { display: none; }
-#picker .rig__main { position: relative; display: flex; align-items: center; height: 40px; border: 1px solid transparent; border-radius: 10px; background: none; }
-#picker .rig:focus-within .rig__main { border-color: var(--set-teal); }
-#picker .rig__in {
+#picker[data-look='new'] .rig { margin: 0 14px 8px; padding: 0; height: 40px; border-radius: 10px; background: var(--set-card); overflow: hidden; }
+#picker[data-look='new'] .rig__glow, #picker[data-look='new'] .rig__dark, #picker[data-look='new'] .rig__pale, #picker[data-look='new'] .rig__edge,
+#picker[data-look='new'] .rig__spark, #picker[data-look='new'] .rig__keyring { display: none; }
+#picker[data-look='new'] .rig__main { position: relative; display: flex; align-items: center; height: 40px; border: 1px solid transparent; border-radius: 10px; background: none; }
+#picker[data-look='new'] .rig:focus-within .rig__main { border-color: var(--set-teal); }
+#picker[data-look='new'] .rig__in {
   position: absolute; inset: 0; width: 100%; height: 100%; padding: 0 44px 0 38px;
   border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 13px;
 }
-#picker .rig__hint {
+#picker[data-look='new'] .rig__hint {
   position: absolute; left: 38px; top: 0; height: 40px; display: flex; align-items: center;
   font-size: 13px; color: var(--text-off); pointer-events: none;
   -webkit-mask-image: none; mask-image: none; background: none; width: auto;
 }
-#picker .rig__lens { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); display: grid; color: var(--text-off); }
-#picker .rig__lens .ico { width: 16px; height: 16px; }
-#picker .rig:focus-within .rig__lens { color: var(--set-teal); }
-#picker .rig__key {
+#picker[data-look='new'] .rig__lens { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); display: grid; color: var(--text-off); }
+#picker[data-look='new'] .rig__lens .ico { width: 16px; height: 16px; }
+#picker[data-look='new'] .rig:focus-within .rig__lens { color: var(--set-teal); }
+#picker[data-look='new'] .rig__key {
   position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
   width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 6px;
   background: var(--set-card2); color: var(--text-off); font-size: 11px; font-weight: 700;
 }
 
 /* sort and source: a segment and a chip */
-#picker .reach { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 14px 8px; border: 0; background: none; }
-#picker .pair--sort {
+#picker[data-look='new'] .reach { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 14px 8px; border: 0; background: none; }
+#picker[data-look='new'] .pair--sort {
   flex: none; display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px;
   border: 0; border-radius: 9px; background: var(--set-card);
 }
-#picker .pair__slide { display: none; }
-#picker .pair__opt {
+#picker[data-look='new'] .pair__slide { display: none; }
+#picker[data-look='new'] .pair__opt {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 12px;
   border: 0; border-radius: 7px; background: none; color: var(--text-muted); font-size: 11.5px; font-weight: 600;
 }
-#picker .pair__opt .ico { width: 14px; height: 14px; }
-#picker .pair__opt[aria-selected='true'] { background: var(--set-teal); color: var(--set-ink); }
-#picker .listhead--pick {
+#picker[data-look='new'] .pair__opt .ico { width: 14px; height: 14px; }
+#picker[data-look='new'] .pair__opt[aria-selected='true'] { background: var(--set-teal); color: var(--set-ink); }
+#picker[data-look='new'] .listhead--pick {
   margin-left: auto; height: 32px; padding: 0 10px 0 12px; gap: 6px; border: 0; border-radius: 9px;
   background: var(--set-card); color: var(--text); font-size: 11.5px; font-weight: 600;
 }
-#picker .listhead--pick:hover { background: var(--set-card2); }
-#picker .reach__bar { display: none; }
-#picker .reach__line { padding: 0 16px; }
-#picker .reach__said { margin: 0 0 6px; font-size: 11px; }
-#picker .reach__said:empty { display: none; }
+#picker[data-look='new'] .listhead--pick:hover { background: var(--set-card2); }
+#picker[data-look='new'] .reach__bar { display: none; }
+#picker[data-look='new'] .reach__line { padding: 0 16px; }
+#picker[data-look='new'] .reach__said { margin: 0 0 6px; font-size: 11px; }
+#picker[data-look='new'] .reach__said:empty { display: none; }
 
 /* the list */
-#picker .sheet__list { padding: 0 14px 14px; }
-#picker #list .listsplit {
+#picker[data-look='new'] .sheet__list { padding: 0 14px 14px; }
+#picker[data-look='new'] #list .listsplit {
   margin: 12px 0 6px; padding: 0 2px; border: 0;
   font-size: 10.5px; line-height: 14px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-off);
 }
-#picker #list .listsplit b { margin-left: 4px; color: var(--text-muted); font-weight: 700; }
-#picker #list .empty { margin: 0; padding: 18px 12px; border-radius: 12px; background: var(--set-card); color: var(--text-off); font-size: 12px; text-align: center; }
+#picker[data-look='new'] #list .listsplit b { margin-left: 4px; color: var(--text-muted); font-weight: 700; }
+#picker[data-look='new'] #list .empty { margin: 0; padding: 18px 12px; border-radius: 12px; background: var(--set-card); color: var(--text-off); font-size: 12px; text-align: center; }
 
 /* fastest available */
-#picker #list .row--auto {
+#picker[data-look='new'] #list .row--auto {
   display: flex; align-items: center; gap: 12px; width: 100%; height: auto; margin: 0; padding: 11px 12px;
   border: 1.5px solid transparent; border-radius: 12px; background: var(--set-card);
 }
-#picker #list .row--auto:hover { background: var(--set-card2); }
-#picker #list .row--auto.is-picked { border-color: var(--set-teal); }
-#picker #list .row--auto .row__auto-icon {
+#picker[data-look='new'] #list .row--auto:hover { background: var(--set-card2); }
+#picker[data-look='new'] #list .row--auto.is-picked { border-color: var(--set-teal); }
+#picker[data-look='new'] #list .row--auto .row__auto-icon {
   width: 36px; height: 36px; border: 0; border-radius: 9px; display: grid; place-items: center;
   background: rgba(79, 220, 188, 0.14); color: var(--set-teal); font-size: 15px;
 }
-#picker #list .row--auto .row__name { font-size: 13.5px; line-height: 18px; font-weight: 600; color: var(--text); }
-#picker #list .row--auto .row__sub { margin-top: 1px; font-size: 11px; line-height: 15px; color: var(--text-off); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#picker[data-look='new'] #list .row--auto .row__name { font-size: 13.5px; line-height: 18px; font-weight: 600; color: var(--text); }
+#picker[data-look='new'] #list .row--auto .row__sub { margin-top: 1px; font-size: 11px; line-height: 15px; color: var(--text-off); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* a country: one flat card, a row inside */
-#picker #list .group {
+#picker[data-look='new'] #list .group {
   margin: 0 0 6px; border: 1.5px solid transparent; border-radius: 12px; background: var(--set-card); overflow: hidden;
 }
-#picker #list .group:hover { border-color: transparent; }
-#picker #list .group.is-in { border-color: var(--set-teal); background: var(--set-card); }
-#picker #list .group > .row {
+#picker[data-look='new'] #list .group:hover { border-color: transparent; }
+#picker[data-look='new'] #list .group.is-in { border-color: var(--set-teal); background: var(--set-card); }
+#picker[data-look='new'] #list .group > .row {
   display: flex; align-items: center; gap: 12px; padding: 10px 6px 10px 12px; contain-intrinsic-size: auto 58px;
 }
-#picker #list .group > .row:hover { background: var(--set-card2); }
-#picker #list .row.is-cursor { background: var(--set-card2); }
-#picker #list .row.is-cursor::before, #picker #list .row.is-cursor::after,
-#picker #list .row::before, #picker #list .row::after { display: none; }
-#picker #list .group > .row > .flag { width: 34px; height: 34px; }
-#picker #list .flag { box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.12) !important; }
+#picker[data-look='new'] #list .group > .row:hover { background: var(--set-card2); }
+#picker[data-look='new'] #list .row.is-cursor { background: var(--set-card2); }
+#picker[data-look='new'] #list .row.is-cursor::before, #picker[data-look='new'] #list .row.is-cursor::after,
+#picker[data-look='new'] #list .row::before, #picker[data-look='new'] #list .row::after { display: none; }
+#picker[data-look='new'] #list .group > .row > .flag { width: 34px; height: 34px; }
+#picker[data-look='new'] #list .flag { box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.12) !important; }
 /* the name on the first line; who runs it and the facts on the second */
-#picker #list .group > .row .row__copy {
+#picker[data-look='new'] #list .group > .row .row__copy {
   flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 7px; row-gap: 1px; align-items: center;
 }
-#picker #list .group > .row .row__name { grid-column: 1 / -1; font-size: 13.5px; line-height: 18px; font-weight: 600; color: var(--text); }
-#picker #list .group > .row .row__badges { grid-column: 1; grid-row: 2; margin: 0; min-height: 0; gap: 4px; }
-#picker #list .group > .row .row__badges .mark { display: none; }
-#picker #list .group > .row .row__badges .row__tag { width: 15px; height: 15px; }
-#picker #list .group > .row .row__badges .row__tag .row__mark { width: 14px; height: 14px; }
-#picker #list .group > .row .row__meta {
+#picker[data-look='new'] #list .group > .row .row__name { grid-column: 1 / -1; font-size: 13.5px; line-height: 18px; font-weight: 600; color: var(--text); }
+#picker[data-look='new'] #list .group > .row .row__badges { grid-column: 1; grid-row: 2; margin: 0; min-height: 0; gap: 4px; }
+#picker[data-look='new'] #list .group > .row .row__badges .mark { display: none; }
+#picker[data-look='new'] #list .group > .row .row__badges .row__tag { width: 15px; height: 15px; }
+#picker[data-look='new'] #list .group > .row .row__badges .row__tag .row__mark { width: 14px; height: 14px; }
+#picker[data-look='new'] #list .group > .row .row__meta {
   grid-column: 2; grid-row: 2; margin: 0; display: block; -webkit-line-clamp: unset;
   font-size: 11px; line-height: 15px; color: var(--text-off); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-#picker #list .group > .row .row__meta b { color: var(--text); font-weight: 600; }
-#picker #list .row__dot { width: 6px; height: 6px; margin: 0 5px 1px 0; background: var(--set-teal); }
+#picker[data-look='new'] #list .group > .row .row__meta b { color: var(--text); font-weight: 600; }
+#picker[data-look='new'] #list .row__dot { width: 6px; height: 6px; margin: 0 5px 1px 0; background: var(--set-teal); }
 
 /* the three seats at the end of a row */
-#picker #list .rail { flex: none; display: flex; align-items: center; gap: 0; margin: 0; padding: 0; border: 0; background: none; }
-#picker #list .rail .rowtest, #picker #list .rail .star, #picker #list .rail .expand {
+#picker[data-look='new'] #list .rail { flex: none; display: flex; align-items: center; gap: 0; margin: 0; padding: 0; border: 0; background: none; }
+#picker[data-look='new'] #list .rail .rowtest, #picker[data-look='new'] #list .rail .star, #picker[data-look='new'] #list .rail .expand {
   width: 30px; height: 30px; border-radius: 8px; color: var(--text-off); opacity: 1;
 }
-#picker #list .rail .rowtest:hover, #picker #list .rail .star:hover, #picker #list .rail .expand:hover { background: rgb(var(--wash) / 0.1); color: var(--text); }
-#picker #list .rail .rowtest::before, #picker #list .rail .star::before, #picker #list .rail .expand::before { display: none; }
-#picker #list .rail .ico { width: 16px; height: 16px; }
-#picker #list .rail .star[data-on='true'] { color: #f5b942; }
-#picker #list .rail .rowtest[data-busy='true'] { color: var(--set-teal); }
-#picker #list .rail .expand[data-on='true'] { color: var(--set-teal); }
-#picker #list .rail .expand--empty { visibility: hidden; }
+#picker[data-look='new'] #list .rail .rowtest:hover, #picker[data-look='new'] #list .rail .star:hover, #picker[data-look='new'] #list .rail .expand:hover { background: rgb(var(--wash) / 0.1); color: var(--text); }
+#picker[data-look='new'] #list .rail .rowtest::before, #picker[data-look='new'] #list .rail .star::before, #picker[data-look='new'] #list .rail .expand::before { display: none; }
+#picker[data-look='new'] #list .rail .ico { width: 16px; height: 16px; }
+#picker[data-look='new'] #list .rail .star[data-on='true'] { color: #f5b942; }
+#picker[data-look='new'] #list .rail .rowtest[data-busy='true'] { color: var(--set-teal); }
+#picker[data-look='new'] #list .rail .expand[data-on='true'] { color: var(--set-teal); }
+#picker[data-look='new'] #list .rail .expand--empty { visibility: hidden; }
 
 /* the cities inside a country */
-#picker #list .group__in { margin: 0; padding: 0; border: 0; border-top: 1px solid var(--set-line); border-radius: 0; background: rgb(0 0 0 / 0.14); }
-#picker #list .row--city {
+#picker[data-look='new'] #list .group__in { margin: 0; padding: 0; border: 0; border-top: 1px solid var(--set-line); border-radius: 0; background: rgb(0 0 0 / 0.14); }
+#picker[data-look='new'] #list .row--city {
   grid-template-columns: 34px minmax(0, 1fr) auto auto; column-gap: 12px; row-gap: 1px;
   width: 100%; height: auto; margin: 0; padding: 8px 6px 8px 12px; border: 0; border-radius: 0; background: none;
 }
-#picker #list .row--city + .row--city, #picker #list .exits + .row--city { border-top: 1px solid var(--set-line); }
-#picker #list .row--city:hover { background: var(--set-card2); }
-#picker #list .row--city.is-picked .row__name { color: var(--set-teal); }
-#picker #list .row--city > .flag--dot { justify-self: center; width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--wash) / 0.28); background-image: none; }
-#picker #list .row--city .row__name { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text); }
-#picker #list .row--city .row__nick, #picker #list .row--city .row__via { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--text-off); }
-#picker #list .row--city .row__meta { gap: 6px; font-size: 11px; line-height: 15px; color: var(--text-off); }
-#picker #list .row--city .row__meta .row__tag { width: 14px; height: 14px; }
-#picker #list .row--city .row__ping { font-size: 11px; font-weight: 700; }
-#picker #list .mark[data-kind] { font-size: 9.5px; line-height: 14px; letter-spacing: 0.08em; }
+#picker[data-look='new'] #list .row--city + .row--city, #picker[data-look='new'] #list .exits + .row--city { border-top: 1px solid var(--set-line); }
+#picker[data-look='new'] #list .row--city:hover { background: var(--set-card2); }
+#picker[data-look='new'] #list .row--city.is-picked .row__name { color: var(--set-teal); }
+#picker[data-look='new'] #list .row--city > .flag--dot { justify-self: center; width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--wash) / 0.28); background-image: none; }
+#picker[data-look='new'] #list .row--city .row__name { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text); }
+#picker[data-look='new'] #list .row--city .row__nick, #picker[data-look='new'] #list .row--city .row__via { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--text-off); }
+#picker[data-look='new'] #list .row--city .row__meta { gap: 6px; font-size: 11px; line-height: 15px; color: var(--text-off); }
+#picker[data-look='new'] #list .row--city .row__meta .row__tag { width: 14px; height: 14px; }
+#picker[data-look='new'] #list .row--city .row__ping { font-size: 11px; font-weight: 700; }
+#picker[data-look='new'] #list .mark[data-kind] { font-size: 9.5px; line-height: 14px; letter-spacing: 0.08em; }
 
 /* one city's own exits */
-#picker #list .exits { margin: 0; padding: 4px 12px 10px 58px; border: 0; background: none; display: grid; gap: 4px; }
-#picker #list .exit { margin: 0; padding: 7px 10px; border: 0; border-radius: 8px; background: var(--set-card2); font-size: 11.5px; }
-#picker #list .exit:hover { background: rgb(var(--wash) / 0.12); }
+#picker[data-look='new'] #list .exits { margin: 0; padding: 4px 12px 10px 58px; border: 0; background: none; display: grid; gap: 4px; }
+#picker[data-look='new'] #list .exit { margin: 0; padding: 7px 10px; border: 0; border-radius: 8px; background: var(--set-card2); font-size: 11.5px; }
+#picker[data-look='new'] #list .exit:hover { background: rgb(var(--wash) / 0.12); }
 
 /* which exits to offer: flat rows, and no folder to choose */
-#srcDlg .sheet__body { padding: 0 14px 14px; }
-#srcDlg .menu { display: block; border: 0; padding: 0; border-radius: 12px; background: var(--set-card); overflow: hidden; }
-#srcDlg .menu__row { padding: 12px; border: 0; }
-#srcDlg .menu__row + .menu__row { border-top: 1px solid var(--set-line); }
-#srcDlg .menu__row:hover { background: var(--set-card2); }
-#srcDlg .menu__name { font-size: 13.5px; font-weight: 600; }
-#srcDlg .menu__note { font-size: 11px; color: var(--text-off); }
-#srcDlg .pane--strip { display: none; }
-#picker #list .exits { grid-template-columns: minmax(0, 1fr); }
-#picker #list .exit { width: 100%; min-width: 0; }
-#picker #list .exits { padding: 4px 10px 10px; }
-#picker #list .exit { gap: 8px; }
-#picker #list .exit .exit__name { flex: 1 1 0; min-width: 0; }
-#picker #list .exit .exit__meta { flex: none; width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#picker #list .exit .exit__ping { flex: none; width: 66px; }
-#picker #list .exit .exit__num { margin-left: 6px; color: var(--text-off); }
-#picker .rig__hint { top: 0; bottom: 0; transform: none; margin: 0; padding: 0; line-height: 40px; }
-#picker .pair__opt[aria-selected='true'] .ico { color: inherit; opacity: 1; }
-#picker #list .row--city > .flag--dot::before, #picker #list .row--city > .flag--dot::after { display: none; }
-#picker #list .exit .exit__why { flex: none; width: 66px; display: flex; justify-content: flex-end; }
+#srcDlg[data-look='new'] .sheet__body { padding: 0 14px 14px; }
+#srcDlg[data-look='new'] .menu { display: block; border: 0; padding: 0; border-radius: 12px; background: var(--set-card); overflow: hidden; }
+#srcDlg[data-look='new'] .menu__row { padding: 12px; border: 0; }
+#srcDlg[data-look='new'] .menu__row + .menu__row { border-top: 1px solid var(--set-line); }
+#srcDlg[data-look='new'] .menu__row:hover { background: var(--set-card2); }
+#srcDlg[data-look='new'] .menu__name { font-size: 13.5px; font-weight: 600; }
+#srcDlg[data-look='new'] .menu__note { font-size: 11px; color: var(--text-off); }
+#srcDlg[data-look='new'] .pane--strip { display: none; }
+#picker[data-look='new'] #list .exits { grid-template-columns: minmax(0, 1fr); }
+#picker[data-look='new'] #list .exit { width: 100%; min-width: 0; }
+#picker[data-look='new'] #list .exits { padding: 4px 10px 10px; }
+#picker[data-look='new'] #list .exit { gap: 8px; }
+#picker[data-look='new'] #list .exit .exit__name { flex: 1 1 0; min-width: 0; }
+#picker[data-look='new'] #list .exit .exit__meta { flex: none; width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#picker[data-look='new'] #list .exit .exit__ping { flex: none; width: 66px; }
+#picker[data-look='new'] #list .exit .exit__num { margin-left: 6px; color: var(--text-off); }
+#picker[data-look='new'] .rig__hint { top: 0; bottom: 0; transform: none; margin: 0; padding: 0; line-height: 40px; }
+#picker[data-look='new'] .pair__opt[aria-selected='true'] .ico { color: inherit; opacity: 1; }
+#picker[data-look='new'] #list .row--city > .flag--dot::before, #picker[data-look='new'] #list .row--city > .flag--dot::after { display: none; }
+#picker[data-look='new'] #list .exit .exit__why { flex: none; width: 66px; display: flex; justify-content: flex-end; }
 .exit__name { display: flex; align-items: baseline; gap: 6px; }
 .exit__where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exit__num { flex: none; }
-#picker #list .exit .exit__num { margin-left: 0; }
+#picker[data-look='new'] #list .exit .exit__num { margin-left: 0; }
 
 /* ==== the location list, approved design: quiet flags in the wind ==== */
-#picker { --card-c: rgb(var(--wash) / 0.05); --card-c2: rgb(var(--wash) / 0.085); --line-c: rgb(var(--wash) / 0.075); }
+#picker[data-look='new'] { --card-c: rgb(var(--wash) / 0.05); --card-c2: rgb(var(--wash) / 0.085); --line-c: rgb(var(--wash) / 0.075); }
 
 /* the title, with the totals beside it */
-#picker .sheet__heading { flex-direction: row; align-items: baseline; gap: 10px; min-width: 0; }
-#picker .sheet__title { font-size: 20px; line-height: 26px; }
-#picker .sheet__count { font-size: 11px; color: var(--text-off); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#picker[data-look='new'] .sheet__heading { flex-direction: row; align-items: baseline; gap: 10px; min-width: 0; }
+#picker[data-look='new'] .sheet__title { font-size: 20px; line-height: 26px; }
+#picker[data-look='new'] .sheet__count { font-size: 11px; color: var(--text-off); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* search: one taller field with a teal lens */
-#picker .rig { height: 44px; margin: 0 14px; border-radius: 14px; background: var(--card-c); }
-#picker .rig__main { height: 44px; border-radius: 14px; border-color: var(--line-c); }
-#picker .rig__in { padding: 0 52px 0 40px; font-size: 13.5px; }
-#picker .rig__hint { left: 40px; height: 44px; line-height: 44px; font-size: 13.5px; }
-#picker .rig__lens { left: 14px; color: var(--set-teal); }
-#picker .rig__key { right: 10px; width: auto; min-width: 22px; padding: 0 7px; }
+#picker[data-look='new'] .rig { height: 44px; margin: 0 14px; border-radius: 14px; background: var(--card-c); }
+#picker[data-look='new'] .rig__main { height: 44px; border-radius: 14px; border-color: var(--line-c); }
+#picker[data-look='new'] .rig__in { padding: 0 52px 0 40px; font-size: 13.5px; }
+#picker[data-look='new'] .rig__hint { left: 40px; height: 44px; line-height: 44px; font-size: 13.5px; }
+#picker[data-look='new'] .rig__lens { left: 14px; color: var(--set-teal); }
+#picker[data-look='new'] .rig__key { right: 10px; width: auto; min-width: 22px; padding: 0 7px; }
 
 /* tabs for what the list shows, and the one sort button */
-#picker .reach { margin: 12px 14px 0; padding: 0; gap: 10px; border-bottom: 1px solid var(--line-c); align-items: flex-end; }
-#picker .ltabs { display: flex; align-items: flex-end; gap: 20px; min-width: 0; }
-#picker .ltabs__tab {
+#picker[data-look='new'] .reach { margin: 12px 14px 0; padding: 0; gap: 10px; border-bottom: 1px solid var(--line-c); align-items: flex-end; }
+#picker[data-look='new'] .ltabs { display: flex; align-items: flex-end; gap: 20px; min-width: 0; }
+#picker[data-look='new'] .ltabs__tab {
   position: relative; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 0 8px;
   border: 0; background: none; color: var(--text-off); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer;
 }
-#picker .ltabs__tab i {
+#picker[data-look='new'] .ltabs__tab i {
   font-style: normal; font-size: 10.5px; font-weight: 700; line-height: 16px; padding: 0 6px;
   border-radius: 999px; background: var(--card-c2); color: var(--text-off);
 }
-#picker .ltabs__ico { width: 14px; height: 14px; flex: none; margin-right: -1px; }
-#picker .ltabs__tab[aria-selected='true'] .ltabs__ico { color: var(--set-teal); }
-#picker .ltabs__tab:hover:not(:disabled) { color: var(--text-muted); }
-#picker .ltabs__tab[aria-selected='true'] { color: var(--text); }
-#picker .ltabs__tab[aria-selected='true'] i { background: rgba(79, 220, 188, 0.16); color: var(--set-teal); }
-#picker .ltabs__tab[aria-selected='true']::after {
+#picker[data-look='new'] .ltabs__ico { width: 14px; height: 14px; flex: none; margin-right: -1px; }
+#picker[data-look='new'] .ltabs__tab[aria-selected='true'] .ltabs__ico { color: var(--set-teal); }
+#picker[data-look='new'] .ltabs__tab:hover:not(:disabled) { color: var(--text-muted); }
+#picker[data-look='new'] .ltabs__tab[aria-selected='true'] { color: var(--text); }
+#picker[data-look='new'] .ltabs__tab[aria-selected='true'] i { background: rgba(79, 220, 188, 0.16); color: var(--set-teal); }
+#picker[data-look='new'] .ltabs__tab[aria-selected='true']::after {
   content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--set-teal);
 }
-#picker .ltabs__tab:disabled { opacity: 0.45; cursor: default; }
-#picker .ltabs__more {
+#picker[data-look='new'] .ltabs__tab:disabled { opacity: 0.45; cursor: default; }
+#picker[data-look='new'] .ltabs__more {
   align-self: center; margin-bottom: 8px; width: 26px; height: 26px; display: grid; place-items: center;
   border: 0; border-radius: 7px; background: var(--card-c); color: var(--text-off); cursor: pointer;
 }
-#picker .ltabs__more[hidden] { display: none; }
-#picker .ltabs__more[data-on='true'] { color: var(--set-teal); }
-#picker .ltabs__more .ico { width: 14px; height: 14px; }
-#picker .lsort {
+#picker[data-look='new'] .ltabs__more[hidden] { display: none; }
+#picker[data-look='new'] .ltabs__more[data-on='true'] { color: var(--set-teal); }
+#picker[data-look='new'] .ltabs__more .ico { width: 14px; height: 14px; }
+#picker[data-look='new'] .lsort {
   margin: 0 0 7px auto; height: 28px; padding: 0 10px; display: flex; align-items: center; gap: 6px;
   border: 0; border-radius: 8px; background: var(--card-c); color: var(--text-muted);
   font: inherit; font-size: 11.5px; font-weight: 650; cursor: pointer; white-space: nowrap;
 }
-#picker .lsort:hover { background: var(--card-c2); color: var(--text); }
-#picker .lsort .ico { width: 14px; height: 14px; color: var(--set-teal); }
-#picker .reach__line { padding: 8px 16px 0; }
-#picker .reach__said { margin: 0; }
+#picker[data-look='new'] .lsort:hover { background: var(--card-c2); color: var(--text); }
+#picker[data-look='new'] .lsort .ico { width: 14px; height: 14px; color: var(--set-teal); }
+#picker[data-look='new'] .reach__line { padding: 8px 16px 0; }
+#picker[data-look='new'] .reach__said { margin: 0; }
 
 /* the caption: the order in force; a count only for a search */
-#picker #list .listsplit--top { margin: 14px 0 7px; }
-#picker #list .listsplit--top b { display: none; }
-#picker #list .listsplit--top.is-search b { display: inline; }
-#picker .sheet__list { padding: 10px 14px 14px; }
+#picker[data-look='new'] #list .listsplit--top { margin: 14px 0 7px; }
+#picker[data-look='new'] #list .listsplit--top b { display: none; }
+#picker[data-look='new'] #list .listsplit--top.is-search b { display: inline; }
+#picker[data-look='new'] .sheet__list { padding: 10px 14px 14px; }
 
 /* every card: a quiet flag on the left edge, fading out to the right */
-#picker #list .group, #picker #list .row--auto {
+#picker[data-look='new'] #list .group, #picker[data-look='new'] #list .row--auto {
   position: relative; margin: 0 0 6px; border: 1.5px solid transparent; border-radius: 12px;
   background: var(--card-c); overflow: hidden;
 }
-#picker #list .group.is-in, #picker #list .row--auto.is-picked { border-color: var(--set-teal); }
-#picker #list .cloth {
+#picker[data-look='new'] #list .group.is-in, #picker[data-look='new'] #list .row--auto.is-picked { border-color: var(--set-teal); }
+#picker[data-look='new'] #list .cloth {
   position: absolute; left: 0; top: 0; height: 52px; width: 104px; pointer-events: none;
   background-image: var(--flag); background-size: cover; background-position: center;
   filter: saturate(0.72) brightness(0.62);
   -webkit-mask-image: linear-gradient(to right, rgba(0,0,0,.9) 0%, rgba(0,0,0,.75) 30%, transparent 100%);
   mask-image: linear-gradient(to right, rgba(0,0,0,.9) 0%, rgba(0,0,0,.75) 30%, transparent 100%);
 }
-#picker #list .cloth::before {
+#picker[data-look='new'] #list .cloth::before {
   content: ''; position: absolute; inset: 0;
   background: url('flag-silk.png') center / 100% 100% no-repeat;
   mix-blend-mode: soft-light; opacity: 0.38;
 }
-#picker #list .cloth::after {
+#picker[data-look='new'] #list .cloth::after {
   content: ''; position: absolute; inset: 0;
   background: linear-gradient(180deg, rgba(0,0,0,.28), transparent 30%, transparent 70%, rgba(0,0,0,.34));
 }
-#picker #list .cloth--auto { background: linear-gradient(120deg, #2f8f7c, #4b4690 75%, transparent); filter: none; }
+#picker[data-look='new'] #list .cloth--auto { background: linear-gradient(120deg, #2f8f7c, #4b4690 75%, transparent); filter: none; }
 
 /* the country row */
-#picker #list .group > .row, #picker #list .row--auto {
+#picker[data-look='new'] #list .group > .row, #picker[data-look='new'] #list .row--auto {
   position: relative; display: flex; align-items: center; gap: 0; width: 100%;
   min-height: 52px; height: 52px; padding: 0 6px 0 100px; border: 0; border-radius: 0; background: none;
   contain-intrinsic-size: auto 52px;
 }
-#picker #list .group > .row:hover { background: linear-gradient(90deg, transparent 0%, var(--card-c2) 40%); }
-#picker #list .row.is-cursor { background: linear-gradient(90deg, transparent 0%, var(--card-c2) 40%); }
-#picker #list .group > .row .row__copy {
+#picker[data-look='new'] #list .group > .row:hover { background: linear-gradient(90deg, transparent 0%, var(--card-c2) 40%); }
+#picker[data-look='new'] #list .row.is-cursor { background: linear-gradient(90deg, transparent 0%, var(--card-c2) 40%); }
+#picker[data-look='new'] #list .group > .row .row__copy {
   position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;
 }
-#picker #list .group > .row .row__name { font-size: 14px; line-height: 18px; font-weight: 650; color: var(--text); }
-#picker #list .group > .row .row__copy > .row__badges { order: 2; }
-#picker #list .group > .row .row__copy > .row__meta { order: 3; }
+#picker[data-look='new'] #list .group > .row .row__name { font-size: 14px; line-height: 18px; font-weight: 650; color: var(--text); }
+#picker[data-look='new'] #list .group > .row .row__copy > .row__badges { order: 2; }
+#picker[data-look='new'] #list .group > .row .row__copy > .row__meta { order: 3; }
 /* the marks, any state, and the counts: one line */
 /* the facts first, so "Blocked here" and the counts start in one column
    whether one provider runs the country or two; the marks at the end of
    the line, ending in one column too, one mark or two */
-#picker #list .group > .row .row__copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; row-gap: 2px; }
-#picker #list .group > .row .row__copy > .row__name { grid-column: 1 / -1; }
-#picker #list .group > .row .row__name[data-long] { font-size: 13px; letter-spacing: -0.01em; }
-#picker #list .group > .row .row__badges { grid-column: 2; grid-row: 2; display: flex; gap: 4px; margin: 0; min-height: 0; }
-#picker #list .group > .row .row__badges .row__tag { width: 14px; height: 14px; }
-#picker #list .group > .row .row__badges .row__tag .row__mark { width: 13px; height: 13px; }
-#picker #list .group > .row .row__meta {
+#picker[data-look='new'] #list .group > .row .row__copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; row-gap: 2px; }
+#picker[data-look='new'] #list .group > .row .row__copy > .row__name { grid-column: 1 / -1; }
+#picker[data-look='new'] #list .group > .row .row__name[data-long] { font-size: 13px; letter-spacing: -0.01em; }
+#picker[data-look='new'] #list .group > .row .row__badges { grid-column: 2; grid-row: 2; display: flex; gap: 4px; margin: 0; min-height: 0; }
+#picker[data-look='new'] #list .group > .row .row__badges .row__tag { width: 14px; height: 14px; }
+#picker[data-look='new'] #list .group > .row .row__badges .row__tag .row__mark { width: 13px; height: 13px; }
+#picker[data-look='new'] #list .group > .row .row__meta {
   grid-column: 1; grid-row: 2; display: block; margin: 0; font-size: 11.5px; line-height: 15px;
   color: var(--text-off); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-#picker #list .row__lead { font-weight: 700; margin-right: 6px; }
-#picker #list .row__lead::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 5px 1px 0; border-radius: 50%; background: currentColor; vertical-align: middle; }
-#picker #list .row__lead[data-level='high'] { color: #ff7b7b; }
-#picker #list .row__lead[data-level='work'] { color: var(--set-teal); }
-#picker #list .row__lead[data-level='acct'] { color: #f2b45c; }
-#picker #list .row__lead + * { }
+#picker[data-look='new'] #list .row__lead { font-weight: 700; margin-right: 6px; }
+#picker[data-look='new'] #list .row__lead::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 5px 1px 0; border-radius: 50%; background: currentColor; vertical-align: middle; }
+#picker[data-look='new'] #list .row__lead[data-level='high'] { color: #ff7b7b; }
+#picker[data-look='new'] #list .row__lead[data-level='work'] { color: var(--set-teal); }
+#picker[data-look='new'] #list .row__lead[data-level='acct'] { color: #f2b45c; }
+#picker[data-look='new'] #list .row__lead + * { }
 
 /* fastest available */
-#picker #list .row--auto { padding-left: 100px; }
-#picker #list .row--auto .row__auto-icon {
+#picker[data-look='new'] #list .row--auto { padding-left: 100px; }
+#picker[data-look='new'] #list .row--auto .row__auto-icon {
   position: absolute; left: 16px; top: 50%; transform: translateY(-50%);
   width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
   background: rgba(11, 42, 35, 0.55); color: #eafff9; font-size: 0;
 }
-#picker #list .row--auto .row__auto-icon .ico { width: 16px; height: 16px; }
-#picker #list .row--auto .row__copy { position: relative; }
-#picker #list .row--auto .row__name { font-size: 14px; font-weight: 650; }
+#picker[data-look='new'] #list .row--auto .row__auto-icon .ico { width: 16px; height: 16px; }
+#picker[data-look='new'] #list .row--auto .row__copy { position: relative; }
+#picker[data-look='new'] #list .row--auto .row__name { font-size: 14px; font-weight: 650; }
 
 /* the seats at the end: test, (star), plus */
-#picker #list .rail { position: relative; }
-#picker #list .rail .rowtest, #picker #list .rail .star, #picker #list .rail .expand { width: 30px; height: 30px; }
-#picker #list .expand__ico path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-#picker #list .expand[data-on='true'] .expand__v { display: none; }
-#picker #list .expand[data-on='true'] { color: var(--set-teal); }
+#picker[data-look='new'] #list .rail { position: relative; }
+#picker[data-look='new'] #list .rail .rowtest, #picker[data-look='new'] #list .rail .star, #picker[data-look='new'] #list .rail .expand { width: 30px; height: 30px; }
+#picker[data-look='new'] #list .expand__ico path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+#picker[data-look='new'] #list .expand[data-on='true'] .expand__v { display: none; }
+#picker[data-look='new'] #list .expand[data-on='true'] { color: var(--set-teal); }
 
 /* cities inside the card */
-#picker #list .group__in { border-top: 1px solid var(--line-c); background: rgb(0 0 0 / 0.18); }
-#picker #list .row--city {
+#picker[data-look='new'] #list .group__in { border-top: 1px solid var(--line-c); background: rgb(0 0 0 / 0.18); }
+#picker[data-look='new'] #list .row--city {
   grid-template-columns: 6px minmax(0, 1fr) auto auto; column-gap: 12px;
   min-height: 46px; padding: 6px 6px 6px 18px;
 }
-#picker #list .row--city > .flag--dot { width: 6px; height: 6px; background: rgb(var(--wash) / 0.22); }
-#picker #list .row--city .row__name { font-size: 13px; font-weight: 650; }
-#picker #list .row--city .row__meta { font-size: 11.5px; }
-#picker #list .row--city .row__ping { font-size: 11.5px; margin-right: 4px; }
-#picker #list .row--city .row__ping[data-level='low'] { color: var(--set-teal); }
-#picker #list .row--city .row__ping[data-level='mid'] { color: #f5b942; }
-#picker #list .row--city .row__ping[data-level='high'] { color: #ff7b7b; }
-#picker #list .row--city .row__ping[data-level='acct'] { color: #f2b45c; }
+#picker[data-look='new'] #list .row--city > .flag--dot { width: 6px; height: 6px; background: rgb(var(--wash) / 0.22); }
+#picker[data-look='new'] #list .row--city .row__name { font-size: 13px; font-weight: 650; }
+#picker[data-look='new'] #list .row--city .row__meta { font-size: 11.5px; }
+#picker[data-look='new'] #list .row--city .row__ping { font-size: 11.5px; margin-right: 4px; }
+#picker[data-look='new'] #list .row--city .row__ping[data-level='low'] { color: var(--set-teal); }
+#picker[data-look='new'] #list .row--city .row__ping[data-level='mid'] { color: #f5b942; }
+#picker[data-look='new'] #list .row--city .row__ping[data-level='high'] { color: #ff7b7b; }
+#picker[data-look='new'] #list .row--city .row__ping[data-level='acct'] { color: #f2b45c; }
 
 /* a city's servers */
-#picker #list .exits { padding: 2px 10px 10px 36px; gap: 4px; }
-#picker #list .exit { height: 32px; padding: 0 2px 0 10px; border-radius: 9px; background: var(--card-c2); gap: 8px; }
-#picker #list .exit .exit__name { font-weight: 600; }
-#picker #list .exit .exit__num { color: var(--text-off); font-weight: 400; }
-#picker #list .exit .exit__ping, #picker #list .exit .exit__why { width: 56px; font-weight: 700; }
-#picker #list .exit .star { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 7px; color: var(--text-off); }
-#picker #list .exit .star .ico { width: 14px; height: 14px; }
-#picker #list .exit .star[data-on='true'] { color: #f5b942; }
-#picker #list .exit .star:hover { background: rgb(var(--wash) / 0.1); color: var(--text); }
-#picker .sheet__heading { justify-content: flex-start; }
-#picker #list .row--auto { border-radius: 12px; }
-#picker #list .expand .expand__ico, #picker #list .expand[data-on='true'] .expand__ico { transform: none; }
-#picker #list .expand[data-on='true'] .expand__h { transform: none; }
-#picker #list .expand__h, #picker #list .expand__v { transition: none; }
-#picker .sheet__title { flex: none; }
+#picker[data-look='new'] #list .exits { padding: 2px 10px 10px 36px; gap: 4px; }
+#picker[data-look='new'] #list .exit { height: 32px; padding: 0 2px 0 10px; border-radius: 9px; background: var(--card-c2); gap: 8px; }
+#picker[data-look='new'] #list .exit .exit__name { font-weight: 600; }
+#picker[data-look='new'] #list .exit .exit__num { color: var(--text-off); font-weight: 400; }
+#picker[data-look='new'] #list .exit .exit__ping, #picker[data-look='new'] #list .exit .exit__why { width: 56px; font-weight: 700; }
+#picker[data-look='new'] #list .exit .star { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 7px; color: var(--text-off); }
+#picker[data-look='new'] #list .exit .star .ico { width: 14px; height: 14px; }
+#picker[data-look='new'] #list .exit .star[data-on='true'] { color: #f5b942; }
+#picker[data-look='new'] #list .exit .star:hover { background: rgb(var(--wash) / 0.1); color: var(--text); }
+#picker[data-look='new'] .sheet__heading { justify-content: flex-start; }
+#picker[data-look='new'] #list .row--auto { border-radius: 12px; }
+#picker[data-look='new'] #list .expand .expand__ico, #picker[data-look='new'] #list .expand[data-on='true'] .expand__ico { transform: none; }
+#picker[data-look='new'] #list .expand[data-on='true'] .expand__h { transform: none; }
+#picker[data-look='new'] #list .expand__h, #picker[data-look='new'] #list .expand__v { transition: none; }
+#picker[data-look='new'] .sheet__title { flex: none; }
 
 /* hearts: red when on */
-#picker #list .rail .star[data-on='true'], #picker #list .exit .star[data-on='true'] { color: #ff6b81; }
-#picker #list .star[data-on='true'] .star__ico { fill: currentColor; }
+#picker[data-look='new'] #list .rail .star[data-on='true'], #picker[data-look='new'] #list .exit .star[data-on='true'] { color: #ff6b81; }
+#picker[data-look='new'] #list .star[data-on='true'] .star__ico { fill: currentColor; }
 /* no place chosen: no cloth to shade */
 #pickFlag:not([style*='url'])::before, #pickFlag:not([style*='url'])::after { display: none; }
 #wash:not([style*='url'])::before { display: none; }
 
 /* ==== cities as cards of their own, the full width, joined by a line ==== */
-#picker #list .group { margin: 0 0 6px; padding: 0; border: 0; border-radius: 0; background: none; overflow: visible; }
-#picker #list .group.is-in { border: 0; background: none; }
-#picker #list .group > .row {
+#picker[data-look='new'] #list .group { margin: 0 0 6px; padding: 0; border: 0; border-radius: 0; background: none; overflow: visible; }
+#picker[data-look='new'] #list .group.is-in { border: 0; background: none; }
+#picker[data-look='new'] #list .group > .row {
   border: 1.5px solid transparent; border-radius: 12px; background: var(--card-c); overflow: hidden;
 }
-#picker #list .group.is-in > .row { border-color: var(--set-teal); }
-#picker #list .group__in {
+#picker[data-look='new'] #list .group.is-in > .row { border-color: var(--set-teal); }
+#picker[data-look='new'] #list .group__in {
   position: relative; display: grid; gap: 6px; margin: 6px 0 0; padding: 0;
   border: 0; border-radius: 0; background: none;
 }
 /* a city: its own card; a dot on the line, a building, the name */
-#picker #list .row--city {
+#picker[data-look='new'] #list .row--city {
   position: relative; overflow: visible;
   grid-template-columns: 22px 16px minmax(0, 1fr) auto auto;
   grid-template-areas: "dot ic name ping rail" "dot ic meta meta rail";
   column-gap: 10px; min-height: 50px; padding: 7px 6px 7px 12px;
   border: 1.5px solid transparent; border-radius: 12px; background: var(--card-c);
 }
-#picker #list .row--city + .row--city, #picker #list .exits + .row--city { border-top: 1.5px solid transparent; }
-#picker #list .row--city.is-picked { border-color: var(--set-teal); }
-#picker #list .row--city:hover { background: var(--card-c2); }
-#picker #list .row--city > .row__cityico { grid-area: ic; width: 16px; height: 16px; color: var(--text-off); }
-#picker #list .row--city > .flag--dot {
+#picker[data-look='new'] #list .row--city + .row--city, #picker[data-look='new'] #list .exits + .row--city { border-top: 1.5px solid transparent; }
+#picker[data-look='new'] #list .row--city.is-picked { border-color: var(--set-teal); }
+#picker[data-look='new'] #list .row--city:hover { background: var(--card-c2); }
+#picker[data-look='new'] #list .row--city > .row__cityico { grid-area: ic; width: 16px; height: 16px; color: var(--text-off); }
+#picker[data-look='new'] #list .row--city > .flag--dot {
   grid-area: dot; justify-self: center; position: relative; z-index: 1;
   width: 9px; height: 9px; border-radius: 50%;
   background: #0f1115; box-shadow: 0 0 0 2px rgb(var(--wash) / 0.28) !important;
 }
-#picker #list .row--city.is-picked > .flag--dot { box-shadow: 0 0 0 2px var(--set-teal) !important; background: var(--set-teal); }
+#picker[data-look='new'] #list .row--city.is-picked > .flag--dot { box-shadow: 0 0 0 2px var(--set-teal) !important; background: var(--set-teal); }
 /* the line: down from the country to each city's dot, and on to the next */
-#picker #list .row--city::before, #picker #list .row--city::after {
+#picker[data-look='new'] #list .row--city::before, #picker[data-look='new'] #list .row--city::after {
   content: ''; position: absolute; left: 22.5px; width: 2px; border-radius: 1px;
   background: rgb(var(--wash) / 0.16); pointer-events: none; display: block;
 }
-#picker #list .row--city::before { top: -8px; height: calc(50% + 8px); }
-#picker #list .row--city::after { top: 50%; bottom: -8px; }
-#picker #list .row--city.is-last::after { display: none; }
+#picker[data-look='new'] #list .row--city::before { top: -8px; height: calc(50% + 8px); }
+#picker[data-look='new'] #list .row--city::after { top: 50%; bottom: -8px; }
+#picker[data-look='new'] #list .row--city.is-last::after { display: none; }
 /* a city's servers: a card of their own under it, the line passing by */
-#picker #list .exits {
+#picker[data-look='new'] #list .exits {
   position: relative; margin: 0; padding: 6px 6px 6px 46px; display: grid; gap: 4px;
   border-radius: 12px; background: var(--card-c);
 }
-#picker #list .row--city:not(.is-last) + .exits::before {
+#picker[data-look='new'] #list .row--city:not(.is-last) + .exits::before {
   content: ''; position: absolute; left: 23.5px; top: -8px; bottom: -8px; width: 2px; border-radius: 1px;
   background: rgb(var(--wash) / 0.16);
 }
-#picker #list .group > .exits { margin-top: 6px; padding-left: 12px; }
-#picker #list .exit { background: var(--card-c2); }
+#picker[data-look='new'] #list .group > .exits { margin-top: 6px; padding-left: 12px; }
+#picker[data-look='new'] #list .exit { background: var(--card-c2); }
 /* no dots and no line: the cities are cards in a column, nothing joining them */
-#picker #list .row--city {
+#picker[data-look='new'] #list .row--city {
   grid-template-columns: 16px minmax(0, 1fr) auto auto;
   grid-template-areas: "ic name ping rail" "ic meta meta rail";
   padding-left: 14px;
 }
-#picker #list .row--city > .flag--dot { display: none; }
-#picker #list .row--city::before, #picker #list .row--city::after,
-#picker #list .row--city:not(.is-last) + .exits::before { display: none; }
-#picker #list .exits { padding-left: 12px; }
+#picker[data-look='new'] #list .row--city > .flag--dot { display: none; }
+#picker[data-look='new'] #list .row--city::before, #picker[data-look='new'] #list .row--city::after,
+#picker[data-look='new'] #list .row--city:not(.is-last) + .exits::before { display: none; }
+#picker[data-look='new'] #list .exits { padding-left: 12px; }
 #prefs .setstat { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* ==== option A: one row of tools, the list right under, a city and its
    servers as one card ==== */
-#picker .reach { flex-wrap: nowrap; border-bottom: 0; gap: 8px; }
-#picker .ltabs { flex: 0 1 auto; min-width: 0; gap: 12px; }
-#picker .ltabs__tab { gap: 5px; }
-#picker .ltabs__tab { flex: none; }
-#picker .ltabs__more { flex: none; margin-left: 2px; }
-#picker .lsort { flex: none; }
-#picker .ltabs__tab[aria-selected='true']::after { bottom: 0; }
-#picker .sheet__list { padding-top: 8px; }
-#picker #list .listsplit--top { display: none; }
-#picker #list .listsplit--top.is-search { display: block; margin-top: 4px; }
+#picker[data-look='new'] .reach { flex-wrap: nowrap; border-bottom: 0; gap: 8px; }
+#picker[data-look='new'] .ltabs { flex: 0 1 auto; min-width: 0; gap: 12px; }
+#picker[data-look='new'] .ltabs__tab { gap: 5px; }
+#picker[data-look='new'] .ltabs__tab { flex: none; }
+#picker[data-look='new'] .ltabs__more { flex: none; margin-left: 2px; }
+#picker[data-look='new'] .lsort { flex: none; }
+#picker[data-look='new'] .ltabs__tab[aria-selected='true']::after { bottom: 0; }
+#picker[data-look='new'] .sheet__list { padding-top: 8px; }
+#picker[data-look='new'] #list .listsplit--top { display: none; }
+#picker[data-look='new'] #list .listsplit--top.is-search { display: block; margin-top: 4px; }
 
 /* a city and its open servers: one card */
-#picker #list .row--city:has(+ .exits) {
+#picker[data-look='new'] #list .row--city:has(+ .exits) {
   border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom-width: 0;
 }
-#picker #list .row--city + .exits, #picker #list .group > .row + .exits {
+#picker[data-look='new'] #list .row--city + .exits, #picker[data-look='new'] #list .group > .row + .exits {
   margin-top: -6px; padding: 0; gap: 0;
   border: 1.5px solid transparent; border-top: 0;
   border-radius: 0 0 12px 12px; background: var(--card-c);
 }
-#picker #list .row--city.is-picked:has(+ .exits) + .exits { border-color: var(--set-teal); }
-#picker #list .group > .row:has(+ .exits) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-#picker #list .group > .row + .exits { margin-top: 0; }
-#picker #list .group.is-in > .row + .exits { border-color: var(--set-teal); }
-#picker #list .exits .exit {
+#picker[data-look='new'] #list .row--city.is-picked:has(+ .exits) + .exits { border-color: var(--set-teal); }
+#picker[data-look='new'] #list .group > .row:has(+ .exits) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+#picker[data-look='new'] #list .group > .row + .exits { margin-top: 0; }
+#picker[data-look='new'] #list .group.is-in > .row + .exits { border-color: var(--set-teal); }
+#picker[data-look='new'] #list .exits .exit {
   height: 38px; margin: 0; padding: 0 6px 0 14px; gap: 12px;
   border: 0; border-top: 1px solid var(--line-c); border-radius: 0; background: none;
 }
-#picker #list .exits .exit:hover { background: var(--card-c2); }
-#picker #list .exits .exit:last-child { border-radius: 0 0 11px 11px; }
-#picker #list .exits .exit .row__tag { width: 16px; height: 16px; flex: none; }
-#picker #list .exits .exit .exit__name { font-size: 12.5px; }
-#picker #list .exits .exit .exit__ping, #picker #list .exits .exit .exit__why { color: var(--text-off); }
-#picker #list .exits .exit[data-state='ok'] .exit__ping { color: var(--set-teal); }
-#picker #list .exits .exit .star { width: 30px; height: 30px; }
+#picker[data-look='new'] #list .exits .exit:hover { background: var(--card-c2); }
+#picker[data-look='new'] #list .exits .exit:last-child { border-radius: 0 0 11px 11px; }
+#picker[data-look='new'] #list .exits .exit .row__tag { width: 16px; height: 16px; flex: none; }
+#picker[data-look='new'] #list .exits .exit .exit__name { font-size: 12.5px; }
+#picker[data-look='new'] #list .exits .exit .exit__ping, #picker[data-look='new'] #list .exits .exit .exit__why { color: var(--text-off); }
+#picker[data-look='new'] #list .exits .exit[data-state='ok'] .exit__ping { color: var(--set-teal); }
+#picker[data-look='new'] #list .exits .exit .star { width: 30px; height: 30px; }
 /* why a server failed: the bubble opens beside the mark rather than under
    it, and on the last row it grows upward, so the card's rounded bottom
    does not cut it off. While it shows, the card lets it out anyway, in
    case a long reason is taller than the rows above it. */
-#picker #list .exits .exit__why .info__bubble {
+#picker[data-look='new'] #list .exits .exit__why .info__bubble {
   top: 50%; bottom: auto; right: calc(100% + 8px); left: auto;
   transform: translateY(-11px); min-width: 0; max-width: 240px;
 }
-#picker #list .exits .exit:last-child .exit__why .info__bubble {
+#picker[data-look='new'] #list .exits .exit:last-child .exit__why .info__bubble {
   top: auto; bottom: 50%; transform: translateY(11px);
 }
-#picker #list .exits:has(.exit__why:hover), #picker #list .exits:has(.exit__why:focus) {
+#picker[data-look='new'] #list .exits:has(.exit__why:hover), #picker[data-look='new'] #list .exits:has(.exit__why:focus) {
   overflow: visible; position: relative; z-index: 6;
 }
 /* a city's time or "blocked" sits in the middle of its row, not on the name */
-#picker #list .row--city {
+#picker[data-look='new'] #list .row--city {
   grid-template-areas: "ic name ping rail" "ic meta ping rail";
 }
-#picker #list .row--city .row__ping { grid-row: 1 / span 2; align-self: center; }
-#picker #list .row--city > .row__marks { display: contents; }
+#picker[data-look='new'] #list .row--city .row__ping { grid-row: 1 / span 2; align-self: center; }
+#picker[data-look='new'] #list .row--city > .row__marks { display: contents; }
 
 /* ==== micro animations in the location list ==== */
-#picker #list .group > .row, #picker #list .row--city, #picker #list .exit { transition: background-color 160ms ease, border-color 200ms ease; }
-#picker #list .expand__v { display: inline !important; transform-origin: 12px 12px; transition: transform 240ms cubic-bezier(.2,.7,.2,1); }
-#picker #list .expand[data-on='true'] .expand__v { transform: scaleY(0); }
-#picker #list .expand { transition: color 200ms ease; }
-#picker #list.is-fresh > * { animation: list-in 260ms ease both; }
+#picker[data-look='new'] #list .group > .row, #picker[data-look='new'] #list .row--city, #picker[data-look='new'] #list .exit { transition: background-color 160ms ease, border-color 200ms ease; }
+#picker[data-look='new'] #list .expand__v { display: inline !important; transform-origin: 12px 12px; transition: transform 240ms cubic-bezier(.2,.7,.2,1); }
+#picker[data-look='new'] #list .expand[data-on='true'] .expand__v { transform: scaleY(0); }
+#picker[data-look='new'] #list .expand { transition: color 200ms ease; }
+#picker[data-look='new'] #list.is-fresh > * { animation: list-in 260ms ease both; }
 @keyframes list-in { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) {
-  #picker #list.is-fresh > * { animation: none; }
-  #picker #list .expand__v { transition: none; }
+  #picker[data-look='new'] #list.is-fresh > * { animation: none; }
+  #picker[data-look='new'] #list .expand__v { transition: none; }
 }
 
 /* ==== Servers: Pinning as rows, like the Port row ==== */
@@ -7979,7 +8003,10 @@ canvas.blob__body {
    the colours, per state - no layout. */
 #hero[data-orb='old'] { --blob-a: #9c8cff; --blob-b: #4ce2d2; --blob-c: #483ac2; }
 #hero[data-orb='old'][data-state='busy'] { --blob-a: #ffcb67; --blob-b: #ff778e; --blob-c: #9b4bda; }
-#hero[data-orb='old'][data-state='on'] { --blob-a: #71f1bd; --blob-b: #3dd4ee; --blob-c: #087e6a; }
+/* Connected is jade, not mint-into-cyan: a pale jade crown, a deep green
+   waist and a near-black green underneath, so the folds read as depth and
+   the highlight as wet. Matched to the reference picture of the orb. */
+#hero[data-orb='old'][data-state='on'] { --blob-a: #9fe6bf; --blob-b: #2f8f5f; --blob-c: #0f3b27; }
 #hero[data-orb='old'][data-state='fail'] { --blob-a: #ff8495; --blob-b: #b968e7; --blob-c: #8b2849; }
 #prefs #orbStyle { margin-top: 8px; grid-template-columns: 1fr 1fr; }
 /* The beads were moved by the new orb's renderer; with the old orb they
@@ -7997,15 +8024,401 @@ canvas.blob__body {
    the beads to size itself and light from them. */
 .home-ring, .home-stage .orbit { visibility: hidden; }
 .home-pill { display: none; }
-.home-stage { width: clamp(120px, calc(100cqh - 46px), 440px); max-width: 100%; margin-top: 4px; }
+/* About four fifths of the room, not all of it: filling the box made the
+   orb the heaviest thing in the window by far. Centred in what is left. */
+.home-stage { width: clamp(110px, calc((100cqh - 46px) * 0.8), 340px); max-width: 80%; margin-top: 4px; }
 /* The sphere was framed to keep clear of the ring, filling two thirds of
    its canvas; with the ring gone the canvas is drawn past the stage to
    fill the room. Only the drawing: what is pressed is still the stage, so
    the line under it can still be clicked. */
 .home-orb canvas { inset: -16%; width: 132%; height: 132%; pointer-events: none; }
 /* A failure's reason can take two lines under it. */
-#hero[data-state='fail'] .home-stage { width: clamp(120px, calc(100cqh - 66px), 440px); }
-.home-hero:has(.home-flux[data-live='true']) .home-stage { width: clamp(72px, calc(100cqh - 110px), 340px); }
+#hero[data-state='fail'] .home-stage { width: clamp(110px, calc((100cqh - 66px) * 0.8), 340px); }
+.home-hero:has(.home-flux[data-live='true']) .home-stage { width: clamp(64px, calc((100cqh - 110px) * 0.85), 280px); }
 @container (max-height: 250px) {
-  .home-hero:has(.home-flux[data-live='true']) .home-stage { width: clamp(60px, calc(100cqh - 90px), 340px); }
+  .home-hero:has(.home-flux[data-live='true']) .home-stage { width: clamp(56px, calc((100cqh - 90px) * 0.85), 280px); }
 }
+
+/* ==== The old list, with what the redesign added to it ====
+   The rows, flags, marks and server chips are the old rules. These are only
+   for the pieces the old list never had: a reason in front of the line, a
+   star on each server, and the redesign's city rows. */
+
+/* What the line leads with when there is news: amber when it is the account
+   being turned away (the fix is in Accounts), red when it is this line
+   blocking the place, jade while a test is running. */
+#picker #list .row__lead { font-weight: 700; }
+#picker #list .row__lead[data-level='high'] { color: var(--fail); }
+#picker #list .row__lead[data-level='acct'] { color: #f2b45c; }
+#picker #list .row__lead[data-level='work'] { color: var(--ok); }
+
+/* A server chip: the column may shrink, so a long city gives way with an
+   ellipsis instead of pushing the chip past the edge of the list - and the
+   time takes less than the old 118px, since a failure is now an icon with
+   its reason behind it rather than words in this cell. */
+#picker #list .exits { grid-template-columns: minmax(0, 1fr); }
+#picker #list .exit { min-width: 0; }
+#picker #list .exit .exit__ping { width: 72px; }
+#picker #list .exit .exit__num { flex: none; color: var(--text-off); }
+#picker #list .exit .star {
+  flex: none; width: 24px; height: 24px; margin-right: -4px;
+  display: grid; place-items: center; border-radius: var(--r-ctl);
+  color: var(--text-off);
+}
+#picker #list .exit .star .ico { width: 13px; height: 13px; }
+#picker #list .exit .star:hover { color: var(--text); background: var(--control-hover); }
+#picker #list .star[data-on='true'] { color: #f5b942; }
+#picker #list .star[data-on='true'] .star__ico { fill: currentColor; }
+
+/* The minus, when a row is open: the old plus folds by turning and losing
+   its crossbar, and nothing else may turn it on top of that. */
+#picker #list .expand__ico path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+
+/* A city row as the old list drew it: the dot under the flag's column, the
+   name, its count. The redesign's building icon has no column here. */
+#picker #list .row--city > .row__cityico { display: none; }
+#picker #list .row--city .row__meta .row__tag { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+
+/* ==== Accounts, the list: the cards from before the redesign ====
+   "Connect through", then one card per provider: the mark hung off the left
+   edge and cut by the card's border, the name, where it stands, the one step
+   to take at the bottom, and a tick in the corner that is the switch. Both
+   providers are shown whether or not they have an account - an empty one
+   dims and offers "Add an account", which is how you found out it existed.
+   The provider's own page (data-prov) is untouched. */
+#prefs .screen:not([data-prov]) #acctUse {
+  display: grid; gap: 8px; padding: 10px 11px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--control); overflow: visible;
+}
+#prefs .screen[data-prov] .use__cap { display: none; }
+#prefs .screen:not([data-prov]) .use__cap {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--text-off);
+}
+#prefs .screen:not([data-prov]) .use__opts { display: grid; gap: 8px; }
+#prefs .screen:not([data-prov]) .prov,
+#prefs .screen:not([data-prov]) .prov[data-account='0'] {
+  position: relative; overflow: hidden;
+  display: flex; flex-direction: column; gap: 6px;
+  min-height: 104px; padding: 13px 13px 12px 58px;
+  border: 1px solid var(--border); border-radius: 14px;
+  background: var(--bg); cursor: pointer;
+  transition: border-color 180ms var(--ease), background-color 180ms var(--ease), transform 110ms var(--ease);
+}
+#prefs .screen:not([data-prov]) .prov + .prov { border-top: 1px solid var(--border); }
+#prefs .screen:not([data-prov]) .prov:hover { border-color: var(--text-off); }
+#prefs .screen:not([data-prov]) .prov:active { transform: scale(0.985); }
+#prefs .screen:not([data-prov]) .prov[data-on='1'] { border-color: var(--ok); background: var(--control); }
+#prefs .screen:not([data-prov]) .prov__head {
+  display: grid; padding: 0; gap: 0; background: none;
+}
+#prefs .screen:not([data-prov]) .prov__head:hover { background: none; }
+#prefs .screen:not([data-prov]) .prov__badge {
+  position: absolute; left: -23px; top: 50%; transform: translateY(-50%);
+  width: 68px; height: 68px; border-radius: 0; background: none;
+  display: grid; place-items: center; pointer-events: none;
+}
+#prefs .screen:not([data-prov]) .prov__mark,
+#prefs .screen:not([data-prov]) .prov[data-provider='windscribe'] .prov__mark {
+  width: 68px; height: 68px; color: var(--text-off); opacity: 0.32;
+  transition: color 200ms var(--ease), opacity 200ms var(--ease);
+}
+#prefs .screen:not([data-prov]) .prov[data-on='1'] .prov__mark { color: var(--ok); opacity: 0.9; }
+#prefs .screen:not([data-prov]) .prov[data-empty='1'] .prov__mark { opacity: 0.14; }
+#prefs .screen:not([data-prov]) .prov__copy { display: grid; gap: 2px; padding-right: 26px; }
+#prefs .screen:not([data-prov]) .prov__name { font-size: 13.5px; line-height: 18px; color: var(--text); }
+#prefs .screen:not([data-prov]) .prov[data-empty='1'] .prov__name { color: var(--text-off); }
+#prefs .screen:not([data-prov]) .prov__n { font-size: 11px; line-height: 15px; color: var(--text-off); }
+#prefs .screen:not([data-prov]) .prov__chev { display: none; }
+
+/* The tick is the switch. */
+#prefs .screen:not([data-prov]) .prov__head .prov__use {
+  position: absolute; top: 7px; right: 7px;
+  display: grid; place-items: center; width: 26px; height: 26px;
+  border-radius: 8px; cursor: pointer;
+}
+#prefs .screen:not([data-prov]) .prov__head .prov__switch { display: none; }
+#prefs .prov__tick { display: none; }
+#prefs .screen:not([data-prov]) .prov__tick {
+  display: block; width: 14px; height: 14px; color: var(--ok);
+  opacity: 0; transform: scale(0.6);
+  transition: opacity 130ms var(--ease), transform 220ms var(--ease);
+}
+#prefs .screen:not([data-prov]) .prov__use:hover .prov__tick { opacity: 0.35; transform: none; }
+#prefs .screen:not([data-prov]) .prov__in:checked ~ .prov__tick { opacity: 1; transform: none; }
+#prefs .screen:not([data-prov]) .prov__in:disabled ~ .prov__tick { display: none; }
+#prefs .screen:not([data-prov]) .prov__use:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* The step, at the bottom, and Windscribe's refresh opposite it. */
+#prefs .screen:not([data-prov]) .prov > .prov__foot {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  margin-top: auto; padding: 0; background: none;
+}
+#prefs .screen:not([data-prov]) .prov__do:not([hidden]) {
+  display: block !important;
+  padding: 5px 10px; border: 1px solid var(--border); border-radius: 9px;
+  background: var(--control); color: var(--text);
+  font: inherit; font-size: 11px; line-height: 15px; cursor: pointer;
+  transition: border-color 150ms var(--ease), color 150ms var(--ease), transform 110ms var(--ease);
+}
+#prefs .screen:not([data-prov]) .prov__do:hover,
+#prefs .screen:not([data-prov]) .prov__do[data-lead='1'] { border-color: var(--ok); color: var(--ok); }
+#prefs .screen:not([data-prov]) .prov__do:active { transform: scale(0.94); }
+#prefs .screen:not([data-prov]) #wsRefreshCard:not([hidden]) {
+  display: grid; place-items: center; width: 26px; height: 26px; margin: 0 -4px -3px 0;
+  padding: 0; border: 1px solid transparent; border-radius: 8px;
+  background: none; color: var(--text-off); cursor: pointer;
+}
+#prefs .screen:not([data-prov]) #wsRefreshCard:hover { color: var(--ok); border-color: var(--border); }
+#prefs .screen:not([data-prov]) #wsRefreshCard .ico { width: 14px; height: 14px; }
+#wsRefreshCard[hidden] { display: none; }
+
+/* Add account, under the cards rather than as a third row of them. */
+#prefs .screen:not([data-prov]) .prov__add {
+  border: 1px dashed var(--border); border-radius: 12px; padding: 10px 12px;
+}
+#prefs .screen:not([data-prov]) .prov__add .ico { margin: 0 4px 0 2px; }
+@media (prefers-reduced-motion: reduce) {
+  #prefs .screen:not([data-prov]) .prov:active,
+  #prefs .screen:not([data-prov]) .prov__do:active { transform: none; }
+}
+
+/* ==== The kill switch holding ====
+   Not connected and not idle: the line is held on purpose. The button keeps
+   the dark face of the connected state - it is still the thing standing
+   between this PC and the bare line - in the failure's red, and says the
+   one word that lets the internet back. */
+.go[data-mode='held'] {
+  color: var(--fail);
+  background: #24141a;
+  border-color: rgba(255, 110, 130, 0.38);
+}
+.go[data-mode='held']:hover { background: #2c1820; border-color: rgba(255, 110, 130, 0.6); }
+.go[data-mode='held'] .go__word[data-for='held'] { opacity: 1; }
+:root[data-theme='white'] .go[data-mode='held'] {
+  color: #b4233c;
+  background: rgba(196, 40, 70, 0.08);
+  border-color: rgba(196, 40, 70, 0.35);
+}
+
+/* The lock's own line turns red when it is on and says what it cannot hold. */
+#prefSafety .srow__copy small.is-bad { color: var(--fail); }
+#prefSafety .srow + .srow { border-top: 1px solid var(--set-line, var(--divider)); }
+#prefSafety #safetySaid:empty { display: none; }
+#prefSafety #safetySaid { padding: 0 12px 10px; }
+#updateCard #updateOpen[hidden] { display: none; }
+
+/* ==== Share on Wi-Fi: the password ====
+   One field, asked for in place of the panel's body: the address and port
+   mean nothing to a phone that does not have it yet. */
+.lanpw { padding: 4px 12px 14px; display: grid; gap: 8px; }
+.lanpw[hidden] { display: none; }
+.lanpw__cap { font-size: 12px; font-weight: 600; color: var(--text-off); letter-spacing: 0.02em; }
+.lanpw__row { display: flex; gap: 8px; align-items: center; }
+.lanpw__in {
+  flex: 1; min-width: 0; height: 36px; padding: 0 12px;
+  border-radius: 10px; border: 1px solid var(--set-line, rgba(255, 255, 255, 0.12));
+  background: rgba(0, 0, 0, 0.22); color: inherit; font-size: 13px;
+}
+.lanpw__in:focus { outline: none; border-color: rgba(74, 229, 195, 0.6); }
+:root[data-theme='white'] .lanpw__in { background: rgba(0, 0, 0, 0.03); }
+.lanpw__rule { margin: 0; font-size: 11.5px; color: var(--text-off); }
+.lanpw__rule.is-bad { color: var(--fail); }
+.lanpw .sacts { justify-content: flex-end; }
+#lanPw { letter-spacing: 0.04em; }
+/* Cancel is a word, not a second button competing with Share. */
+.lanpw .sacts { align-items: center; gap: 14px; }
+.lanpw__cancel {
+  border: 0; background: none; padding: 6px 2px; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--text-off);
+}
+.lanpw__cancel:hover { color: inherit; }
+
+/* ==== The orb, smaller, with the network around it ====
+   The orb was the heaviest thing in the window by far. About two thirds of
+   the room now, and the ring of relay nodes (netring.js) takes the margin
+   round it - drawn past the stage on all sides, under the orb, never
+   pressed. */
+.home-stage { width: clamp(96px, calc((100cqh - 46px) * 0.64), 262px); max-width: 64%; }
+#hero[data-state='fail'] .home-stage { width: clamp(96px, calc((100cqh - 66px) * 0.64), 262px); }
+.home-hero:has(.home-flux[data-live='true']) .home-stage { width: clamp(56px, calc((100cqh - 110px) * 0.7), 224px); }
+@container (max-height: 250px) {
+  .home-hero:has(.home-flux[data-live='true']) .home-stage { width: clamp(48px, calc((100cqh - 90px) * 0.7), 224px); }
+}
+.home-stage .netring {
+  position: absolute; inset: -40%; width: 180%; height: 180%;
+  pointer-events: none;
+}
+
+/* ==== Export for phones ====
+   A list to tick from, a count that says how close to the limit, and a
+   name. The rows are lighter than the picker's: this is choosing, not
+   connecting, so there is no state to show beyond the time it answered in. */
+#prefs .xp__lede { margin: 2px 0 14px; font-size: 12.5px; line-height: 1.5; color: var(--text-off); }
+#prefs .xp__lede b { color: inherit; font-weight: 700; }
+#prefs [data-screen='export'] .setcap,
+#prefs [data-screen='multi'] .setcap { display: flex; justify-content: space-between; align-items: baseline; }
+#prefs .xp__count { letter-spacing: 0.04em; color: var(--text-off); }
+#prefs .xp__count[data-full='true'] { color: #f2b45c; }
+#prefs .xp { padding: 0; overflow: hidden; }
+#prefs .xp__find {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--set-line, rgb(var(--wash) / 0.08));
+}
+#prefs .xp__find .ico { width: 14px; height: 14px; color: var(--text-off); flex: none; }
+#prefs .xp__search {
+  flex: 1; min-width: 0; height: 28px; border: 0; background: none; color: inherit;
+  font: inherit; font-size: 13px; outline: none;
+}
+#prefs .xp__only {
+  flex: none; border: 1px solid var(--set-line, rgb(var(--wash) / 0.14)); background: none;
+  color: var(--text-off); font: inherit; font-size: 11.5px; font-weight: 600;
+  padding: 3px 9px; border-radius: 999px; cursor: pointer;
+}
+#prefs .xp__only[aria-pressed='true'] { color: var(--set-teal); border-color: var(--set-teal); }
+#prefs .xp__list { max-height: 296px; overflow-y: auto; overscroll-behavior: contain; }
+#prefs .xp__row {
+  display: grid; grid-template-columns: 18px 20px minmax(0, 1fr) auto;
+  align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer;
+}
+#prefs .xp__row + .xp__row { border-top: 1px solid rgb(var(--wash) / 0.05); }
+#prefs .xp__row:hover { background: rgb(var(--wash) / 0.04); }
+#prefs .xp__row[data-on='true'] { background: color-mix(in srgb, var(--set-teal) 8%, transparent); }
+#prefs .xp__row[data-dead='true'] .xp__copy { opacity: 0.55; }
+#prefs .xp__row:has(input:disabled) { cursor: default; }
+#prefs .xp__row:has(input:disabled) .xp__copy,
+#prefs .xp__row:has(input:disabled) .xp__flag { opacity: 0.4; }
+#prefs .xp__row input { width: 15px; height: 15px; margin: 0; accent-color: var(--set-teal); cursor: inherit; }
+#prefs .xp__flag {
+  width: 20px; height: 14px; border-radius: 3px; background: center / cover no-repeat;
+  box-shadow: 0 0 0 1px rgb(var(--wash) / 0.12);
+}
+#prefs .xp__copy { min-width: 0; display: grid; gap: 1px; }
+#prefs .xp__copy b { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#prefs .xp__copy small { font-size: 11px; color: var(--text-off); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+#prefs .xp__meta { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-off); }
+/* The provider, as its own mark rather than two letters. Surfshark's in its
+   teal, Windscribe's in its blue; both at a size that reads as a stamp on
+   the row, not a second icon competing with the flag. */
+#prefs .xp__by { display: grid; place-items: center; width: 18px; height: 18px; }
+#prefs .xp__logo { width: 15px; height: 15px; flex: none; }
+#prefs .xp__logo--surfshark { color: #1ec5b6; }
+#prefs .xp__logo--windscribe { color: #4d9bf0; }
+:root[data-theme='white'] #prefs .xp__logo--surfshark { color: #0f9488; }
+:root[data-theme='white'] #prefs .xp__logo--windscribe { color: #2f6fc0; }
+#prefs .xp__row[hidden] { display: none; }
+#prefs .xp__who {
+  display: flex; gap: 6px; padding: 8px 12px;
+  border-bottom: 1px solid var(--set-line, rgb(var(--wash) / 0.08));
+}
+#prefs .xp__who button {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+  border-radius: 999px; border: 1px solid var(--set-line, rgb(var(--wash) / 0.12));
+  background: none; color: var(--text-off); font: inherit; font-size: 12px; font-weight: 600;
+  cursor: pointer; white-space: nowrap;
+}
+#prefs .xp__who button:hover { color: inherit; }
+#prefs .xp__who button[aria-pressed='true'] {
+  color: inherit; border-color: color-mix(in srgb, var(--set-teal) 70%, transparent);
+  background: color-mix(in srgb, var(--set-teal) 10%, transparent);
+}
+#prefs .xp__who .xp__logo { width: 13px; height: 13px; }
+#prefs .xp__n { font-size: 10.5px; font-weight: 500; color: var(--text-off); }
+#prefs .xp__empty { padding: 14px 12px; margin: 0; }
+#prefs .xp__why { margin: 8px 0 14px; font-size: 11.5px; line-height: 1.45; color: var(--text-off); }
+#prefs .xp--file { padding: 12px; display: grid; gap: 8px; }
+#prefs .xp__cap { font-size: 12px; font-weight: 600; color: var(--text-off); }
+#prefs .xp__name {
+  display: flex; align-items: center; height: 36px; padding: 0 12px; gap: 2px;
+  border-radius: 10px; border: 1px solid var(--set-line, rgb(var(--wash) / 0.12));
+  background: rgba(0, 0, 0, 0.22);
+}
+#prefs .xp__name:focus-within { border-color: rgba(74, 229, 195, 0.6); }
+:root[data-theme='white'] #prefs .xp__name { background: rgba(0, 0, 0, 0.03); }
+#prefs .xp__name input { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font-size: 13px; outline: none; }
+#prefs .xp__name span { color: var(--text-off); font-size: 13px; }
+#prefs .xp__warn { margin: 0; font-size: 11.5px; line-height: 1.45; color: #f2b45c; }
+#prefs .xp--file .sacts { justify-content: flex-end; align-items: center; gap: 14px; }
+#prefs .xp__clear {
+  border: 0; background: none; padding: 6px 2px; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--text-off);
+}
+#prefs .xp__clear:hover { color: inherit; }
+#prefs #xpSaid { margin: 0; word-break: break-all; }
+#prefs #xpSaid:empty { display: none; }
+#prefs #xpShow { justify-self: start; }
+#prefs #xpShow[hidden] { display: none; }
+
+/* ---- Multi connection ----------------------------------------------------
+   Each row two lines: what it is and its switch, then where it listens and
+   what it is moving. The port is a field that reads as part of the address
+   - 127.0.0.1:9101 - and only looks like a field when it can be changed. */
+#prefs .mc__row {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center; column-gap: 10px; row-gap: 6px; padding: 10px 12px;
+}
+#prefs .mc__row + .mc__row { border-top: 1px solid rgb(var(--wash) / 0.06); }
+#prefs .mc__row[data-state='on'] { background: color-mix(in srgb, var(--set-teal) 6%, transparent); }
+#prefs .mc__line {
+  grid-column: 2 / -1; display: flex; align-items: center; gap: 4px; min-width: 0;
+  font-size: 12px; color: var(--text-off);
+}
+#prefs .mc__dot { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--wash) / 0.25); margin-right: 4px; flex: none; }
+#prefs .mc__row[data-state='on'] .mc__dot { background: var(--set-teal); }
+#prefs .mc__row[data-state='starting'] .mc__dot { background: #f2b45c; animation: mcPulse 0.9s ease-in-out infinite alternate; }
+#prefs .mc__row[data-state='failed'] .mc__dot { background: #ef6b6b; }
+@keyframes mcPulse { to { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { #prefs .mc__row[data-state='starting'] .mc__dot { animation: none; } }
+#prefs .mc__addr { color: var(--text-off); }
+#prefs .mc__port {
+  width: 6.2ch; height: 24px; padding: 0 5px; margin-left: -1px;
+  border: 1px solid rgb(var(--wash) / 0.14); border-radius: 6px;
+  background: rgb(var(--wash) / 0.04); color: inherit; font-size: 12px; outline: none;
+}
+#prefs .mc__row[data-state='on'] .mc__port { color: var(--set-teal); }
+#prefs .mc__port:focus { border-color: rgba(74, 229, 195, 0.6); }
+#prefs .mc__port[readonly] { border-color: transparent; background: none; padding: 0 1px; cursor: default; }
+#prefs .mc__icon {
+  display: grid; place-items: center; width: 24px; height: 24px; padding: 0; flex: none;
+  border: 0; border-radius: 6px; background: none; color: var(--text-off); cursor: pointer;
+}
+#prefs .mc__icon .ico { width: 13px; height: 13px; }
+#prefs .mc__icon:hover:not(:disabled) { color: inherit; background: rgb(var(--wash) / 0.06); }
+#prefs .mc__icon.copied { color: var(--set-teal); }
+#prefs .mc__rm:hover:not(:disabled) { color: #ef6b6b; }
+#prefs .mc__meta { flex: 1; min-width: 0; text-align: right; font-size: 11px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+#prefs .mc__row[data-state='failed'] .mc__meta { color: #ef6b6b; }
+#prefs .mc__name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#prefs .mc__name b { min-width: 0; }
+#prefs .mc__name .xp__logo { width: 13px; height: 13px; }
+#prefs .mc__why { grid-column: 2 / -1; margin: 0; font-size: 11.5px; line-height: 1.4; color: #ef6b6b; }
+#prefs .mc__none { padding: 14px 12px; margin: 0; }
+#prefs .mc__acts { padding-top: 10px; border-top: 1px solid rgb(var(--wash) / 0.06); justify-content: flex-end; gap: 14px; }
+#prefs .mc__sum { margin-right: auto; font-size: 11.5px; color: var(--text-off); }
+#prefs .mc__said { padding: 0 12px; margin: 0; }
+#prefs .mc__said:empty { display: none; }
+#prefs .mc__said:not(:empty) { padding-bottom: 12px; }
+#prefs .mc__pick { cursor: default; }
+#prefs .mc__add {
+  display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  border: 1px solid rgb(var(--wash) / 0.18); border-radius: 6px;
+  background: none; color: var(--text-off); cursor: pointer;
+}
+#prefs .mc__add .ico { width: 12px; height: 12px; }
+#prefs .mc__add:hover:not(:disabled) { color: var(--set-teal); border-color: var(--set-teal); }
+#prefs .mc__add:disabled { opacity: 0.35; cursor: default; }
+#prefs .mc__pick[data-on='true'] .mc__add { color: var(--set-teal); border-color: color-mix(in srgb, var(--set-teal) 50%, transparent); }
+
+/* The foot of the favourites: what the list is, and the way back to all. */
+.favfoot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 12px; margin: 10px 8px 16px; padding: 12px 14px;
+  border: 1px dashed rgb(var(--wash) / 0.14); border-radius: 12px;
+  font-size: 12.5px; color: var(--text-off);
+}
+.favfoot__all {
+  border: 0; background: none; padding: 4px 0; font: inherit; font-weight: 700;
+  color: var(--set-teal, #4ae5c3); cursor: pointer;
+}
+.favfoot__all:hover { text-decoration: underline; text-underline-offset: 3px; }
