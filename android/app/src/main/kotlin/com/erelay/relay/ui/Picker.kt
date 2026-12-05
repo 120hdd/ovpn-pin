@@ -94,8 +94,6 @@ class PickerModel(
     val onSources: () -> Unit,
     /** Time one exit per country - the button at the top. */
     val onTestAll: () -> Unit = {},
-    /** The picker opened: the moment a stale list gets a fresh quick test. */
-    val onOpen: () -> Unit = {},
     /** Back from the favourites to everything - the foot of that list. */
     val onShowAll: () -> Unit = {},
 )
@@ -174,7 +172,7 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
     // times that came in since the list was laid out into their places.
     var resort by remember { mutableStateOf(0) }
     LaunchedEffect(open) {
-        if (!open) query = "" else m.onOpen()
+        if (!open) query = ""
     }
 
     Sheet(open, "Relay network", "Choose an exit", onClose, scroll = false) {

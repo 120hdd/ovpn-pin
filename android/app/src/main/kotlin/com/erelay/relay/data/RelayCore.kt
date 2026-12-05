@@ -181,14 +181,6 @@ class RelayCore(private val app: Application) {
     private val _quickAt = MutableStateFlow(prefs.getLong("quickAt", 0L))
     /** When one exit per country was last timed, in epoch milliseconds; 0 for never. */
     val quickAt: StateFlow<Long> = _quickAt.asStateFlow()
-    private val _autoQuick = MutableStateFlow(prefs.getBoolean("autoQuick", true))
-    /** Whether opening the exit list times a stale list on its own. */
-    val autoQuick: StateFlow<Boolean> = _autoQuick.asStateFlow()
-
-    fun setAutoQuick(on: Boolean) {
-        _autoQuick.value = on
-        prefs.edit().putBoolean("autoQuick", on).apply()
-    }
 
     private val _reach = MutableStateFlow(ReachRun())
     val reach: StateFlow<ReachRun> = _reach.asStateFlow()
@@ -1033,11 +1025,6 @@ class RelayCore(private val app: Application) {
         }
         return testReach(QUICK, 3500L, 6L)
     }
-
-    /** Whether the quick test is old enough to run again on its own. */
-    fun quickDue(): Boolean =
-        _autoQuick.value && System.currentTimeMillis() - _quickAt.value > QUICK_EVERY_MS && !otherVpn() &&
-            !_reach.value.running && _conn.value.mode != Mode.ON && _conn.value.mode != Mode.BUSY
 
     /**
      * Whether some other app's VPN carries this phone's traffic. Through it,
@@ -2225,9 +2212,6 @@ class RelayCore(private val app: Application) {
 
 /** The pool code for one exit per country. */
 const val QUICK = "quick"
-
-/** How old a quick test may get before opening the list runs another: six hours. */
-private const val QUICK_EVERY_MS = 6L * 60 * 60 * 1000
 
 /**
  * The server's own way out to a provider, which server + exit points and a

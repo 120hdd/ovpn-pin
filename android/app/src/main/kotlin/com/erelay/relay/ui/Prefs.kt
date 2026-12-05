@@ -778,13 +778,13 @@ private fun Servers(
 
 /**
  * Timing servers: one exit per country, so the Ping order in the exit list
- * means something. When it last ran, whether it runs on its own, and the
- * button that runs it now.
+ * means something. When it last ran, and the button that runs it. Never on
+ * its own: every exit it asks is a sign-in with the account, and a few dozen
+ * of those at once is what gets a Surfshark login locked.
  */
 @Composable
 private fun Timing(core: RelayCore) {
     val quickAt by core.quickAt.collectAsStateWithLifecycle()
-    val auto by core.autoQuick.collectAsStateWithLifecycle()
     val reach by core.reach.collectAsStateWithLifecycle()
     var said by remember { mutableStateOf<Said?>(null) }
     val running = reach.running && reach.code == com.erelay.relay.data.QUICK
@@ -801,7 +801,8 @@ private fun Timing(core: RelayCore) {
         help = "One exit from each country is asked how quickly its proxy answers - six at " +
             "a time, a few seconds each, so a minute or so for the whole list and gentle on " +
             "the line. Only with the tunnel down: through it, every time would be the " +
-            "tunnel's. The bolt on a country in the exit list times all of its exits.") {
+            "tunnel's. The bolt on a country in the exit list times all of its exits. It only runs " +
+            "when you press it: each exit asked is a sign-in with your account.") {
         Text(when {
             running -> "Timing ${reach.done} of ${reach.total} countries…"
             reach.code == com.erelay.relay.data.QUICK && reach.said.isNotEmpty() -> reach.said
@@ -813,9 +814,6 @@ private fun Timing(core: RelayCore) {
             Progress(reach.done, reach.total)
         }
         Spacer(Modifier.height(10.dp))
-        ToggleRow("Time the list on its own",
-            "When the exit list opens and the last timing is over six hours old, it runs " +
-                "again in the background. Never while the tunnel is up.", auto) { core.setAutoQuick(it) }
         ButtonRow {
             if (running) Btn("Stop", { core.cancelReach() }, danger = true, modifier = Modifier.weight(1f))
             else Btn("Time every country", { said = core.quickTest().takeIf { !it.ok } },
