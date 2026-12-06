@@ -179,10 +179,10 @@ fun AddAccount(
         ProviderHero(who)
 
         Spacer(Modifier.height(18.dp))
-        Eyebrow(if (who == Who.SURFSHARK) "Service username" else "Username or email")
+        Eyebrow(if (who == Who.SURFSHARK) "Service username" else "Username")
         // Another name or password is another sign-in: one held for its code
         // is let go rather than finished under the wrong name.
-        Field(user, { user = it; drop2fa() }, if (who == Who.SURFSHARK) "From the manual-setup page" else "Your Windscribe login")
+        Field(user, { user = it; drop2fa() }, if (who == Who.SURFSHARK) "From the manual-setup page" else "Your Windscribe username")
         Spacer(Modifier.height(12.dp))
         Eyebrow("Password")
         Field(password, { password = it; drop2fa() }, "Password", secret = true)

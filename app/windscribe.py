@@ -339,6 +339,16 @@ def _get(path, extra):
 # -- the login, in two halves -------------------------------------------
 
 
+# Added to a "wrong username or password" for a login typed as an address.
+# Windscribe's desktop app and extension refuse an address before asking; its
+# Android app sends one. Whether the API takes it is not known here, so
+# nothing is refused for it - but when it is turned away, the username is the
+# first thing worth trying.
+_EMAIL_HINT = (' That was an email address - try your Windscribe username '
+               'instead; it is at the top of your account page on '
+               'windscribe.com.')
+
+
 def begin_login(username, password):
     """Ask for a secure token, and with it whatever the captcha is this time.
 
@@ -420,16 +430,24 @@ def finish_login(username, password, token, solution,
         'session_type_id': SESSION_TYPE_EXTENSION,
         'secure_token': token,
         'secure_token_sig': _signature(token),
-        # Empty when no puzzle was asked, which is what Windscribe's own
-        # client sends then too (wsnet, buildCaptchaParams) - not "0", which
-        # is an answer to a puzzle nobody was shown.
-        'captcha_solution': '' if solution is None else str(solution),
-        'captcha_trail': _trail(trail_x, trail_y),
     }
+    # No puzzle asked, no puzzle fields - left out, the way the extension
+    # (whose JSON body and session type this is) leaves them out. Sent empty,
+    # as wsnet's form encoding does, the JSON API answers 502 "1 arguments
+    # had validation errors" - and not "0" either, which is an answer to a
+    # puzzle nobody was shown.
+    if solution is not None and str(solution) != '':
+        payload['captcha_solution'] = str(solution)
+        payload['captcha_trail'] = _trail(trail_x, trail_y)
     if code2fa:
         payload['2fa_code'] = code2fa
 
-    body = _post('Session', payload)
+    try:
+        body = _post('Session', payload)
+    except ApiError as e:
+        if e.code == BAD_LOGIN and '@' in (username or ''):
+            raise ApiError(str(e) + _EMAIL_HINT, e.code, e.description)
+        raise
     data = (body or {}).get('data') or {}
     session_hash = data.get('session_auth_hash')
     if not session_hash:

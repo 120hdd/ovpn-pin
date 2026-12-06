@@ -238,6 +238,14 @@ func BeginLogin(ctx context.Context, username, password string, timeout time.Dur
 	}, nil
 }
 
+// emailHint is added to a "wrong username or password" for a login typed
+// as an address. Windscribe's desktop app and extension refuse an address
+// before asking; its Android app sends one. Whether the API takes it is not
+// known here, so nothing is refused for it - but when it is turned away,
+// the username is the first thing worth trying.
+const emailHint = " That was an email address - try your Windscribe " +
+	"username instead; it is at the top of your account page on windscribe.com."
+
 // Session is what a login is worth keeping: the long-lived half.
 type Session struct {
 	Hash     string
@@ -398,7 +406,13 @@ func FinishLogin(
 		"session_type_id":  sessionTypeExtension,
 		"secure_token":     token,
 		"secure_token_sig": hex.EncodeToString(sig[:]),
-		"captcha_solution": solution,
+	}
+	// No puzzle asked, no puzzle fields - left out, the way the extension
+	// leaves them out. An empty captcha_solution is not "no answer" to the
+	// API: it is answered 502, "1 arguments had validation errors", which
+	// was the whole of the sign-in failing for accounts given no puzzle.
+	if solution != "" {
+		payload["captcha_solution"] = solution
 		// One object with two integer arrays, not a set of flattened
 		// captcha_trail[x][0] form fields - that is the desktop client's
 		// shape, and it belongs to the desktop's form encoding rather than to
@@ -406,9 +420,9 @@ func FinishLogin(
 		//
 		// This is the half of the puzzle actually about being human: where
 		// the piece stopped is easy, how a hand got there is not.
-		"captcha_trail": map[string][]int{
+		payload["captcha_trail"] = map[string][]int{
 			"x": ints(trailX), "y": ints(trailY),
-		},
+		}
 	}
 	if code2fa != "" {
 		payload["2fa_code"] = code2fa
@@ -416,6 +430,10 @@ func FinishLogin(
 
 	body, err := ask(ctx, "Session", nil, payload, timeout)
 	if err != nil {
+		var api *ApiError
+		if errors.As(err, &api) && api.Code == badLogin && strings.Contains(username, "@") {
+			api.Message += emailHint
+		}
 		return Session{}, err
 	}
 	data := dataOf(body)

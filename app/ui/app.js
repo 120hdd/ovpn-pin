@@ -6181,7 +6181,7 @@ const ACCT_HERO = {
   windscribe: {
     mark: '#i-ws',
     say: 'Your Windscribe login. A short puzzle comes next, asked once.',
-    user: 'Username or email', hint: 'your Windscribe login', go: 'Continue to the puzzle',
+    user: 'Username', hint: 'your Windscribe username', go: 'Continue to the puzzle',
   },
 };
 
