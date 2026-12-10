@@ -6888,6 +6888,27 @@ canvas.blob__body {
 #prefs .menu__name { font-size: 13.5px; font-weight: 600; }
 #prefs .menu__note { font-size: 11px; color: var(--text-off); }
 #prefs .menu__chev { transform: rotate(-90deg); color: var(--text-off); }
+/* Reset network: a row with its action on it, then what it does in words
+   under it - read before the UAC prompt, not after. */
+#prefs .nreset__go { flex: none; margin-left: auto; }
+/* Arrived at from a failed connect: the group outlined once, then let go. */
+#prefs .nreset.is-called { animation: nresetCall 1.8s var(--ease) 1; }
+@keyframes nresetCall {
+  0%, 55% { box-shadow: 0 0 0 1.5px var(--set-teal); }
+  100% { box-shadow: 0 0 0 1.5px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #prefs .nreset.is-called { animation: none; box-shadow: 0 0 0 1.5px var(--set-teal); }
+}
+#prefs .nreset__go[data-ask='true'] {
+  color: #ef6b6b; background: color-mix(in srgb, #ef6b6b 12%, transparent);
+}
+#prefs .nreset__why {
+  margin: 0; padding: 0 14px 12px 44px;
+  font-size: 11.5px; line-height: 1.45; color: var(--text-off);
+}
+#prefs #netResetSaid { margin: 0; padding: 0 14px 12px 44px; }
+#prefs #netResetSaid:empty { display: none; }
 #prefs .setrow__tag:empty { display: none; }
 #prefs .setrow__tag {
   padding: 2px 7px; border-radius: 6px;
@@ -8369,6 +8390,19 @@ canvas.blob__body {
 #prefs #xpSaid:empty { display: none; }
 #prefs #xpShow { justify-self: start; }
 #prefs #xpShow[hidden] { display: none; }
+/* Straight or through the relay: the strip, then the path a phone's
+   traffic will take, with the relay's hop in the accent. */
+#prefs .xp__via { display: grid; gap: 7px; padding-top: 2px; }
+#prefs .xp__via[hidden] { display: none; }
+#xpViaSeg[data-via='relay'] .seg__slide { transform: translateX(calc(100% + 2px)); }
+#prefs .xp__path {
+  display: flex; align-items: center; gap: 6px; margin: 0; min-width: 0;
+  font-size: 11px; line-height: 16px; color: var(--text-off);
+}
+#prefs .xp__path i { flex: 0 0 12px; height: 1px; background: currentColor; opacity: 0.45; }
+#prefs .xp__path b { font-weight: 500; color: var(--set-teal); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#prefs .xp__vianote { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--text-off); }
+#prefs .xp__vianote[hidden] { display: none; }
 
 /* ---- Multi connection ----------------------------------------------------
    Each row two lines: what it is and its switch, then where it listens and
@@ -8407,6 +8441,27 @@ canvas.blob__body {
 #prefs .mc__icon:hover:not(:disabled) { color: inherit; background: rgb(var(--wash) / 0.06); }
 #prefs .mc__icon.copied { color: var(--set-teal); }
 #prefs .mc__rm:hover:not(:disabled) { color: #ef6b6b; }
+/* Through the relay or not: a mark that is also the switch, since it can
+   only change while the port is stopped and then means one click. */
+#prefs .mc__sub { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#prefs .mc__sub small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#prefs #mcViaWhy[hidden] { display: none; }
+#prefs .mc__via {
+  flex: none; height: 20px; padding: 0 7px;
+  border: 1px solid rgb(var(--wash) / 0.14); border-radius: 999px;
+  background: none; color: var(--text-off); cursor: pointer;
+  font: inherit; font-size: 10.5px; font-weight: 600; line-height: 18px;
+  transition: color 160ms var(--ease), border-color 160ms var(--ease), background-color 160ms var(--ease);
+}
+#prefs .mc__via[aria-pressed='true'] {
+  color: var(--set-teal);
+  border-color: color-mix(in srgb, var(--set-teal) 55%, transparent);
+  background: color-mix(in srgb, var(--set-teal) 9%, transparent);
+}
+#prefs .mc__via:hover:not(:disabled) { color: inherit; }
+#prefs .mc__via[aria-pressed='true']:hover:not(:disabled) { color: var(--set-teal); border-color: var(--set-teal); }
+#prefs .mc__via:disabled { cursor: default; }
+#prefs .mc__via:disabled[aria-pressed='false'] { opacity: 0.5; }
 #prefs .mc__meta { flex: 1; min-width: 0; text-align: right; font-size: 11px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 #prefs .mc__row[data-state='failed'] .mc__meta { color: #ef6b6b; }
 #prefs .mc__name { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -8442,3 +8497,412 @@ canvas.blob__body {
   color: var(--set-teal, #4ae5c3); cursor: pointer;
 }
 .favfoot__all:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+
+/* ================================================== the upstream relay */
+
+/* The chip beside Change. Three states in one shape, the same width in each,
+   so nothing in the row moves when it turns on:
+     nokey  a dashed outline and a plus where the LED will sit
+     off    a dark LED
+     on     the border lit end to end, a faint teal face, the LED on
+   The LED and the plus share one 8px slot, and the padding is the same on
+   both sides, so the content sits on the chip's centre line. */
+.home-chip--relay {
+  position: relative;
+  gap: 7px;
+  padding: 0 11px;
+  color: var(--text-muted);
+  background: rgb(0 0 0 / 0.45);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.14);
+  backdrop-filter: blur(6px);
+  transition: color 360ms var(--ease), background 360ms var(--ease),
+              box-shadow 360ms var(--ease);
+}
+.home-chip--relay > span { display: block; line-height: 1; }
+.home-chip--relay:hover:not(:disabled) { color: var(--text); box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.26); }
+.home-chip--relay:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.home-chip--relay:disabled { cursor: default; opacity: 0.6; }
+.relay__led {
+  position: relative; flex: none;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #3a3b46;
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(var(--wash) / 0.06);
+  transition: background 360ms var(--ease), box-shadow 360ms var(--ease);
+}
+.home-chip--relay[data-relay='nokey'] {
+  box-shadow: none;
+  outline: 1px dashed rgb(var(--wash) / 0.26); outline-offset: -1px;
+}
+.home-chip--relay[data-relay='nokey']:hover { outline-color: rgb(var(--wash) / 0.45); }
+.home-chip--relay[data-relay='nokey'] .relay__led { background: none; box-shadow: none; border-radius: 0; }
+.home-chip--relay[data-relay='nokey'] .relay__led::before,
+.home-chip--relay[data-relay='nokey'] .relay__led::after {
+  content: ''; position: absolute; left: 50%; top: 50%;
+  width: 8px; height: 1.5px; border-radius: 1px; background: currentColor;
+  transform: translate(-50%, -50%);
+}
+.home-chip--relay[data-relay='nokey'] .relay__led::after { transform: translate(-50%, -50%) rotate(90deg); }
+
+.relay__trace {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  overflow: visible; pointer-events: none;
+}
+.relay__trace path {
+  fill: none; stroke: #6fe3c8; stroke-width: 1.2; stroke-linecap: round;
+  stroke-dasharray: 1; stroke-dashoffset: 0;
+  opacity: 0;
+  filter: drop-shadow(0 0 2px rgb(111 227 200 / 0.8));
+  transition: opacity 320ms var(--ease);
+}
+.home-chip--relay[data-relay='on'] { color: #bff5e6; background: rgb(111 227 200 / 0.12); }
+.home-chip--relay[data-relay='on'] .relay__trace path { opacity: 1; }
+.home-chip--relay[data-relay='on'] .relay__led {
+  background: #8ff3d9; box-shadow: 0 0 6px 1px rgb(111 227 200 / 0.5);
+}
+/* The switch-on, once, when it is pressed: the four lines run in from the
+   two ends and meet in the middle, then the face fills and the LED lights.
+   Played by .is-switching rather than by the state, so a repaint, a reload
+   or a window opening already on does not play it again. */
+.home-chip--relay.is-switching .relay__trace path {
+  animation: relay-trace 560ms cubic-bezier(.45, 0, .2, 1) backwards;
+  transition: none;
+}
+.home-chip--relay.is-switching { animation: relay-fill 900ms ease-out 360ms backwards; }
+.home-chip--relay.is-switching .relay__led { animation: relay-led 500ms ease-out 420ms backwards; }
+@keyframes relay-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes relay-fill {
+  from { background: rgb(0 0 0 / 0.45); }
+  to   { background: rgb(111 227 200 / 0.12); }
+}
+@keyframes relay-led {
+  from { background: #3a3b46; box-shadow: none; }
+  to   { background: #8ff3d9; box-shadow: 0 0 6px 1px rgb(111 227 200 / 0.5); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-chip--relay.is-switching,
+  .home-chip--relay.is-switching .relay__led,
+  .home-chip--relay.is-switching .relay__trace path { animation: none; }
+}
+
+/* The key: one field, Paste and Save inside it. */
+.keyrow {
+  display: flex; align-items: center; gap: 6px;
+  height: 46px; padding: 0 5px 0 12px; border-radius: 13px;
+  background: rgb(0 0 0 / calc(0.35 * var(--shade)));
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.1);
+  transition: box-shadow 160ms var(--ease);
+}
+.keyrow:focus-within { box-shadow: inset 0 0 0 1px var(--focus); }
+.keyrow input {
+  flex: 1; min-width: 0; height: 100%;
+  background: none; border: 0; outline: 0; color: var(--text);
+  font-size: 12.5px;
+}
+.keyrow input::placeholder { color: var(--text-off); }
+.keyrow__paste {
+  height: 34px; padding: 0 10px; border: 0; border-radius: 9px;
+  display: inline-flex; align-items: center; gap: 6px;
+  background: transparent; color: var(--text-muted);
+  font-size: 12px; font-weight: 600;
+}
+.keyrow__paste:hover { color: var(--text); background: rgb(var(--wash) / 0.06); }
+.keyrow__paste .ico { width: 13px; height: 13px; }
+.keyrow__save {
+  height: 36px; padding: 0 16px; border: 0; border-radius: 10px;
+  background: #6fe3c8; color: #062019; font-size: 13px; font-weight: 700;
+}
+.keyrow__save:hover:not(:disabled) { filter: brightness(1.06); }
+.keyrow__save:disabled { background: rgb(var(--wash) / 0.08); color: var(--text-off); cursor: default; }
+
+/* The sheet: from the bottom edge to a third of the window. */
+.bsheet[open] {
+  position: fixed; inset: auto 0 0 0;
+  width: 100%; max-width: none; max-height: none;
+  height: 34vh; min-height: 206px;
+  margin: 0; padding: 8px 18px 16px;
+  border: 0; border-radius: 20px 20px 0 0;
+  display: flex; flex-direction: column;
+  color: var(--text);
+  background: linear-gradient(180deg, rgb(var(--raise-mid)), rgb(var(--raise-base)));
+  box-shadow: 0 -1px 0 rgb(var(--wash) / 0.09),
+              0 -24px 60px rgb(0 0 0 / calc(0.55 * var(--shade)));
+  animation: bsheet-up 380ms cubic-bezier(.2, .8, .2, 1);
+}
+.bsheet::backdrop { background: rgb(0 0 0 / calc(0.5 * var(--shade))); }
+.bsheet[open][data-closing="1"] { animation: bsheet-down 180ms cubic-bezier(.4, 0, 1, 1) forwards; }
+.bsheet[open][data-closing="1"]::backdrop { animation: dim 180ms linear forwards; }
+@keyframes bsheet-up { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes bsheet-down { to { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .bsheet[open], .bsheet[open][data-closing="1"] { animation: none; }
+}
+.bsheet__grip { width: 36px; height: 4px; border-radius: 2px; background: rgb(var(--wash) / 0.16); margin: 0 auto 14px; }
+.bsheet__title { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.005em; }
+.bsheet__say { margin: 4px 0 14px; color: var(--text-muted); font-size: 12.5px; line-height: 1.45; }
+.bsheet__said { margin-top: 7px; font-size: 11.5px; line-height: 1.4; }
+.bsheet__said:empty { display: none; }
+.bsheet__foot {
+  margin: auto 0 0; padding-top: 12px;
+  border-top: 1px solid rgb(var(--wash) / 0.06);
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12.5px; color: var(--text-muted);
+}
+.bsheet__link {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 0; border: 0; background: none;
+  color: #6fe3c8; font-size: 12.5px; font-weight: 600;
+}
+.bsheet__link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.bsheet__link .ico { width: 12px; height: 12px; transform: rotate(-90deg); }
+
+/* Settings -> Upstream relay server. */
+#prefs .relaypane { padding: 14px; }
+#prefs .relaypane--set { padding: 0; }
+.relaypane__say { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-muted); }
+.relaypane__say b { color: var(--text); font-weight: 600; }
+.relaypane__fine { margin: 10px 0 0; font-size: 11.5px; color: var(--text-off); }
+.relaypane__fine code { color: var(--text-muted); }
+.relaypane .note:empty { display: none; }
+.relaystat {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px;
+  padding: 14px 14px 12px;
+}
+.relaystat__dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: #6fe3c8; box-shadow: 0 0 8px rgb(111 227 200 / 0.6);
+}
+.relaystat__dot.is-off { background: #3a3b46; box-shadow: none; }
+.relaystat__dot.is-bad { background: var(--fail); box-shadow: 0 0 8px rgb(255 143 155 / 0.5); }
+.relaystat__host { min-width: 0; }
+.relaystat__host > .mono { display: block; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.relaystat__sub { display: block; margin-top: 2px; font-size: 11.5px; color: var(--text-muted); }
+.relaystat__ms { font-size: 12px; color: #6fe3c8; }
+.relaykey {
+  margin: 0 14px; padding: 9px 10px; border-radius: 9px;
+  background: rgb(0 0 0 / calc(0.3 * var(--shade)));
+  color: var(--text-off); font-size: 11px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#relaySet .note { margin: 8px 14px 0; }
+.relayacts { display: flex; align-items: center; gap: 16px; padding: 10px 14px 12px; }
+.linkbtn {
+  padding: 4px 0; border: 0; background: none; cursor: pointer;
+  color: var(--text-muted); font-size: 12.5px; font-weight: 600;
+}
+.linkbtn:hover { color: var(--text); }
+.linkbtn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.linkbtn--teal { color: #6fe3c8; }
+.linkbtn--bad { color: var(--fail); margin-left: auto; }
+.dl {
+  width: 100%; display: flex; align-items: center; gap: 11px;
+  padding: 10px 12px; border: 0; border-radius: 11px; text-align: left;
+  background: rgb(111 227 200 / 0.08); box-shadow: inset 0 0 0 1px rgb(111 227 200 / 0.22);
+  color: var(--text);
+}
+.dl:hover { background: rgb(111 227 200 / 0.13); }
+.dl__ico {
+  width: 30px; height: 30px; flex: none; border-radius: 8px;
+  display: grid; place-items: center;
+  background: rgb(111 227 200 / 0.14); color: #6fe3c8;
+}
+.dl__ico .ico { width: 15px; height: 15px; }
+.dl__copy b { display: block; font-size: 13px; font-weight: 600; }
+.dl__copy small { display: block; margin-top: 1px; font-size: 11px; color: var(--text-muted); }
+.dl__go { margin-left: auto; font-size: 12px; font-weight: 600; color: #6fe3c8; }
+.cmd {
+  position: relative; margin-top: 10px; padding: 10px 40px 10px 12px; border-radius: 10px;
+  background: rgb(0 0 0 / calc(0.55 * var(--shade)));
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.07);
+  font-size: 11px; line-height: 1.55; color: var(--text-muted);
+  word-break: break-all; user-select: text;
+}
+.cmd i { color: #6fe3c8; font-style: normal; }
+.cmd__copy {
+  position: absolute; top: 6px; right: 6px;
+  width: 28px; height: 28px; border: 0; border-radius: 7px;
+  display: grid; place-items: center;
+  background: rgb(var(--wash) / 0.06); color: var(--text-muted);
+}
+.cmd__copy:hover { color: var(--text); }
+.cmd__copy .ico { width: 13px; height: 13px; }
+.cmd__copy.copied { color: var(--ok); }
+
+/* ===================================== the setup sheet, when it stops */
+
+/* The reason in its own block with a name; one action leads, the rest
+   step back to text under it. Red for a failure, amber for a proxy that is
+   not answering - which is a question, not a failure. */
+.why {
+  width: 100%; margin: 4px 0 18px; padding: 12px 14px; border-radius: 12px;
+  background: rgb(255 143 155 / 0.07);
+  box-shadow: inset 0 0 0 1px rgb(255 143 155 / 0.2);
+}
+.why[data-tone='warn'] {
+  background: rgb(255 199 97 / 0.07);
+  box-shadow: inset 0 0 0 1px rgb(255 199 97 / 0.22);
+}
+.why__cap { margin: 0 0 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.18em; color: var(--fail); }
+.why[data-tone='warn'] .why__cap { color: var(--work); }
+.why__say { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.why__keep { margin: 6px 0 0; font-size: 11.5px; color: var(--text-muted); }
+.acts { width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-top: auto; }
+.acts .first__go { width: 100%; }
+.acts__more { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 22px; padding-top: 8px; }
+.acts__more [hidden] { display: none; }
+.steps__row[data-at='fail'] .steps__tick,
+.steps__row[data-at='warn'] .steps__tick { background: rgb(255 143 155 / 0.16); box-shadow: inset 0 0 0 1px var(--fail); }
+.steps__row[data-at='warn'] .steps__tick { background: rgb(255 199 97 / 0.16); box-shadow: inset 0 0 0 1px var(--work); }
+.steps__row[data-at='fail'] .steps__tick::after,
+.steps__row[data-at='warn'] .steps__tick::after {
+  content: '!'; position: absolute; inset: 0;
+  font-size: 12px; font-weight: 800; line-height: 20px; text-align: center;
+  color: var(--fail);
+}
+.steps__row[data-at='warn'] .steps__tick::after { color: var(--work); }
+.steps__row[data-at='fail'] .steps__name,
+.steps__row[data-at='warn'] .steps__name { color: var(--text); }
+/* Once it has stopped, the mark is smaller and the intro line goes: the
+   space is the reason's. */
+#setupDlg:has(#setupWhy:not([hidden])) .first__art { width: 84px; height: 84px; margin: 0 0 12px; }
+#setupDlg:has(#setupWhy:not([hidden])) .first__say { display: none; }
+
+/* ====================== your own proxy not answering, said where it was */
+.proxyask {
+  margin: 10px 0 0; padding: 12px 14px; border-radius: 14px;
+  background: rgb(255 199 97 / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(255 199 97 / 0.2);
+  animation: rise 240ms var(--ease) backwards;
+}
+.proxyask__t { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.proxyask__t .mono { color: var(--work); font-weight: 500; }
+.proxyask__s { margin: 3px 0 10px; font-size: 12px; line-height: 1.45; color: var(--text-muted); }
+.proxyask__row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; }
+.pillbtn {
+  height: 32px; padding: 0 14px; border: 0; border-radius: 999px;
+  background: var(--work); color: #241703; font-size: 12.5px; font-weight: 700;
+}
+.pillbtn:hover { filter: brightness(1.06); }
+
+/* ------------------------------------------------------------- NordVPN */
+/* The third provider, in one colour: no brand blue anywhere. Its mark takes
+   whatever colour the place it sits in gives the other two - the tile is the
+   card's own grey with the mark in the text colour, the list's tag follows
+   how the exit is doing, and on its own page the other two cards step out
+   of the way, as each of theirs does. */
+#prefs .screen[data-prov] .prov[data-provider="nordvpn"] .prov__badge { background: var(--set-card2); }
+#prefs .screen[data-prov] .prov[data-provider="nordvpn"] .prov__mark { color: var(--text); }
+#prefs .prov__badge--nv { background: var(--set-card2); }
+#prefs .prov__badge--nv .prov__mark { width: 24px; height: 24px; color: var(--text); }
+#prefs .screen[data-prov="nordvpn"] .prov:not([data-provider="nordvpn"]) { display: none; }
+#acctDlg .addacct__hero[data-provider='nordvpn'] .addacct__badge { background: var(--set-card2); }
+#acctDlg .addacct__hero[data-provider='nordvpn'] .addacct__mark { color: var(--text); }
+#prefs .xp__logo--nordvpn { color: var(--text-off); }
+
+/* ==== Provider marks, in their own colours ====
+   One palette for the three companies, wherever their marks are drawn. A
+   tile is the company the way an app sits on a home screen - its own dark
+   ground, its mark in its own colour - so it reads the same in either theme.
+   A mark standing on the page with no tile takes the brand colour instead,
+   which the white theme darkens so it still has contrast.
+
+   Windscribe is white on navy because that is its logo; giving it a colour
+   of its own put it next to Surfshark's teal or NordVPN's blue. */
+:root {
+  --brand-ss: #36d4cc; --brand-ws: #eef2f8; --brand-nv: #4f8dff;
+  --tile-ss: #0a3a3c;  --tile-ws: #16263c;  --tile-nv: #10224a;
+  --ink-ss: #36d4cc;   --ink-ws: #ffffff;   --ink-nv: #5b95ff;
+}
+:root[data-theme='white'] {
+  --brand-ss: #0d8f88; --brand-ws: #16263c; --brand-nv: #2f6be8;
+}
+.prov[data-provider='surfshark'], .addacct__hero[data-provider='surfshark'],
+[data-provider='surfshark'], [data-pick='surfshark'] {
+  --brand: var(--brand-ss); --tile: var(--tile-ss); --ink: var(--ink-ss);
+}
+.prov[data-provider='windscribe'], .addacct__hero[data-provider='windscribe'],
+[data-provider='windscribe'], [data-pick='windscribe'] {
+  --brand: var(--brand-ws); --tile: var(--tile-ws); --ink: var(--ink-ws);
+}
+.prov[data-provider='nordvpn'], .addacct__hero[data-provider='nordvpn'],
+[data-provider='nordvpn'], [data-pick='nordvpn'] {
+  --brand: var(--brand-nv); --tile: var(--tile-nv); --ink: var(--ink-nv);
+}
+
+/* Add account: each company in its tile, and its mark again, large, turned
+   a little and running off the right edge. The rule for the Accounts cards
+   above (.screen:not([data-prov]) .prov__badge) matched these too and threw
+   the marks off the left edge at a third of their opacity - which is what
+   "the icons fell off" was. Everything it set is set back here. */
+#prefs #addProv .srow {
+  position: relative; isolation: isolate; overflow: hidden;
+  min-height: 80px; gap: 14px; padding: 14px 14px 14px 13px;
+}
+#prefs #addProv .prov__badge {
+  position: static; transform: none; pointer-events: none;
+  flex: none; display: grid; place-items: center;
+  width: 52px; height: 52px; border-radius: 15px;
+  background: var(--tile);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+#prefs #addProv .prov__mark { width: 32px; height: 32px; opacity: 1; color: var(--ink); }
+#prefs #addProv [data-pick='windscribe'] .prov__mark { width: 38px; height: 38px; }
+#prefs #addProv [data-pick='nordvpn'] .prov__mark { width: 33px; height: 33px; }
+#prefs #addProv .prov__ghost {
+  position: absolute; z-index: -1; right: -30px; top: 50%;
+  width: 124px; height: 124px; pointer-events: none;
+  color: var(--brand); opacity: 0.075;
+  transform: translateY(-50%) rotate(-9deg);
+  transition: opacity 240ms var(--ease), transform 420ms var(--ease);
+}
+#prefs #addProv .srow:hover .prov__ghost,
+#prefs #addProv .srow:focus-visible .prov__ghost {
+  opacity: 0.14; transform: translateY(-50%) translateX(-8px) rotate(-3deg);
+}
+#prefs #addProv .srow__copy b { font-size: 14.5px; line-height: 19px; }
+#prefs #addProv .srow__copy small { margin-top: 2px; }
+#prefs #addProv .pill {
+  flex: none; position: relative;
+  background: rgb(var(--wash) / 0.06);
+}
+#prefs #addProv .pill[data-state='on'] {
+  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 13%, transparent);
+}
+
+/* The Accounts cards keep their mark cut by the left edge - but larger, and
+   in the company's colour rather than a grey that read as a missing icon. */
+#prefs .screen:not([data-prov]) .prov,
+#prefs .screen:not([data-prov]) .prov[data-account='0'] { padding-left: 76px; }
+#prefs .screen:not([data-prov]) .prov__badge { left: -30px; width: 98px; height: 98px; }
+#prefs .screen:not([data-prov]) .prov__mark,
+#prefs .screen:not([data-prov]) .prov[data-provider='windscribe'] .prov__mark {
+  width: 98px; height: 98px; color: var(--brand); opacity: 0.5;
+}
+#prefs .screen:not([data-prov]) .prov[data-on='1'] .prov__mark { color: var(--brand); opacity: 0.95; }
+#prefs .screen:not([data-prov]) .prov[data-empty='1'] .prov__mark { opacity: 0.24; }
+
+/* A provider's own page, and the sign-in form: its tile. */
+#prefs .screen[data-prov] .prov[data-provider] .prov__badge { background: var(--tile); }
+#prefs .screen[data-prov] .prov[data-provider] .prov__mark { color: var(--ink); }
+#acctDlg .addacct__hero[data-provider] .addacct__badge {
+  width: 56px; height: 56px; border-radius: 16px; background: var(--tile);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+#acctDlg .addacct__hero[data-provider] .addacct__mark { color: var(--ink); }
+#acctDlg .addacct__hero[data-provider='nordvpn'] .addacct__mark { width: 36px; height: 36px; }
+
+/* The export and multi-connection lists. */
+#prefs .xp__logo--surfshark, :root[data-theme='white'] #prefs .xp__logo--surfshark { color: var(--brand-ss); }
+#prefs .xp__logo--windscribe, :root[data-theme='white'] #prefs .xp__logo--windscribe { color: var(--brand-ws); }
+#prefs .xp__logo--nordvpn, :root[data-theme='white'] #prefs .xp__logo--nordvpn { color: var(--brand-nv); }
+
+/* First run: the mark on each button, in the button's own ink. */
+.first__go { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.first__mark { flex: none; width: 18px; height: 18px; }
+
+@media (prefers-reduced-motion: reduce) {
+  #prefs #addProv .prov__ghost { transition: none; }
+  #prefs #addProv .srow:hover .prov__ghost,
+  #prefs #addProv .srow:focus-visible .prov__ghost { transform: translateY(-50%) rotate(-9deg); }
+}

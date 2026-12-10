@@ -31,6 +31,15 @@ object PhoneExport {
     /** One server: its pinned address, the name its certificate serves, and a login. */
     data class Server(val ip: String, val name: String, val user: String, val password: String, val port: Int = 443)
 
+    /**
+     * The user's own relay server's Shadowsocks, as its key gives it: the
+     * port that exits at the server. With one, every exit is reached through
+     * it - the phone that imports the file dials the relay, and the relay
+     * dials the exit - so the line sees only the relay. The desktop's
+     * "Through relay".
+     */
+    data class Relay(val server: String, val port: Int, val method: String, val password: String)
+
     private val NAME_OK = Regex("^[\\p{L}\\p{N}_ .\\-]{1,60}$")
     private val RESERVED = setOf("con", "prn", "aux", "nul") +
         (1..9).map { "com$it" } + (1..9).map { "lpt$it" }
@@ -50,7 +59,7 @@ object PhoneExport {
     /** de-fra.prod.surfshark.com + 138.199.19.157 -> de-fra-138.199.19.157, as the desktop tags them. */
     fun tagFor(name: String, ip: String): String = name.substringBefore('.') + "-" + ip
 
-    fun build(servers: List<Server>, interval: String = "30m"): JSONObject {
+    fun build(servers: List<Server>, interval: String = "30m", relay: Relay? = null): JSONObject {
         if (servers.isEmpty()) throw Invalid("Choose at least one server.")
         if (servers.size > MAX_SERVERS) throw Invalid("At most $MAX_SERVERS servers in one file.")
         val outs = JSONArray()
@@ -69,7 +78,17 @@ object PhoneExport {
                 .put("tls", JSONObject()
                     .put("enabled", true)
                     .put("server_name", s.name)
-                    .put("disable_sni", true)))
+                    .put("disable_sni", true))
+                .apply { if (relay != null) put("detour", "relay") })
+        }
+        if (relay != null) {
+            outs.put(JSONObject()
+                .put("type", "shadowsocks")
+                .put("tag", "relay")
+                .put("server", relay.server)
+                .put("server_port", relay.port)
+                .put("method", relay.method)
+                .put("password", relay.password))
         }
         outs.put(JSONObject()
             .put("type", "urltest")

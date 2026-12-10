@@ -44,6 +44,9 @@ object AppFiles {
     /** Windscribe's proxy credential, which is a different account. */
     fun windscribeAuth(ctx: Context) = File(root(ctx), "auth-windscribe")
 
+    /** NordVPN's service credential, signed in to on Nord's own page. */
+    fun nordvpnAuth(ctx: Context) = File(root(ctx), "auth-nordvpn")
+
     /**
      * Tell the core where everything is, and make the folders.
      *

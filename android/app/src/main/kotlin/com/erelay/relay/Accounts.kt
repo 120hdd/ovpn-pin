@@ -28,9 +28,17 @@ object Accounts {
     const val SURFSHARK = "surfshark"
     const val WINDSCRIBE = "windscribe"
 
-    private val LABELS = mapOf(SURFSHARK to "Surfshark", WINDSCRIBE to "Windscribe")
+    // Signed in to on NordVPN's own page; what is kept is the service
+    // credential it hands back, in the same proxyUser/proxyPass slot
+    // Windscribe's proxy credential uses. Not the password, which this app
+    // never sees, and not the token, which is spent and signed out.
+    const val NORDVPN = "nordvpn"
 
-    /** "Surfshark", "Windscribe". */
+    private val LABELS = mapOf(
+        SURFSHARK to "Surfshark", WINDSCRIBE to "Windscribe", NORDVPN to "NordVPN",
+    )
+
+    /** "Surfshark", "Windscribe", "NordVPN". */
     fun title(provider: String): String = LABELS[provider] ?: provider
 
     private fun store(ctx: Context) = File(AppFiles.state(ctx), "accounts.json")
@@ -167,6 +175,8 @@ object Accounts {
             val signedIn = when (provider) {
                 WINDSCRIBE -> Secrets.get(ctx, "proxyUser:$id") != null ||
                     (isActive && AppFiles.windscribeAuth(ctx).isFile)
+                NORDVPN -> Secrets.get(ctx, "proxyUser:$id") != null ||
+                    (isActive && AppFiles.nordvpnAuth(ctx).isFile)
                 else -> hasPassword || (isActive && AppFiles.auth(ctx).isFile)
             }
             out.add(JSONObject().apply {
@@ -241,12 +251,18 @@ object Accounts {
             val a = all.getJSONObject(i)
             val id = a.optString("id")
             if (a.optString("provider") != provider || id == current || id in skip) continue
-            val ready = if (provider == WINDSCRIBE) {
-                !Secrets.get(ctx, "proxyUser:$id").isNullOrEmpty() &&
-                    !Secrets.get(ctx, "proxyPass:$id").isNullOrEmpty() &&
-                    liveLimit(a.optJSONObject("plan")).isEmpty()
-            } else {
-                a.optBoolean("hasPassword") && !Secrets.get(ctx, "pw:$id").isNullOrEmpty()
+            val ready = when (provider) {
+                WINDSCRIBE ->
+                    !Secrets.get(ctx, "proxyUser:$id").isNullOrEmpty() &&
+                        !Secrets.get(ctx, "proxyPass:$id").isNullOrEmpty() &&
+                        liveLimit(a.optJSONObject("plan")).isEmpty()
+                // NordVPN's credential is a service credential with no monthly
+                // allowance, so there is no limit to wait out - having it is enough.
+                NORDVPN ->
+                    !Secrets.get(ctx, "proxyUser:$id").isNullOrEmpty() &&
+                        !Secrets.get(ctx, "proxyPass:$id").isNullOrEmpty()
+                else ->
+                    a.optBoolean("hasPassword") && !Secrets.get(ctx, "pw:$id").isNullOrEmpty()
             }
             if (ready) out.add(a)
         }
@@ -350,8 +366,11 @@ object Accounts {
 
     // -- where the rest of the app reads it ------------------------------------
 
-    private fun credentialFile(ctx: Context, provider: String): File =
-        if (provider == WINDSCRIBE) AppFiles.windscribeAuth(ctx) else AppFiles.auth(ctx)
+    private fun credentialFile(ctx: Context, provider: String): File = when (provider) {
+        WINDSCRIBE -> AppFiles.windscribeAuth(ctx)
+        NORDVPN -> AppFiles.nordvpnAuth(ctx)
+        else -> AppFiles.auth(ctx)
+    }
 
     /**
      * Write the active account's credential to the file that provider is read
@@ -365,7 +384,7 @@ object Accounts {
     fun writeActive(ctx: Context, provider: String) {
         val a = active(ctx, provider) ?: return
         val id = a.optString("id")
-        val pair = if (provider == WINDSCRIBE) {
+        val pair = if (provider == WINDSCRIBE || provider == NORDVPN) {
             val user = Secrets.get(ctx, "proxyUser:$id")
             val pass = Secrets.get(ctx, "proxyPass:$id")
             if (user.isNullOrEmpty() || pass.isNullOrEmpty()) null else user to pass

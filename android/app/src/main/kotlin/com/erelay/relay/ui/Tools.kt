@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,6 +40,8 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.erelay.relay.PhoneExport
 import com.erelay.relay.data.Mode
+import com.erelay.relay.data.NO_SS
+import com.erelay.relay.data.Way
 import com.erelay.relay.data.MultiLive
 import com.erelay.relay.data.PoolServer
 import com.erelay.relay.data.RelayCore
@@ -73,11 +76,10 @@ private fun PoolServer.matches(q: String): Boolean {
 
 @Composable
 private fun ProviderMark(provider: String) {
-    val tint = Tone.textMuted
     when (provider) {
-        "windscribe" -> Icon(Glyph.windscribe, "Windscribe", Modifier.size(15.dp), tint = tint)
-        "surfshark" -> Icon(Glyph.surfshark, "Surfshark", Modifier.size(15.dp), tint = tint)
-        else -> Text(provider.take(1).uppercase(), style = Type.mono.copy(fontSize = 10.sp, color = tint))
+        "windscribe", "surfshark", "nordvpn" ->
+            Icon(brandMark(provider), providerName(provider), Modifier.size(18.dp), tint = brandColor(provider))
+        else -> Text(provider.take(1).uppercase(), style = Type.mono.copy(fontSize = 10.sp, color = Tone.textMuted))
     }
 }
 
@@ -173,6 +175,12 @@ fun ExportScreen(core: RelayCore) {
     var name by remember { mutableStateOf("relay-" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())) }
     var said by remember { mutableStateOf<Said?>(null) }
     var pending by remember { mutableStateOf("") }
+    val plan by core.tunnel.collectAsStateWithLifecycle()
+    val way by core.way.collectAsStateWithLifecycle()
+    // Through the relay by default when the relay is what this phone is
+    // using now, as on the desktop; straight otherwise.
+    var through by remember { mutableStateOf(way != Way.PROVIDER) }
+    val relayed = through && plan.hasSs && plan.domain.isNotEmpty()
 
     LaunchedEffect(Unit) { pool = core.everyServer() }
     val byFile = remember(pool) { pool.orEmpty().associateBy { it.exit.file } }
@@ -192,7 +200,7 @@ fun ExportScreen(core: RelayCore) {
         val clean = try { PhoneExport.cleanName(name) } catch (e: PhoneExport.Invalid) {
             said = Said(false, e.message.orEmpty()); return null
         }
-        val (text, why) = core.exportText(picks.toList())
+        val (text, why) = core.exportText(picks.toList(), relayed)
         if (text == null) { said = Said(false, why); return null }
         return clean to text
     }
@@ -222,6 +230,19 @@ fun ExportScreen(core: RelayCore) {
         Field(name, { name = it; said = null }, "File name")
         Text("$name.json".takeIf { name.isNotBlank() && !name.trim().endsWith(".json") } ?: name.trim(),
             style = Type.mono.copy(fontSize = 11.sp, color = Tone.textOff), modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+        // Only with a relay key saved. Through it, the phone that imports the
+        // file dials the relay and the relay dials each exit, so the line
+        // between that phone and the exit is the relay's. Over Shadowsocks
+        // only: sing-box apps have no client for the relay's WebSocket.
+        if (plan.domain.isNotEmpty()) {
+            Text("ROUTE", style = Type.eyebrow, modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 8.dp))
+            Segment(listOf(false, true), relayed, { if (it) "Through relay" else "Straight" },
+                { through = it; said = null }, enabled = plan.hasSs)
+            RoutePath(if (relayed) plan.domain else null)
+            if (!plan.hasSs) {
+                Text(NO_SS, style = Type.small, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+            }
+        }
         ButtonRow {
             Btn("Save as…", {
                 scope.launch {
@@ -278,6 +299,8 @@ fun MultiScreen(core: RelayCore) {
     }
     val byFile = remember(pool) { pool.orEmpty().associateBy { it.exit.file } }
     val open = live.values.count { it.state == "on" }
+    val plan by core.tunnel.collectAsStateWithLifecycle()
+    val way by core.way.collectAsStateWithLifecycle()
 
     Pane(icon = Glyph.layers, title = "Ports",
         pill = if (slots.isEmpty()) "none" else "$open of ${slots.size} open", pillGood = open > 0,
@@ -291,6 +314,8 @@ fun MultiScreen(core: RelayCore) {
         slots.forEachIndexed { i, slot ->
             if (i > 0) Divider()
             SlotRow(slot.port, byFile[slot.file], live[slot.port] ?: MultiLive(), busy,
+                relay = slot.relay, relayHost = plan.domain.takeIf { plan.ready },
+                onRelay = { on -> said = core.multiSetRelay(slot.port, on)?.let { Said(false, it) } },
                 onPort = { p -> scope.launch { said = core.multiSetPort(slot.port, p)?.let { Said(false, it) } } },
                 onStart = { scope.launch { busy = true; core.multiStart(slot.port); busy = false } },
                 onStop = { scope.launch { core.multiStop(slot.port) } },
@@ -318,7 +343,8 @@ fun MultiScreen(core: RelayCore) {
         said = if (existing != null) {
             Said(false, "Already on port ${existing.port}.")
         } else {
-            core.multiAdd(s.exit.file)?.let { Said(false, it) }
+            // Through the relay when the relay is what this phone is using.
+            core.multiAdd(s.exit.file, relay = way != Way.PROVIDER)?.let { Said(false, it) }
         }
     }
 }
@@ -326,6 +352,7 @@ fun MultiScreen(core: RelayCore) {
 @Composable
 private fun SlotRow(
     port: Int, server: PoolServer?, live: MultiLive, busy: Boolean,
+    relay: Boolean, relayHost: String?, onRelay: (Boolean) -> Unit,
     onPort: (Int) -> Unit, onStart: () -> Unit, onStop: () -> Unit, onRemove: () -> Unit,
 ) {
     var typed by remember(port) { mutableStateOf(port.toString()) }
@@ -351,6 +378,12 @@ private fun SlotRow(
             if (typed != port.toString()) {
                 IconButton(Glyph.check, "Use this port", { typed.toIntOrNull()?.let(onPort) }, size = 40.dp, tint = Tone.ok)
             }
+            // Shown once a relay key is saved, or while a row still says
+            // relay after the key was removed - so it can be switched back.
+            if (relayHost != null || relay) {
+                ViaChip(relay, enabled = live.state != "on" && !busy && (relay || relayHost != null),
+                    onToggle = { onRelay(!relay) })
+            }
             Spacer(Modifier.weight(1f))
             if (live.state == "on") {
                 IconButton(Glyph.minus, "Close this port", onStop, size = 40.dp)
@@ -360,7 +393,53 @@ private fun SlotRow(
             }
             IconButton(Glyph.x, "Remove", onRemove, size = 40.dp, tint = Tone.fail)
         }
+        if (relay && relayHost != null) {
+            Text("through $relayHost", style = Type.mono.copy(fontSize = 11.sp, color = Tone.textOff),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        }
         if (live.state == "failed" && live.error.isNotEmpty()) SaidLine(live.error, bad = true)
+    }
+}
+
+/**
+ * The desktop's "relay" toggle on a Multi row: teal and filled when the row
+ * goes through the relay, a hairline outline when it goes straight. Locked
+ * while the port is open, because an open port holds its way to the exit.
+ */
+@Composable
+private fun ViaChip(on: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    val c = if (on) Tone.teal else Tone.textOff
+    Box(
+        Modifier
+            .height(26.dp)
+            .clip(shape)
+            .background(if (on) Tone.teal.copy(alpha = 0.10f) else Tone.bg.copy(alpha = 0f))
+            .border(1.dp, if (on) Tone.teal.copy(alpha = 0.55f) else Tone.textOff.copy(alpha = 0.35f), shape)
+            .press(enabled, shape, onClick = onToggle)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("relay", style = Type.small.copy(color = c.copy(alpha = if (enabled || on) 1f else 0.5f),
+            fontSize = 11.5.sp, fontWeight = FontWeight.W600), maxLines = 1, softWrap = false)
+    }
+}
+
+/** phone ── relay ── exit, or phone ── exit: what the file's route will be. */
+@Composable
+private fun RoutePath(relayHost: String?) {
+    @Composable
+    fun wire() = Box(Modifier.padding(horizontal = 6.dp).width(16.dp).height(1.dp).background(Tone.textOff.copy(alpha = 0.5f)))
+    val hop = Type.mono.copy(fontSize = 11.sp, color = Tone.textOff)
+    Row(Modifier.padding(top = 8.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("phone", style = hop)
+        wire()
+        if (relayHost != null) {
+            Text(relayHost, style = hop.copy(color = Tone.teal, fontWeight = FontWeight.W600),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            wire()
+        }
+        Text("exit", style = hop)
     }
 }
 

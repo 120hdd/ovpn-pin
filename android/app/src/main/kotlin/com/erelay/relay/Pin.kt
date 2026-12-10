@@ -98,8 +98,13 @@ object Pin {
         prefs(ctx).edit().putString("pinFolder", folder.absolutePath).apply()
     }
 
-    fun start(ctx: Context, onEvent: (String) -> Unit): JSONObject =
-        JSONObject(Relay.startPin(options(ctx), object : relay.PinProgress {
+    /**
+     * [route] overrides the saved route for this run only - "direct" when
+     * the tunnel it was set to go through is not up - and is not written.
+     */
+    fun start(ctx: Context, route: String? = null, onEvent: (String) -> Unit): JSONObject =
+        JSONObject(Relay.startPin(options(ctx).also { o -> route?.let { o.route = it } },
+            object : relay.PinProgress {
             override fun onPin(payload: String) = onEvent(payload)
         }))
 

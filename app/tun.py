@@ -889,6 +889,54 @@ Set-Content -LiteralPath {said} -Value $said -Encoding utf8
 '''
 
 
+# Settings → Reset network, for when the kill switch's hold and something
+# else on the machine (an antivirus's own firewall, most often) have left
+# the internet off and Relay cannot put it back by itself. Not the careful
+# lift above, which restores the profiles exactly as they were saved: this
+# is the README's way out (hold.MANUAL_LIFT, every filter by its key) and
+# then outbound put back to Windows' default on every profile, the kill
+# switch's rules and its mark removed. Run alone, without KILL_PS, so a
+# machine where that will not load is still one it can fix.
+#
+# What it says goes to a file: 'ok' or 'fail' on the first line, then a
+# line for each part. 'begun' first, so one stopped partway is told from
+# one that never ran (a refused prompt leaves nothing at all).
+RESET_PS = r'''
+$said = @SAID@
+Set-Content -LiteralPath $said -Value 'begun' -Encoding utf8
+$lines = @()
+$bad = $false
+try {
+    $lines += @(& {
+@MANUAL@
+    })
+} catch {
+    $lines += "Filters: $($_.Exception.Message)"
+    $bad = $true
+}
+try {
+    Set-NetFirewallProfile -Profile Domain,Private,Public -DefaultOutboundAction NotConfigured -ErrorAction Stop
+} catch {
+    $lines += "Firewall: $($_.Exception.Message)"
+    $bad = $true
+}
+Remove-NetFirewallRule -Group @GROUP@ -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath 'HKLM:\@KEY@' -Recurse -ErrorAction SilentlyContinue
+$now = @(Get-NetFirewallProfile | ForEach-Object { "$($_.Name) $($_.DefaultOutboundAction)" }) -join ', '
+$lines += "Outbound: $now"
+$head = 'ok'
+if ($bad) { $head = 'fail' }
+Set-Content -LiteralPath $said -Value (@($head) + $lines) -Encoding utf8
+'''
+
+
+def reset_script(said_path):
+    return (RESET_PS.replace('@MANUAL@', hold.MANUAL_LIFT)
+            .replace('@SAID@', _ps_string(said_path))
+            .replace('@GROUP@', _ps_string(KILL_GROUP))
+            .replace('@KEY@', KILL_KEY))
+
+
 def _ps_list(values):
     """A PowerShell array literal of single-quoted strings."""
     return '@(' + ','.join(_ps_string(v) for v in values) + ')'
@@ -1526,10 +1574,11 @@ class Tun:
                     and os.path.exists(self._path('done'))
                     and not os.path.exists(self._path('stop')))
 
-    def _elevated_and_wait(self, body, stem):
+    def _elevated_and_wait(self, body, stem, prelude=None):
         """Run KILL_PS and `body` elevated, and wait for it to finish: one
         UAC prompt from an unelevated window. Refused, nothing ran."""
-        script, script_path = elevated(KILL_PS + body, self.dir, stem)
+        script, script_path = elevated((KILL_PS if prelude is None else prelude)
+                                       + body, self.dir, stem)
         try:
             if is_admin():
                 subprocess.run(['powershell'] + script, capture_output=True,
@@ -1565,6 +1614,29 @@ class Tun:
             return False
         self._lift('release')
         return not firewall_held()
+
+    def reset_network(self):
+        """Settings → Reset network (RESET_PS). (ok, said): said is what
+        to tell the person - 'cancelled' when the prompt was refused, else
+        the script's own lines. ok is read back from the machine: nothing of
+        Relay's still held."""
+        os.makedirs(self.dir, exist_ok=True)
+        name = 'reset.said'
+        self._remove(name)
+        self._elevated_and_wait(reset_script(self._path(name)), 'reset',
+                                prelude='')
+        lines = [x.strip() for x in self._read(name).splitlines() if x.strip()]
+        self._remove(name)
+        if not lines:
+            return False, 'cancelled'
+        if lines[0] == 'begun':
+            return False, 'It stopped partway. Try it again.'
+        rest = '\n'.join(lines[1:])
+        if lines[0] != 'ok':
+            return False, rest or 'Windows would not do it.'
+        if firewall_held():
+            return False, (rest + '\n' if rest else '') + 'Something of the hold is still there.'
+        return True, rest
 
     def _lift(self, stem):
         """Run the lifting elevated and wait. What it said when something

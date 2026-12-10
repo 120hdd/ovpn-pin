@@ -97,6 +97,13 @@ class RelayVpnService : VpnService() {
         // rather than as "wrong question".
         const val EXTRA_WS_USER = "wsUser"
         const val EXTRA_WS_PASSWORD = "wsPassword"
+
+        // NordVPN's, a third account whose proxy answers on 89 rather than 443
+        // - the port the core picks per provider at dial time. Same story as
+        // Windscribe's: an exit asked with another provider's credential is
+        // refused, so a folder with all three needs all three handed over.
+        const val EXTRA_NORD_USER = "nordUser"
+        const val EXTRA_NORD_PASSWORD = "nordPassword"
         const val EXTRA_CONFIG_DIR = "configDir"
         const val EXTRA_COUNTRY = "country"
 
@@ -283,6 +290,8 @@ class RelayVpnService : VpnService() {
         val password = intent?.getStringExtra(EXTRA_PASSWORD).orEmpty()
         val wsUser = intent?.getStringExtra(EXTRA_WS_USER).orEmpty()
         val wsPassword = intent?.getStringExtra(EXTRA_WS_PASSWORD).orEmpty()
+        val nordUser = intent?.getStringExtra(EXTRA_NORD_USER).orEmpty()
+        val nordPassword = intent?.getStringExtra(EXTRA_NORD_PASSWORD).orEmpty()
         val configDir = intent?.getStringExtra(EXTRA_CONFIG_DIR).orEmpty()
         val country = intent?.getStringExtra(EXTRA_COUNTRY) ?: "auto"
         val only = intent?.getStringExtra(EXTRA_ONLY).orEmpty()
@@ -296,8 +305,12 @@ class RelayVpnService : VpnService() {
         scope.launch {
             stopTunnel()
             if (provider == "surfshark") {
-                connect(user, password, wsUser, wsPassword, configDir, country, only)
+                connect(user, password, wsUser, wsPassword, nordUser, nordPassword,
+                    configDir, country, only)
             } else {
+                // Server + exit does not yet reach NordVPN exits: its chain is
+                // set on the user's own server, which has no port-89 path. The
+                // provider race above is where NordVPN connects for now.
                 connectServer(provider, domain, tunnelPassword, edges, pin,
                     ServerExit(country, apiPassword, user, password, wsUser, wsPassword))
             }
@@ -814,6 +827,7 @@ class RelayVpnService : VpnService() {
 
     private fun connect(
         user: String, password: String, wsUser: String, wsPassword: String,
+        nordUser: String, nordPassword: String,
         configDir: String, country: String, only: String,
     ) {
         try {
@@ -836,6 +850,9 @@ class RelayVpnService : VpnService() {
             // than refusing outright - core.Logins.Keep decides that, and it
             // needs to have been told.
             c.setCredentials("windscribe", wsUser, wsPassword)
+            // NordVPN's too, the third of three. The core dials its proxy on
+            // 89 by provider; here it only needs the credential to ask with.
+            c.setCredentials("nordvpn", nordUser, nordPassword)
             client = c
             live = c
 

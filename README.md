@@ -1,5 +1,7 @@
 # Relay / ovpn-pin
 
+For the isolated Xray/Cloudflare Patt experiment, see [Cloudflare / Patt diagnostic](docs/patt-diagnostic.md).
+
 ![Relay network banner](docs/relay-banner.png)
 
 [English](README.md) · [فارسی](README.fa.md)
@@ -202,5 +204,9 @@ In a new terminal, `ovpn connect`, `ovpn status`, and `ovpn stop` work from anyw
 More commands and Linux options: [linux/README.md](linux/README.md).
 
 ## Set up a tunnel of your own
+
+The isolated [PattN reference A/B diagnostic](docs/patt-reference-ab.md)
+compares the actual PattN Xray engine with the official-Xray baseline before
+testing this project's diagnostic endpoint.
 
 This is optional. First complete the Windows or Linux setup above. In the Windows app, open **Settings → Your own tunnel** and follow its server setup instructions. You will need a server and a domain; the server installer prints the values to enter in Relay. The equivalent Linux commands are in [linux/README.md](linux/README.md#the-proxy-and-your-own-tunnel).

@@ -200,8 +200,18 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
     // or a server of its own. Until then the window is the way to get there,
     // not a Connect button that cannot work.
     val usable = (hasCredentials && serverCount > 0) || (OWN_SERVER && tunnel.ready)
-    // A way through your own server saved by a build that offered one.
-    LaunchedEffect(way) { if (!OWN_SERVER && way != Way.PROVIDER) core.setWay(Way.PROVIDER) }
+    // A way through your own server saved by a build that offered one, or a
+    // relay switched on whose key has since gone.
+    LaunchedEffect(way, tunnel.ready) {
+        if ((!OWN_SERVER && way == Way.SERVER) || (way == Way.SERVER_EXIT && !tunnel.ready)) {
+            core.setWay(Way.PROVIDER)
+        }
+    }
+    val notes by core.notes.collectAsStateWithLifecycle()
+    val notesSeen by core.notesSeen.collectAsStateWithLifecycle()
+    var relaySheet by rememberSaveable { mutableStateOf(false) }
+    // NordVPN's sign-in window: opened from Add account, over everything else.
+    var nordSheet by rememberSaveable { mutableStateOf(false) }
     val gate = when {
         !loaded -> Gate.LOADING
         usable -> Gate.READY
@@ -217,6 +227,8 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
 
     val (hint, hintBad) = said ?: hintOf(conn, way, seen, seenFailed, loaded, serverCount,
         countries.size, hasCredentials, picked, names, closedMinutes)
+    // Every line the home screen says goes to the bell, as on the desktop.
+    LaunchedEffect(hint, hintBad) { core.note(hint, hintBad) }
 
     androidx.compose.runtime.CompositionLocalProvider(LocalFeel provides feel) {
     Box(Modifier.fillMaxSize()) {
@@ -237,6 +249,11 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
                 paused = !foreground || over2 != Over2.NONE,
                 onRetry = { scope.launch { core.prepareServers() } },
                 onOtherAccount = { over2 = Over2.ADD_ACCOUNT },
+                // The list is already fetched: pin it again, directly, this once.
+                onDirect = { scope.launch {
+                    core.prepareServers(only = setup.provider.ifEmpty { null }, route = "direct", fetch = false)
+                } },
+                onPinSettings = { prefsStart = "servers"; over = Over.PREFS },
             )
             Gate.READY -> Unit
         }
@@ -244,17 +261,28 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
             HomeState(
                 conn = conn, realIp = realIp, realIpAsked = realIpAsked, seen = seen,
                 seenFailed = seenFailed, traffic = traffic, way = way,
-                tunnelReady = OWN_SERVER && tunnel.ready, picked = picked,
+                tunnelReady = tunnel.ready, picked = picked,
                 pickLabel = nameOfPick(picked, names, countries.associate { it.code to it.cities }),
                 countries = countries.size,
                 known = countries.mapTo(HashSet()) { it.code.substringBefore('/').lowercase() },
                 serverCount = serverCount, loaded = loaded, hasCredentials = hasCredentials,
                 deadCount = dead.dead, hint = hint, hintBad = hintBad, feel = feel,
+                relayHost = tunnel.domain, notes = notes, notesSeen = notesSeen,
             ),
             orbPaused = over != Over.NONE || over2 != Over2.NONE || !foreground || showWelcome,
             onLog = { over = Over.LOG },
-            onDrop = { over = Over.DROP },
             onSettings = { prefsStart = "menu"; over = Over.PREFS },
+            // No key yet: ask for one. Otherwise switch, and move a tunnel
+            // that is up onto the new way at once.
+            onRelay = {
+                if (!tunnel.ready) relaySheet = true
+                else {
+                    core.setWay(if (way == Way.SERVER_EXIT) Way.PROVIDER else Way.SERVER_EXIT)
+                    if (conn.mode == Mode.ON) connect(picked)
+                }
+            },
+            onNotesRead = { core.notesRead() },
+            onNotesClear = { core.clearNotes() },
             update = update,
             onUpdate = { core.installUpdate() },
             onWay = { core.setWay(it) },
@@ -310,6 +338,14 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
             onFeel = { core.setFeel(it) },
         )
 
+        RelayKeySheet(relaySheet, core,
+            onClose = { relaySheet = false },
+            onSaved = { host ->
+                relaySheet = false
+                Toast.makeText(context, "Relay on, through $host", Toast.LENGTH_SHORT).show()
+            },
+            onSetup = { relaySheet = false; prefsStart = "relay"; over = Over.PREFS })
+
         LogSheet(over == Over.LOG, live = conn.mode == Mode.ON, hosts = { core.hosts() },
             onClose = { over = Over.NONE })
 
@@ -333,6 +369,8 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
             restartWindscribe = { core.restartWindscribe() },
             cancelWindscribe = { core.cancelWindscribe() },
             finishWindscribe = { token, solution, xs, ys, code -> core.finishWindscribe(token, solution, xs, ys, code) },
+            onNordLogin = { over2 = Over2.NONE; nordSheet = true },
+            counts = accounts.groupingBy { it.provider }.eachCount(),
             onDone = { msg, added ->
                 // A new account is fetched and pinned at once. On a first run
                 // the setup screen shows it; added later from Settings, the
@@ -340,6 +378,21 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
                 notice = msg
                 over2 = Over2.NONE
                 scope.launch { core.prepareServers(added) }
+            })
+
+        NordLoginWindow(
+            open = nordSheet,
+            begin = { core.beginNord() },
+            exchangeFrom = { core.nordExchange(it) },
+            finish = { login, token -> core.finishNord(login, token) },
+            onClose = { nordSheet = false },
+            onDone = { msg ->
+                // The credential is kept and its servers fetched inside
+                // finishNord; this only says so and lands on Accounts.
+                nordSheet = false
+                notice = msg
+                prefsStart = "accounts"
+                over = Over.PREFS
             })
     }
     }

@@ -55,7 +55,12 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: relay-${{ github.ref_name }}.apk
+          # The relay server's installer rides on every release, so the
+          # apps' "latest/download/install-server.sh" link answers whichever
+          # of the two (desktop or Android) was published last.
+          files: |
+            relay-${{ github.ref_name }}.apk
+            tunnel/install-server.sh
           body: |
             On the phone: download, allow this browser to install unknown
             apps, open it. Configs and the sign-in go in from inside the app;

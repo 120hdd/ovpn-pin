@@ -132,8 +132,12 @@ object Tone {
     /** #6fe3c8: the home card's arrow, chips and the address seen. */
     val mint = Color(0xFF6FE3C8)
 
-    val surfshark = Color(0xFF3BC1C9)
-    val windscribe get() = ok
+    // A provider's mark with no tile under it - app.css's --brand-ss/ws/nv.
+    // Windscribe is its logo's white, navy on the light theme; green put it
+    // beside Surfshark's teal and blue beside NordVPN's.
+    val surfshark get() = if (light) Color(0xFF0D8F88) else Color(0xFF36D4CC)
+    val windscribe get() = if (light) Color(0xFF16263C) else Color(0xFFEEF2F8)
+    val nordvpn get() = if (light) Color(0xFF2F6BE8) else Color(0xFF4F8DFF)
 }
 
 /** The orb's colours per state: `--blob-a/b/c`, `--blob-glow`, `--state-accent`. */

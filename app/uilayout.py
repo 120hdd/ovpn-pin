@@ -289,6 +289,34 @@ def _first(dlg):
     return enter, leave
 
 
+def _setup_failed(p):
+    # Drawn through the sheet's own functions, but not setupFail(), which
+    # would also write a setup failure to the person's log.
+    p.do("document.getElementById('setupDlg').showModal()", 1.2)
+    p.do("setupAt('servers','done'); setupAt('pinning','fail');"
+         "document.getElementById('setupWhyCap').textContent='WHAT WENT WRONG';"
+         "document.getElementById('setupError').textContent='Surfshark\\'s server "
+         "list came back, but none of the 1,184 servers could be looked up. The "
+         "line may be blocking DNS over HTTPS.';"
+         "document.getElementById('setupWhyKeep').hidden=true;"
+         "setupEnd('bad')", 0.8)
+
+
+def _setup_proxy(p):
+    p.do("document.getElementById('setupDlg').showModal()", 1.2)
+    p.do("setupAt('servers','done'); setupProxyDown('127.0.0.1:10809')", 0.8)
+
+
+def _setup_unfail(p):
+    p.do("setupWorking(); setupAt('servers','todo'); setupAt('pinning','todo');"
+         "document.getElementById('setupDlg').close()")
+
+
+_RELAY_ON = ("relay.info={hasKey:true,on:true,host:'46.29.34.53',transport:'ss',"
+             "port:8389,keyHead:'relay://eyJ2IjoxLCJob3N0IjoiNDYuMjkuMzQu',"
+             "hasClient:true,carrying:false};relayPaintChip()")
+
+
 def _log(p):
     p.click('#logOpen', 0.6)
 
@@ -453,6 +481,44 @@ def _shut_accounts_plan(p):
          "document.getElementById('prefs').close()", 0.4)
 
 
+
+def _accounts_nordvpn(p):
+    """NordVPN's own page with an account on it: the third card, and the
+    one whose servers arrive pinned, so its Pin row is not there. A stubbed
+    row, painted by the page's own acctPaint - a real one costs a sign-in."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("""(() => {
+      acct.rows = [
+        {id: 'n1', provider: 'nordvpn', providerName: 'NordVPN',
+         label: 'someone@example.com', username: 'someone@example.com',
+         active: true, hasPassword: false, signedIn: true, health: null},
+      ];
+      acctPaint();
+      showScreen('nordvpn');
+    })()""", 0.8)
+
+
+def _add_picker(p):
+    """Add account: one row per provider, three of them now."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("showScreen('addprov')", 0.6)
+
+
+def _add_nordvpn(p):
+    """The add sheet for NordVPN: no username or password of ours - the
+    login is NordVPN's own page - so only the name and the one button.
+    Opened in its own call: showModal and a read in one would deadlock."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("acctSetProvider('nordvpn'); acctShowForm(true)", 0.8)
+
+
+def _shut_add_nordvpn(p):
+    p.do("acctShowForm(false); showScreen(null);"
+         "document.getElementById('prefs').close()", 0.4)
+
 def _orb_lost(p):
     """The GPU going away under a running orb, as a driver reset does: the
     still image is meant to take the canvas's place, not Chromium's white box.
@@ -466,6 +532,55 @@ def _orb_lost(p):
     _out('  orb-lost               ' + str(p.ask(
         "JSON.stringify({canvas: !!document.getElementById('orbCanvas'),"
         " img: !!document.querySelector('#hero img[src$=\"orb.png\"]')})")))
+
+
+# Export and Multi connection with a relay key saved: the route strip and
+# the per-port mark only exist then, and a test copy has no key. The
+# backend's answers are wrapped rather than replaced, so the servers are the
+# real list; the ports are made up from its first three rows.
+_RELAY_STUB = """(() => {
+  const api = window.pywebview.api;
+  window.__relayStub = { exportList: api.exportList, multiList: api.multiList,
+                         multiStatus: api.multiStatus };
+  const relay = { hasKey: true, host: '46.29.34.53', ss: %s, on: true };
+  let slots = null;
+  const fake = (rows) => {
+    if (slots) return slots;
+    const f = rows.slice(0, 3).map((r) => r.file);
+    slots = [
+      { file: f[0], port: 9101, known: true, relay: true, state: 'on',
+        traffic: { downRate: 4200000, upRate: 380000 } },
+      { file: f[1] || f[0], port: 9102, known: true, relay: false, state: 'off' },
+      { file: f[2] || f[0], port: 9103, known: true, relay: true, state: 'failed',
+        error: 'Your relay did not come up: it did not answer on 443.' },
+    ];
+    return slots;
+  };
+  api.exportList = async () => ({ ...(await window.__relayStub.exportList()), relay });
+  api.multiList = async () => {
+    const r = await window.__relayStub.multiList();
+    return { ...r, relay, slots: fake(r.rows || []) };
+  };
+  api.multiStatus = async () => ({ ok: true, slots: slots || [] });
+})()"""
+_RELAY_UNSTUB = ("(() => { const api = window.pywebview.api, o = window.__relayStub;"
+                 " if (o) Object.assign(api, o); delete window.__relayStub; })()")
+
+
+def _relay_screen(slug, ss=True):
+    def enter(p):
+        _prefs(p)
+        p.do(_RELAY_STUB % ('true' if ss else 'false'), 0.2)
+        p.click(f'.menu__row[data-goto="{slug}"]', 1.6)
+        if slug == 'export':
+            # The strip sits under the server list, below the fold.
+            p.do("document.getElementById('xpVia').scrollIntoView({block: 'center'})", 0.4)
+
+    def leave(p):
+        p.do(_RELAY_UNSTUB, 0.1)
+        p.click('#prefsBack', 0.4)
+        _shut_prefs(p)
+    return enter, leave
 
 
 SCENES = [
@@ -505,10 +620,44 @@ SCENES = [
      lambda p: p.do("document.getElementById('introDlg').close()")),
     ('welcome', *_first('welcomeDlg')),
     ('setup', *_first('setupDlg')),
+    ('setup-failed', _setup_failed, _setup_unfail),
+    ('setup-proxy', _setup_proxy, _setup_unfail),
+    ('main-relay-on', lambda p: p.do(_RELAY_ON, 0.6), lambda p: p.do('relayRefresh()', 0.4)),
+    ('relay-sheet', lambda p: p.do('relaySheet(true)', 0.8),
+     lambda p: p.do("document.getElementById('relayDlg').close()")),
+    ('main-proxy-ask', lambda p: p.do("proxyAsk(document.getElementById('act'),"
+                                      "'127.0.0.1:10809','Connect',()=>0,()=>0)", 0.6),
+     lambda p: p.do('proxyAskGone()')),
     ('source', _source, _shut_source),
     ('dropped', _dropped, _shut_dropped),
     ('captcha-2fa', _captcha_2fa, _shut_captcha_2fa),
     ('accounts-plan', _accounts_plan, _shut_accounts_plan),
+    ('accounts-nordvpn', _accounts_nordvpn, _shut_accounts_plan),
+    ('add-picker', _add_picker, _shut_accounts_plan),
+    ('add-nordvpn', _add_nordvpn, _shut_add_nordvpn),
+    # The last thing in Settings, so below the fold: scrolled to, then
+    # shown asking, as it does when a connection is up.
+    ('prefs-reset', lambda p: (_prefs(p), p.do(
+        "document.getElementById('netReset').scrollIntoView({block: 'center'});"
+        "const b = document.getElementById('netReset'); b.dataset.ask = 'true';"
+        "b.textContent = 'Disconnect and reset';"
+        "said(document.getElementById('netResetSaid'),"
+        "     'Relay is connected. This disconnects it first.', 'work')", 0.5)),
+     lambda p: (p.do("const b = document.getElementById('netReset');"
+                     "delete b.dataset.ask; b.textContent = 'Reset';"
+                     "said(document.getElementById('netResetSaid'), '')"), _shut_prefs(p))),
+    # A relay failure that offers Reset network, and where its button goes.
+    # Windows' toast stubbed: a layout run has no business notifying.
+    ('main-reset-ask', lambda p: p.do(
+        "window.__notify = window.pywebview.api.notify;"
+        "window.pywebview.api.notify = () => null;"
+        "window.onFailed({kind: 'relay-api', detail: 'relay-api: the connection "
+        "to your server was cut during the secure handshake'})", 0.8),
+     lambda p: (p.do("proxyAskGone(); window.pywebview.api.notify = window.__notify"), _idle(p))),
+    ('prefs-reset-called', lambda p: p.do('openReset()', 1.2), _shut_prefs),
+    ('export-relay', *_relay_screen('export')),
+    ('export-relay-ws', *_relay_screen('export', ss=False)),
+    ('multi-relay', *_relay_screen('multi')),
     ('orb-lost', _orb_lost, None),
 ]
 

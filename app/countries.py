@@ -89,6 +89,28 @@ NAMES = {
     'uy': 'Uruguay',        'uz': 'Uzbekistan',
     've': 'Venezuela',      'vn': 'Vietnam',
     'za': 'South Africa',
+    # NordVPN's, which reach far past the other two: every country in its
+    # list without a name here showed as its bare code ("AG", "AO").
+    'ag': 'Antigua and Barbuda', 'ao': 'Angola',
+    'bb': 'Barbados',       'bf': 'Burkina Faso',
+    'bj': 'Benin',          'bm': 'Bermuda',
+    'bw': 'Botswana',       'cv': 'Cape Verde',
+    'et': 'Ethiopia',       'fj': 'Fiji',
+    'gm': 'Gambia',         'gu': 'Guam',
+    'gy': 'Guyana',         'je': 'Jersey',
+    'km': 'Comoros',        'kw': 'Kuwait',
+    'ky': 'Cayman Islands', 'lb': 'Lebanon',
+    'lc': 'Saint Lucia',    'lr': 'Liberia',
+    'ly': 'Libya',          'mg': 'Madagascar',
+    'mr': 'Mauritania',     'mu': 'Mauritius',
+    'mv': 'Maldives',       'mw': 'Malawi',
+    'mz': 'Mozambique',     'pg': 'Papua New Guinea',
+    'sc': 'Seychelles',     'sl': 'Sierra Leone',
+    'sn': 'Senegal',        'so': 'Somalia',
+    'sr': 'Suriname',       'td': 'Chad',
+    'tj': 'Tajikistan',     'tt': 'Trinidad and Tobago',
+    'tz': 'Tanzania',       'ye': 'Yemen',
+    'zm': 'Zambia',
 }
 
 # The provider's three-letter city codes. Only the ones its servers actually
@@ -142,13 +164,13 @@ CITIES = {
 # are the near places and a list that buries them in Asia hides them.
 CONTINENT_ORDER = ('Europe', 'Middle East', 'Asia', 'North America', 'South America', 'Africa', 'Oceania', 'Antarctica')
 CONTINENTS = {
-    'Europe': ('ad', 'al', 'am', 'at', 'az', 'ba', 'be', 'bg', 'by', 'ch', 'cy', 'cz', 'de', 'dk', 'ee', 'es', 'fi', 'fr', 'gb', 'ge', 'gr', 'hr', 'hu', 'ie', 'im', 'is', 'it', 'li', 'lt', 'lu', 'lv', 'mc', 'md', 'me', 'mk', 'mt', 'nl', 'no', 'pl', 'pt', 'ro', 'rs', 'ru', 'se', 'si', 'sk', 'tr', 'ua', 'uk'),
+    'Europe': ('ad', 'al', 'am', 'at', 'az', 'ba', 'be', 'bg', 'by', 'ch', 'cy', 'cz', 'de', 'dk', 'ee', 'es', 'fi', 'fr', 'gb', 'ge', 'gr', 'hr', 'hu', 'ie', 'im', 'is', 'it', 'je', 'li', 'lt', 'lu', 'lv', 'mc', 'md', 'me', 'mk', 'mt', 'nl', 'no', 'pl', 'pt', 'ro', 'rs', 'ru', 'se', 'si', 'sk', 'tr', 'ua', 'uk'),
     'Middle East': ('ae', 'bh', 'il', 'iq', 'ir', 'jo', 'kw', 'lb', 'om', 'qa', 'sa', 'sy', 'ye'),
-    'Asia': ('af', 'bd', 'bn', 'bt', 'cn', 'hk', 'id', 'in', 'jp', 'kg', 'kh', 'kr', 'kz', 'la', 'lk', 'mm', 'mn', 'mo', 'my', 'np', 'ph', 'pk', 'sg', 'th', 'tw', 'uz', 'vn'),
-    'North America': ('bs', 'bz', 'ca', 'cr', 'do', 'gl', 'gt', 'hn', 'jm', 'mx', 'pa', 'pr', 'sv', 'us'),
-    'South America': ('ar', 'bo', 'br', 'cl', 'co', 'ec', 'pe', 'py', 'uy', 've'),
-    'Africa': ('dz', 'eg', 'gh', 'ke', 'ma', 'ng', 'tn', 'za'),
-    'Oceania': ('au', 'nz'),
+    'Asia': ('af', 'bd', 'bn', 'bt', 'cn', 'hk', 'id', 'in', 'jp', 'kg', 'kh', 'kr', 'kz', 'la', 'lk', 'mm', 'mn', 'mo', 'mv', 'my', 'np', 'ph', 'pk', 'sg', 'th', 'tj', 'tw', 'uz', 'vn'),
+    'North America': ('ag', 'bb', 'bm', 'bs', 'bz', 'ca', 'cr', 'do', 'gl', 'gt', 'hn', 'jm', 'ky', 'lc', 'mx', 'pa', 'pr', 'sv', 'tt', 'us'),
+    'South America': ('ar', 'bo', 'br', 'cl', 'co', 'ec', 'gy', 'pe', 'py', 'sr', 'uy', 've'),
+    'Africa': ('ao', 'bf', 'bj', 'bw', 'cv', 'dz', 'eg', 'et', 'gh', 'gm', 'ke', 'km', 'lr', 'ly', 'ma', 'mg', 'mr', 'mu', 'mw', 'mz', 'ng', 'sc', 'sl', 'sn', 'so', 'td', 'tn', 'tz', 'za', 'zm'),
+    'Oceania': ('au', 'fj', 'gu', 'nz', 'pg'),
     'Antarctica': ('aq',),
 }
 _CONTINENT_OF = {code: name for name, codes in CONTINENTS.items() for code in codes}

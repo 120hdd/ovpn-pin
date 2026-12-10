@@ -498,6 +498,7 @@ func (c *Client) StartTunnel(fd int, mtu int, addr, name, provider string) error
 	// successfully and then carries nothing.
 	login := c.login(provider)
 	exit := core.NewExit(addr, name, login.User, login.Password)
+	exit.Port = core.ProxyPortFor(provider)
 	t, err := core.StartTunnel(fd, mtu, exit)
 	if err != nil {
 		return err
@@ -644,6 +645,7 @@ func (c *Client) SwitchExit(addr, name, provider string) error {
 	}
 	login := c.login(provider)
 	exit := core.NewExit(addr, name, login.User, login.Password)
+	exit.Port = core.ProxyPortFor(provider)
 	if err := c.tunnel.SetWay(exit); err != nil {
 		return err
 	}
@@ -700,6 +702,13 @@ func TunDNS() string { return "1.1.1.1" }
 // CONNECT and a TLS handshake to another continent.
 func SeenAsJSON(addr, name, user, password string, timeoutMs int) string {
 	return core.SeenAsJSON(addr, name, user, password,
+		time.Duration(timeoutMs)*time.Millisecond)
+}
+
+// SeenAsForJSON is SeenAsJSON for a named provider, dialling the proxy on the
+// port that provider answers on - NordVPN's 89, not the default 443.
+func SeenAsForJSON(provider, addr, name, user, password string, timeoutMs int) string {
+	return core.SeenAsForJSON(provider, addr, name, user, password,
 		time.Duration(timeoutMs)*time.Millisecond)
 }
 

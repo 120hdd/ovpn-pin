@@ -94,6 +94,7 @@ var ErrNoCredentials = errors.New("no-credentials")
 // and an exit failed for being slow is one the race never comes back to.
 func AskExit(s Server, l Login, timeout time.Duration) (time.Duration, error) {
 	e := NewExit(s.Addr, s.Name, l.User, l.Password)
+	e.Port = ProxyPortFor(s.Provider)
 	if s.Provider != "windscribe" {
 		return Ask(e, timeout)
 	}

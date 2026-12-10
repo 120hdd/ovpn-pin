@@ -597,7 +597,7 @@ private fun failReason(why: String): String = when {
  */
 @Composable
 fun ProviderTag(provider: String, tested: Boolean = false, ok: Boolean = false) {
-    val base = if (provider == "windscribe") Tone.windscribe else Tone.surfshark
+    val base = brandColor(provider)
     val c = when {
         !tested -> base
         ok -> Tone.ok
@@ -610,6 +610,7 @@ fun ProviderTag(provider: String, tested: Boolean = false, ok: Boolean = false) 
         when (provider) {
             "windscribe" -> Icon(Glyph.windscribe, "Windscribe", Modifier.size(17.dp), tint = c)
             "surfshark" -> Icon(Glyph.surfshark, "Surfshark", Modifier.size(17.dp), tint = c)
+            "nordvpn" -> Icon(Glyph.nordvpn, "NordVPN", Modifier.size(17.dp), tint = c)
             else -> Text(provider.take(1).uppercase(),
                 style = Type.mono.copy(fontSize = 10.sp, color = c, fontWeight = FontWeight.Medium))
         }

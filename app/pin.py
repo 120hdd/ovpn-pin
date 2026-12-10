@@ -321,35 +321,41 @@ class Pin:
                 answer = proxy_answer(sp[1], sp[0])
                 where = f'{sp[0]}:{sp[1]}'
                 if answer == 'none':
-                    said.append({'kind': 'no-proxy',
+                    said.append({'kind': 'no-proxy', 'where': where,
+                                 'answer': answer,
                                  'say': f'Windows is set to the proxy {where}, but '
                                         f'nothing is listening there. Pick Direct, '
                                         f'or start that proxy.'})
                 elif answer == 'auth':
-                    said.append({'kind': 'no-proxy',
+                    said.append({'kind': 'no-proxy', 'where': where,
+                                 'answer': answer,
                                  'say': f'Windows\' proxy {where} asks for a '
                                         f'password, so every lookup through it '
                                         f'is refused. Pick Proxy and give an HTTP '
                                         f'port, or Direct.'})
                 elif answer == 'refused':
-                    said.append({'kind': 'no-proxy',
+                    said.append({'kind': 'no-proxy', 'where': where,
+                                 'answer': answer,
                                  'say': f'Windows\' proxy {where} will not carry '
                                         f'a lookup. Pick Proxy or Direct.'})
             return said
         answer = proxy_answer(port) if route == 'proxy' and not quick else None
         if answer == 'none':
-            said.append({'kind': 'no-proxy',
+            said.append({'kind': 'no-proxy', 'where': f'127.0.0.1:{port}',
+                         'answer': 'none',
                          'say': f'Nothing is listening on 127.0.0.1:{port}. '
                                 f'Start your proxy - v2rayN, Clash, Nekoray, '
                                 f'sing-box, Hiddify - or resolve directly.'})
         elif answer == 'auth':
-            said.append({'kind': 'no-proxy',
+            said.append({'kind': 'no-proxy', 'where': f'127.0.0.1:{port}',
+                         'answer': 'auth',
                          'say': f'127.0.0.1:{port} asks for a password, so '
                                 f'every lookup through it is refused. Use '
                                 f'your proxy\'s HTTP port - often the next '
                                 f'number up - or resolve directly.'})
         elif answer == 'refused':
-            said.append({'kind': 'no-proxy',
+            said.append({'kind': 'no-proxy', 'where': f'127.0.0.1:{port}',
+                         'answer': 'refused',
                          'say': f'127.0.0.1:{port} answers but will not '
                                 f'carry a lookup. Use your proxy\'s HTTP '
                                 f'port, or resolve directly.'})
@@ -404,6 +410,8 @@ class Pin:
             blockers = self.blockers(folder, out, route, port)
             if blockers:
                 return {'ok': False, 'error': blockers[0]['say'],
+                        'kind': blockers[0]['kind'],
+                        'where': blockers[0].get('where', ''),
                         'blockers': blockers}
 
             total = len(sweep.configs_in(folder))

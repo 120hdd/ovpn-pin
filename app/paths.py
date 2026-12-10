@@ -59,9 +59,26 @@ STATE_DIR = os.path.join(DATA_DIR, '.state')
 AUTH_FILE = os.path.join(DATA_DIR, '.ovpn-auth')
 SAVED_PROXY = os.path.join(STATE_DIR, 'system-proxy-before.json')
 
-# sing-box ships beside the exe; from the repo it is in tunnel/. PATH last,
-# so a developer who already has one does not need a second copy.
+# sing-box and gost ship beside the exe; from the repo they are in tunnel/.
+# PATH last, so a developer who already has one does not need a second copy.
+# The relay client's mutable configuration and log live under TUNNEL_STATE,
+# in the user's data folder.
 TUNNEL_DIR = APP_DIR if FROZEN else os.path.join(DATA_DIR, 'tunnel')
+TUNNEL_STATE = os.path.join(STATE_DIR, 'tunnel')
+
+
+def gost_exe():
+    """The relay's tunnel client binary, or None if there is not one to run."""
+    name = 'gost.exe' if os.name == 'nt' else 'gost'
+    for folder in (DATA_DIR, TUNNEL_DIR):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    for folder in os.environ.get('PATH', '').split(os.pathsep):
+        path = os.path.join(folder.strip('"'), name)
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 # The folders an archive tool unpacks into when Relay.exe is double-clicked
@@ -87,6 +104,18 @@ def opened_from_archive(where=None):
             if pattern.match(part):
                 return tool
     return ''
+
+
+def relay_tunnel_exe():
+    """Relay's own client for the relay's WebSocket way in, or None:
+    mobile/core/cmd/relay-tunnel, built beside the exe (or into tunnel/).
+    It does what gost did there; Defender quarantines gost."""
+    name = 'relay-tunnel.exe' if os.name == 'nt' else 'relay-tunnel'
+    for folder in (DATA_DIR, TUNNEL_DIR):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 def singbox_exe():
@@ -324,8 +353,29 @@ LOOPBACK_HOST = '127.0.0.1'
 LAN_HOST = '0.0.0.0'
 
 
-def worker_argv(ip, host, port, auth, listen=LOOPBACK_HOST, via=None):
+# The port an exit's HTTPS proxy answers on, from the name its certificate
+# serves. 443 for Surfshark and Windscribe; NordVPN's proxies are on 89 and
+# their certificate is *.proxy.nordvpn.com (app/nordvpn.py). Here rather than
+# in nordvpn.py because the worker's command line is built here, and every
+# dial - the race, the test, the worker - has to agree on it.
+NORD_PROXY_SUFFIX = '.proxy.nordvpn.com'
+NORD_PROXY_PORT = 89
+
+
+def exit_port(host):
+    if (host or '').lower().endswith(NORD_PROXY_SUFFIX):
+        return NORD_PROXY_PORT
+    return 443
+
+
+def worker_argv(ip, host, port, auth, listen=LOOPBACK_HOST, via=None,
+                tunnel=None):
     """What to run to get a proxy process, on either side of freezing.
+
+    With `tunnel` set the worker carries traffic through the relay client
+    already listening on this machine instead of dialling an exit, so the
+    address is the whole of what it needs: no config, no certificate name, no
+    account - and no `via`, because the relay client dials the server itself.
 
     `listen` is the address it binds. The loopback unless the person has
     turned on sharing, in which case LAN_HOST; the worker then refuses
@@ -341,8 +391,12 @@ def worker_argv(ip, host, port, auth, listen=LOOPBACK_HOST, via=None):
     # reads again on its own - see app/split.py.
     rules = ['--split', os.path.join(STATE_DIR, 'split.json'),
              '--listen', listen or LOOPBACK_HOST]
+    if tunnel:
+        return head + ['--tunnel', tunnel, '--port', str(port), '--quiet'] + rules
     if via:
         rules += ['--via', f'{via[0]}:{via[1]}']
+    if exit_port(host) != 443:
+        rules += ['--exit-port', str(exit_port(host))]
     return head + [ip, '--host', host,
                    '--port', str(port), '--auth', auth, '--quiet'] + rules
 
@@ -367,3 +421,5 @@ def point_proxy_module_at_data(px):
     px.AUTH_DEFAULT = AUTH_FILE
     px.STATE_PATH = os.path.join(STATE_DIR, 'proxy.state')
     px.LOG_PATH = os.path.join(STATE_DIR, 'proxy.log')
+    px.TUNNEL_SETTINGS = os.path.join(STATE_DIR, 'tunnel.json')
+    px.TUNNEL_STATE = TUNNEL_STATE

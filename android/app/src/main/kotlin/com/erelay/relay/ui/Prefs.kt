@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.border
@@ -58,6 +59,7 @@ private enum class Screen(val title: String, val note: String) {
     ACCOUNTS("Accounts", "your providers, sign-ins and servers"),
     CONNECTION("Your own server", "your own tunnel, and what it leaves alone"),
     ROUTING("Routing", "split tunnel, always-on, the local network"),
+    RELAY("Upstream relay server", "your server between you and the exit"),
     APPS("Apps", ""),
     SITES("Sites", ""),
     SERVERS("Servers", "finding them, pinning them, timing them"),
@@ -101,6 +103,8 @@ fun Prefs(
     LaunchedEffect(open, start) {
         screen = if (!open) Screen.MENU else when (start) {
             "accounts" -> Screen.ACCOUNTS
+            "relay" -> Screen.RELAY
+            "servers" -> Screen.SERVERS
             "connection" -> if (com.erelay.relay.data.OWN_SERVER) Screen.CONNECTION else Screen.ROUTING
             else -> Screen.MENU
         }
@@ -137,6 +141,7 @@ fun Prefs(
                     pinRun, onAddAccount, notice)
             }
             Screen.CONNECTION -> Connection(core, tunnel, allowLan)
+            Screen.RELAY -> RelayScreen(core, tunnel)
             Screen.ROUTING -> RoutingScreen(core, allowLan, onApps = { screen = Screen.APPS },
                 onSites = { screen = Screen.SITES })
             Screen.APPS -> SplitAppsScreen(core)
@@ -163,7 +168,7 @@ private fun Menu(
     cards: Map<String, ProviderCard>, accounts: List<Account>, tunnel: TunnelPlan, serverCount: Int,
     feel: com.erelay.relay.data.Feel, go: (Screen) -> Unit,
 ) {
-    val ready = listOf(Accounts.SURFSHARK, Accounts.WINDSCRIBE).count { cards[it]?.usable == true }
+    val ready = PROVIDERS.count { cards[it]?.usable == true }
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         StatTile("ACCOUNTS", if (ready > 0) "$ready ready" else "none ready", ready > 0, Modifier.weight(1f))
         val split by core.split.collectAsStateWithLifecycle()
@@ -175,10 +180,13 @@ private fun Menu(
     }
     SetCap("Connection")
     SetGroup {
-        SRow(Screen.ACCOUNTS.title, "Surfshark and Windscribe", Glyph.user,
+        SRow(Screen.ACCOUNTS.title, "Surfshark, Windscribe and NordVPN", Glyph.user,
             tag = if (accounts.isNotEmpty()) "${accounts.size}" else null, tagTeal = true) { go(Screen.ACCOUNTS) }
         RowLine()
         SRow(Screen.ROUTING.title, Screen.ROUTING.note, Glyph.route) { go(Screen.ROUTING) }
+        RowLine()
+        SRow(Screen.RELAY.title, if (tunnel.ready) tunnel.domain else Screen.RELAY.note, Glyph.tower,
+            tag = if (tunnel.ready) "key" else null, tagTeal = true) { go(Screen.RELAY) }
         RowLine()
         if (com.erelay.relay.data.OWN_SERVER) {
             SRow(Screen.CONNECTION.title, "a server of yours, and the way into it", Glyph.tower) {
@@ -319,17 +327,7 @@ private fun StatTile(cap: String, value: String, on: Boolean, modifier: Modifier
 
 /** A provider's mark on its own colour, as the desktop's `.prov__badge` draws it. */
 @Composable
-private fun ProviderBadge(provider: String, size: androidx.compose.ui.unit.Dp) {
-    val wind = provider == Accounts.WINDSCRIBE
-    Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.27f))
-            .background(if (wind) Color(0xFF16263C) else Color(0xFF0A3A3C)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(if (wind) Glyph.windscribe else Glyph.surfshark, null,
-            Modifier.size(size * if (wind) 0.8f else 0.66f), tint = if (wind) Color.White else Color(0xFF36D4CC))
-    }
-}
+private fun ProviderBadge(provider: String, size: androidx.compose.ui.unit.Dp) = BrandTile(provider, size)
 
 private fun providerLine(card: ProviderCard, accounts: List<Account>): String {
     val who = accounts.firstOrNull { it.active }?.let { it.label.ifEmpty { it.username } }
@@ -361,8 +359,11 @@ private fun AccountsList(
         said = null
         scope.launch {
             said = when (action) {
-                "servers" -> if (provider == Accounts.SURFSHARK) core.surfsharkServers()
-                             else core.windscribeServers()
+                "servers" -> when (provider) {
+                    Accounts.SURFSHARK -> core.surfsharkServers()
+                    Accounts.NORDVPN -> core.nordServers()
+                    else -> core.windscribeServers()
+                }
                 "refresh" -> core.windscribeRefresh()
                 else -> null
             }
@@ -401,7 +402,7 @@ private fun AccountsList(
         AddTile { onAddAccount("") }
     }
     said?.let { SaidLine(it.text, bad = !it.ok) }
-    Text("Either one is enough to connect. With both on, the location list offers every exit of the two.",
+    Text("Any one is enough to connect. With more than one on, the location list offers every exit of them.",
         style = Type.rowNote, modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp))
 }
 
@@ -417,18 +418,18 @@ private fun ProviderTile(
     onServers: () -> Unit, onRefresh: () -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
-    val wind = provider == Accounts.WINDSCRIBE
     Box(
         Modifier.fillMaxWidth().clip(shape)
             .background(Tone.card2)
             .border(1.dp, if (on) Tone.teal.copy(alpha = 0.75f) else Tone.border, shape)
             .press(shape = shape, onClick = onOpen),
     ) {
-        // The mark, cut by the edge as the desktop's is.
-        Icon(if (wind) Glyph.windscribe else Glyph.surfshark, null,
-            Modifier.align(Alignment.CenterStart).offset(x = (-22).dp).size(92.dp),
-            tint = Tone.teal.copy(alpha = if (on) 0.85f else 0.3f))
-        Column(Modifier.fillMaxWidth().padding(start = 88.dp, end = 14.dp, top = 16.dp, bottom = 16.dp)) {
+        // The mark, cut by the edge as the desktop's is - in the company's own
+        // colour, full when it is on and faint when it is not.
+        Icon(brandMark(provider), null,
+            Modifier.align(Alignment.CenterStart).offset(x = (-30).dp).size(112.dp),
+            tint = brandColor(provider).copy(alpha = if (on) 0.95f else 0.3f))
+        Column(Modifier.fillMaxWidth().padding(start = 96.dp, end = 14.dp, top = 16.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(providerName(provider), style = Type.title.copy(fontSize = 18.sp,
                     color = if (on) Tone.text else Tone.textMuted), modifier = Modifier.weight(1f))
@@ -493,15 +494,21 @@ private fun ProviderPage(
     val providersOn by core.providersOn.collectAsStateWithLifecycle()
     val failover by core.failover.collectAsStateWithLifecycle()
     val name = providerName(provider)
-    val brand = if (provider == Accounts.WINDSCRIBE) Tone.windscribe else Tone.surfshark
+    val brand = brandColor(provider)
     fun act(action: String) {
         busy = action
         said = null
         scope.launch {
             said = when (action) {
-                "servers" -> if (provider == Accounts.SURFSHARK) core.surfsharkServers()
-                             else core.windscribeServers()
+                "servers" -> when (provider) {
+                    Accounts.SURFSHARK -> core.surfsharkServers()
+                    Accounts.NORDVPN -> core.nordServers()
+                    else -> core.windscribeServers()
+                }
                 "pin" -> core.pinFor(provider).let { if (it.ok) core.startPin().takeIf { s -> !s.ok } else it }
+                "pin-direct" -> core.pinFor(provider).let {
+                    if (it.ok) core.startPin("direct").takeIf { s -> !s.ok } else it
+                }
                 "refresh" -> core.windscribeRefresh()
                 else -> null
             }
@@ -566,15 +573,19 @@ private fun ProviderPage(
         SRow(if (card.servers == 0 && card.waiting == 0) "Get servers" else "Update servers",
             if (busy == "servers") "downloading the list…" else "download the newest list", Glyph.refresh,
             onClick = { if (busy.isEmpty()) act("servers") })
-        RowLine()
-        SRow("Pin servers",
-            when {
-                busy == "pin" -> "starting…"
-                card.waiting > 0 -> "${card.waiting} waiting to be pinned"
-                card.servers > 0 -> "${card.servers} pinned, none waiting"
-                else -> "get the list first"
-            }, Glyph.pin, iconTint = if (card.waiting > 0) Tone.teal else Tone.textOff,
-            onClick = if (card.waiting > 0 && busy.isEmpty()) ({ act("pin") }) else null)
+        // NordVPN's list carries each server's own address, so its configs are
+        // written already pinned - there is no separate pin step for it.
+        if (provider != Accounts.NORDVPN) {
+            RowLine()
+            SRow("Pin servers",
+                when {
+                    busy == "pin" -> "starting…"
+                    card.waiting > 0 -> "${card.waiting} waiting to be pinned"
+                    card.servers > 0 -> "${card.servers} pinned, none waiting"
+                    else -> "get the list first"
+                }, Glyph.pin, iconTint = if (card.waiting > 0) Tone.teal else Tone.textOff,
+                onClick = if (card.waiting > 0 && busy.isEmpty()) ({ act("pin") }) else null)
+        }
         // Windscribe only: its proxy credential goes stale now and then, and
         // this fetches another with the session already held - no puzzle.
         if (provider == Accounts.WINDSCRIBE && card.account) {
@@ -586,7 +597,40 @@ private fun ProviderPage(
     }
 
     if (run.running || run.finished.isNotEmpty()) Pane { PinRunView(run) { core.cancelPin() } }
-    said?.let { SaidLine(it.text, bad = !it.ok) }
+    said?.let {
+        if (it.code == Said.NO_TUNNEL) NoTunnelAsk(onDirect = { act("pin-direct") }, onRetry = { act("pin") })
+        else SaidLine(it.text, bad = !it.ok)
+    }
+}
+
+/**
+ * A pin set to go through the tunnel, with no tunnel up: the question, in
+ * place, rather than a dead end - pin directly this once, or try again.
+ */
+@Composable
+private fun NoTunnelAsk(onDirect: () -> Unit, onRetry: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier.fillMaxWidth().padding(top = 8.dp)
+            .clip(shape)
+            .background(Tone.work.copy(alpha = 0.08f))
+            .border(1.dp, Tone.work.copy(alpha = 0.28f), shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text("TUNNEL NOT UP", style = Type.cap.copy(color = Tone.work))
+        Spacer(Modifier.height(4.dp))
+        Text("Pinning is set to go through the tunnel, and no tunnel is up. Pin directly instead?",
+            style = Type.small.copy(color = Tone.text))
+        Text("Just this once. The setting stays as it is.", style = Type.small.copy(color = Tone.textMuted),
+            modifier = Modifier.padding(top = 2.dp))
+        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Btn("Pin directly", onDirect, strong = true)
+            Spacer(Modifier.width(14.dp))
+            Text("Retry", style = Type.small.copy(color = Tone.textMuted, fontWeight = FontWeight.W600),
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).tap(onClick = onRetry)
+                    .padding(horizontal = 8.dp, vertical = 10.dp))
+        }
+    }
 }
 
 /** Account, servers, pinned: check circles joined by a line, in a card of their own. */
@@ -872,7 +916,12 @@ private fun Servers(
                 "were alive when pinned.", plan.test) { on ->
             scope.launch { core.setPinRoute(test = on) }
         }
-        for (b in plan.blockers) SaidLine(b.say, bad = true)
+        val noTunnel = plan.blockers.any { it.kind == "no-proxy" }
+        for (b in plan.blockers) if (b.kind != "no-proxy") SaidLine(b.say, bad = true)
+        if (noTunnel && !run.running && plan.total > 0 && plan.blockers.size == 1) {
+            NoTunnelAsk(onDirect = { said = core.startPin("direct").takeIf { !it.ok } },
+                onRetry = { scope.launch { core.refreshPinPlan() } })
+        } else if (noTunnel) SaidLine(plan.blockers.first { it.kind == "no-proxy" }.say, bad = true)
         if (plan.total > 0 && !run.running) {
             Text("${plan.total} to pin from ${plan.folder.substringAfterLast('/')}" +
                 if (plan.minutes > 0) ", about ${plan.minutes} min" else "", style = Type.small,

@@ -84,22 +84,23 @@ class Child:
         return 0
 
 
-def make(creds=True, fails=False):
+def make(creds=True, fails=False, relay=None):
     px = Px()
     eng = Engine(px, creds)
     settings, saved = {}, []
     servers = {f: Server(f, 'windscribe' if 'ws' in f else 'surfshark')
                for f in ('de-fra.ovpn', 'nl-ams.ovpn', 'ws-lon.ovpn')}
-    m = multi.Multi(eng, settings, lambda s: saved.append(dict(s)), servers.get)
+    m = multi.Multi(eng, settings, lambda s: saved.append(dict(s)), servers.get,
+                    relay=relay)
     counter = [100]
 
-    def launch(self, ip, host, port, auth):
+    def launch(self, ip, host, port, auth, via=None):
         counter[0] += 1
         child = Child(counter[0], dies=fails)
         if not fails:
             px.live[int(port)] = {'pid': child.pid, 'ip': ip, 'name': host,
                                   'port': str(port), 'host': '127.0.0.1'}
-        m.launched = (ip, host, port, auth)
+        m.launched = (ip, host, port, auth, via)
         return child, None
     m._launch = launch.__get__(m)
     return m, px, settings, saved
@@ -180,6 +181,43 @@ def main():
     r = m4.add('de-fra.ovpn')
     check('a worker that dies is a failed start', refused(m4.start, r['port']))
     check('and the row says so', m4.status()[0]['state'] == 'failed')
+
+    # Through the relay: each port keeps its own exit, dialled via the relay.
+    ups = []
+
+    def relay_up():
+        ups.append(1)
+        return ('127.0.0.1', 9090)
+    m5, px5, settings5, _ = make(relay=relay_up)
+    r = m5.add('de-fra.ovpn', relay=True)
+    s2 = m5.add('nl-ams.ovpn')
+    check('a relayed row is saved as one', settings5['multi'][0].get('relay') is True and r['relay'])
+    check('and reads as one', {x['port']: x['relay'] for x in m5.status()} == {r['port']: True, s2['port']: False})
+    m5.start(r['port'])
+    check('it dials its exit through the relay', m5.launched[4] == ('127.0.0.1', 9090) and ups)
+    check('still to its own exit', m5.launched[0] == px5.read_config('/x/de-fra.ovpn')[0])
+    check('cannot switch while it runs', refused(m5.set_relay, r['port'], False))
+    m5.start(s2['port'])
+    check('a plain row goes straight', m5.launched[4] is None)
+    m5.stop_relayed()
+    st = {x['port']: x['state'] for x in m5.status()}
+    check('a relay change stops only the relayed rows', st == {r['port']: 'off', s2['port']: 'on'})
+    m5.set_relay(r['port'], False)
+    check('switched once stopped', m5.slots()[0]['relay'] is False)
+    m5.stop_all()
+
+    def relay_down():
+        raise multi.Refused('Your relay did not come up: no answer.')
+    m6, *_ = make(relay=relay_down)
+    r = m6.add('de-fra.ovpn', relay=True)
+    check('a relay that will not come up fails the start', refused(m6.start, r['port']))
+    row = m6.status()[0]
+    check('and the row says why, not stuck starting', row['state'] == 'failed' and 'relay' in row['error'] and not m6.starting)
+
+    m7, *_ = make()
+    check('no relay at all: a relayed row is refused', refused(m7.add, 'de-fra.ovpn', None, True))
+    r = m7.add('de-fra.ovpn')
+    check('and cannot be switched to one', refused(m7.set_relay, r['port'], True))
 
     print()
     print('FAILED: ' + ', '.join(FAILED) if FAILED else 'all passed')

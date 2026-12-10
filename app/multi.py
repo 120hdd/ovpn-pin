@@ -69,8 +69,12 @@ class Multi:
     when it is no longer there; the caller decides which folders count.
     """
 
-    def __init__(self, engine, settings, save, find, px=None):
+    def __init__(self, engine, settings, save, find, px=None, relay=None):
         self.engine = engine
+        # Brings the person's relay up and answers (host, port) to dial a
+        # slot's exit through; raises Refused when it cannot. None when this
+        # copy has no relay at all.
+        self._relay = relay
         # core/ovpn-proxy.py, as engine.py loads it.
         self.px = px if px is not None else engine.px
         self._settings = settings
@@ -87,7 +91,8 @@ class Multi:
         out = []
         for s in self._settings.get('multi') or []:
             try:
-                out.append({'file': str(s['file']), 'port': int(s['port'])})
+                out.append({'file': str(s['file']), 'port': int(s['port']),
+                            'relay': bool(s.get('relay'))})
             except (KeyError, TypeError, ValueError):
                 continue
         return out
@@ -115,17 +120,47 @@ class Multi:
             port += 1
         return port
 
-    def add(self, file, port=None):
+    def add(self, file, port=None, relay=False):
         with self.lock:
             slots = self.slots()
             if len(slots) >= MAX_SLOTS:
                 raise Refused(f'At most {MAX_SLOTS} at once.')
             if not self._find(file):
                 raise Refused(f'{file} is no longer in the list.')
+            if relay and self._relay is None:
+                raise Refused('There is no relay to go through.')
             port = self.free_port() if port in (None, '') else self._check_port(port)
-            slots.append({'file': file, 'port': port})
+            slots.append({'file': file, 'port': port, 'relay': bool(relay)})
             self._put(slots)
-            return {'file': file, 'port': port}
+            return {'file': file, 'port': port, 'relay': bool(relay)}
+
+    def set_relay(self, port, on):
+        """Through the relay or straight to the exit. Only while stopped,
+        like the port: a running worker has already dialled its exit."""
+        with self.lock:
+            port = int(port)
+            if self.running(port) or port in self.starting:
+                raise Refused('Stop it first, then change how it goes.')
+            if on and self._relay is None:
+                raise Refused('There is no relay to go through.')
+            slots = self.slots()
+            if not any(s['port'] == port for s in slots):
+                raise Refused('That row is not in the list any more.')
+            for s in slots:
+                if s['port'] == port:
+                    s['relay'] = bool(on)
+            self._put(slots)
+            self.errors.pop(port, None)
+
+    def stop_relayed(self):
+        """Stop the ports that go through the relay: it is about to go away
+        or change, and what they dial through goes with it."""
+        for s in self.slots():
+            if s.get('relay'):
+                try:
+                    self.stop(s['port'])
+                except Exception:
+                    pass
 
     def set_port(self, old, new):
         with self.lock:
@@ -159,12 +194,12 @@ class Multi:
     def _traffic(self, port):
         return self.px.read_traffic(port)
 
-    def _launch(self, ip, host, port, auth):
+    def _launch(self, ip, host, port, auth, via=None):
         out_path = os.path.join(paths.STATE_DIR, f'proxy-{port}.out')
         os.makedirs(paths.STATE_DIR, exist_ok=True)
         argv = paths.worker_argv(ip, host, port, auth,
                                  listen=paths.LOOPBACK_HOST,
-                                 via=getattr(self.engine, 'via', None))
+                                 via=via or getattr(self.engine, 'via', None))
         env = dict(os.environ)
         # Never shared, so never handed the Wi-Fi password either.
         env.pop(self.px.LAN_PASSWORD_ENV, None)
@@ -226,8 +261,20 @@ class Multi:
             raise
         if ip is None:
             return
+        via = None
         try:
-            child, out_path = self._launch(ip, host, port, auth)
+            slot = self._slot(port)
+            if slot and slot.get('relay'):
+                if self._relay is None:
+                    raise Refused('There is no relay to go through.')
+                # Outside the lock: bringing the relay up can take seconds.
+                via = self._relay()
+        except Refused as e:
+            self.errors[port] = str(e)
+            self.starting.discard(port)
+            raise
+        try:
+            child, out_path = self._launch(ip, host, port, auth, via=via)
             self.children[port] = child
             self._wait(child, out_path, port)
         except Refused as e:
@@ -267,7 +314,8 @@ class Multi:
             try:
                 self.engine.read_auth(auth)
             except RuntimeError:
-                who = 'Windscribe' if server.provider == 'windscribe' else 'Surfshark'
+                import accounts
+                who = accounts.LABELS.get(server.provider, server.provider)
                 raise Refused(f'Sign in to {who} first, in Accounts.')
             self.starting.add(port)
             self.errors.pop(port, None)
@@ -312,7 +360,8 @@ class Multi:
         rows = []
         for s in self.slots():
             port = s['port']
-            row = {'file': s['file'], 'port': port, 'known': bool(self._find(s['file']))}
+            row = {'file': s['file'], 'port': port, 'known': bool(self._find(s['file'])),
+                   'relay': bool(s.get('relay'))}
             if port in self.starting:
                 row['state'] = 'starting'
             elif self.running(port, s):

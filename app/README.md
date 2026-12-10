@@ -1,5 +1,7 @@
 # Relay — the desktop app
 
+For the separate Xray/Cloudflare Patt diagnostic, see [the diagnostic guide](docs/patt-diagnostic.md).
+
 A window with one control, for someone who should never have to hear the word
 *proxy*. It picks an exit, starts the proxy, points Windows at it, and puts
 the machine back when it stops.

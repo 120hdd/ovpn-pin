@@ -61,9 +61,18 @@ def tag_for(name, ip):
     return name.split('.')[0] + '-' + ip
 
 
-def build(exits, interval='30m'):
+def build(exits, interval='30m', relay=None):
     """The config. `exits` is a list of dicts with ip, name (the exit's host
     name, which its certificate is checked against) and user/password.
+
+    `relay` is the person's own relay server's Shadowsocks, as its key gives
+    it (server, port, method, password), to reach every exit through: the
+    phone dials the relay, and the relay - on its port that exits there -
+    dials the exit. Done on the phone rather than on the server, so each
+    exit in the file is its own: the server's one exit-chain is whichever
+    exit the desktop last connected to, and twelve phone entries cannot all
+    be that. On a line that throttles uploads to the exits themselves, this
+    is what makes the phone's uploads move.
 
     The same file core/ovpn-mobile.py's build() writes without a tunnel: an
     http-over-TLS outbound per exit with the name verified and never sent
@@ -90,6 +99,16 @@ def build(exits, interval='30m'):
             'password': e['password'],
             'tls': {'enabled': True, 'server_name': e['name'],
                     'disable_sni': True},
+            **({'detour': 'relay'} if relay else {}),
+        })
+    if relay:
+        outs.append({
+            'type': 'shadowsocks',
+            'tag': 'relay',
+            'server': relay['server'],
+            'server_port': int(relay['port']),
+            'method': relay['method'],
+            'password': relay['password'],
         })
     outs.append({
         'type': 'urltest',

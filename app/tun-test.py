@@ -771,6 +771,52 @@ def test_explain():
     assert tun.explain(RuntimeError('all-refused')) is None
 
 
+def test_reset_network_is_the_readme_way_out_and_says_what_happened():
+    s = tun.reset_script(r'C:\x\reset.said')
+    # The README's lift, whole, then the firewall back to Windows' default.
+    assert hold.MANUAL_LIFT in s
+    assert '-DefaultOutboundAction NotConfigured' in s
+    assert "Remove-NetFirewallRule -Group 'Relay kill switch'" in s
+    assert "'HKLM:\\SOFTWARE\\Relay\\KillSwitch'" in s
+    assert s.index("'begun'") < s.index('Add-Type')
+    for left in ('@MANUAL@', '@SAID@', '@GROUP@', '@KEY@'):
+        assert left not in s, left
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        t = tun.Tun(lambda pid: False)
+        t.dir = d
+        ran = []
+
+        def answer(text):
+            def run(body, stem, prelude=None):
+                ran.append((stem, prelude))
+                if text is not None:
+                    with open(os.path.join(d, 'reset.said'), 'w', encoding='utf-8') as f:
+                        f.write(text)
+            t._elevated_and_wait = run
+        held = [False]
+        real = tun.firewall_held
+        tun.firewall_held = lambda *a, **k: held[0]
+        try:
+            answer(None)
+            assert t.reset_network() == (False, 'cancelled')
+            assert ran[-1] == ('reset', ''), ran   # alone, without KILL_PS
+            answer('begun')
+            assert not t.reset_network()[0]
+            answer("fail\nFirewall: Access is denied.\nOutbound: Domain Block")
+            ok, said = t.reset_network()
+            assert not ok and 'Access is denied' in said, said
+            answer("ok\nRemoved 3 of Relay's filters.\nOutbound: Domain NotConfigured")
+            ok, said = t.reset_network()
+            assert ok and 'Removed 3' in said, said
+            held[0] = True
+            assert not t.reset_network()[0]
+            assert not os.path.exists(os.path.join(d, 'reset.said'))
+        finally:
+            tun.firewall_held = real
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_') and callable(fn):

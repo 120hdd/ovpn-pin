@@ -66,6 +66,20 @@ def main():
           ['de-fra-138.199.19.157', 'x-1.2.3.4'])
     check('sni never sent', outs['x-1.2.3.4']['tls']['disable_sni'], True)
 
+    # Through the person's relay: every exit dialled via its Shadowsocks.
+    relay = {'server': '46.29.34.53', 'port': 8388,
+             'method': 'chacha20-ietf-poly1305', 'password': 'k'}
+    via = pe.build(exits, relay=relay)
+    outs = {o['tag']: o for o in via['outbounds']}
+    check('the relay is an outbound', {k: outs['relay'][k] for k in ('type', 'server', 'server_port', 'method')},
+          {'type': 'shadowsocks', 'server': '46.29.34.53', 'server_port': 8388,
+           'method': 'chacha20-ietf-poly1305'})
+    check('every exit goes through it',
+          [outs[t].get('detour') for t in outs['exit']['outbounds']], ['relay', 'relay'])
+    check('the relay is not a choice in the group', 'relay' in outs['exit']['outbounds'], False)
+    check('without a relay nothing detours',
+          [o.get('detour') for o in got['outbounds'] if o['type'] == 'http'], [None, None])
+
     # The limit.
     twelve = [{'ip': f'10.0.0.{i}', 'name': f'h{i}.example', 'user': 'u',
                'password': 'p'} for i in range(12)]

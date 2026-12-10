@@ -98,9 +98,25 @@ data class HomeState(
     val feel: com.erelay.relay.data.Feel = com.erelay.relay.data.Feel(),
     /** Every country on offer, by code: the nodes the route globe lights. */
     val known: Set<String> = emptySet(),
+    /** Your relay server's address, when a key is saved. */
+    val relayHost: String = "",
+    /** What the app has said, oldest first, and how many of those the bell has shown. */
+    val notes: List<com.erelay.relay.data.Note> = emptyList(),
+    val notesSeen: Int = 0,
 ) {
     /** Whether the chosen way out has what it needs to start. */
-    val canStart get() = if (way == Way.PROVIDER) hasCredentials && serverCount > 0 else tunnelReady
+    val canStart get() = when (way) {
+        Way.PROVIDER -> hasCredentials && serverCount > 0
+        Way.SERVER -> tunnelReady
+        Way.SERVER_EXIT -> tunnelReady && hasCredentials && serverCount > 0
+    }
+
+    /** The relay chip: no key, a key and off, or on. */
+    val relay get() = when {
+        !tunnelReady -> RelayState.NOKEY
+        way == Way.SERVER_EXIT -> RelayState.ON
+        else -> RelayState.OFF
+    }
 }
 
 @Composable
@@ -108,9 +124,11 @@ fun Home(
     s: HomeState,
     orbPaused: Boolean,
     onLog: () -> Unit,
-    onDrop: () -> Unit,
     onSettings: () -> Unit,
     onWay: (Way) -> Unit,
+    onRelay: () -> Unit,
+    onNotesRead: () -> Unit,
+    onNotesClear: () -> Unit,
     onPick: () -> Unit,
     onAct: () -> Unit,
     onCopy: (String) -> Unit,
@@ -151,10 +169,10 @@ fun Home(
                     .padding(horizontal = 16.dp),
             ) {
                 FillColumn(screen, flex = 1, least = ORB_LEAST) {
-                    Header(s, onLog, onDrop, onSettings, update, onUpdate)
+                    Header(s, onLog, onSettings, onNotesRead, onNotesClear, update, onUpdate)
                     Stage(s, orbPaused, onAct, onReconnect)
                     Meter(s)
-                    ConnCard(s, onWay, onPick, onCopy)
+                    ConnCard(s, onWay, onPick, onCopy, onRelay)
                     GoButton(s.conn.mode, enabled = s.conn.mode == Mode.BUSY || s.conn.mode == Mode.ON || s.canStart,
                         onAct)
                     Hint(s.hint, s.hintBad)
@@ -172,7 +190,8 @@ private fun homeCountry(s: HomeState): String =
 
 /** The bar: the mark and the name, and the three buttons. `.bar`. */
 @Composable
-private fun Header(s: HomeState, onLog: () -> Unit, onDrop: () -> Unit, onSettings: () -> Unit,
+private fun Header(s: HomeState, onLog: () -> Unit, onSettings: () -> Unit,
+                   onNotesRead: () -> Unit, onNotesClear: () -> Unit,
                    update: com.erelay.relay.data.RelayCore.UpdateState?, onUpdate: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         RelayMark(Modifier.size(30.dp))
@@ -196,18 +215,8 @@ private fun Header(s: HomeState, onLog: () -> Unit, onDrop: () -> Unit, onSettin
                     .clip(CircleShape).background(Tone.mint))
             }
         }
-        // The desktop's bell: exits that stopped answering, with their count.
-        Box {
-            BarButton(Glyph.bell, "Exits that stopped answering", onDrop, enabled = s.deadCount > 0)
-            if (s.deadCount > 0) {
-                Text(s.deadCount.toString(),
-                    style = Type.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.W700, color = Tone.tealInk),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.TopEnd).offset(2.dp, 2.dp)
-                        .clip(CircleShape).background(Tone.mint).widthIn(min = 18.dp)
-                        .padding(horizontal = 5.dp, vertical = 1.dp))
-            }
-        }
+        // The desktop's bell: what the app has said, with the unread count.
+        Bell(s.notes, s.notesSeen, onNotesRead, onNotesClear)
         BarButton(Glyph.settings, "Settings", onSettings)
     }
 }
@@ -414,22 +423,25 @@ private const val WAY_NEEDS_TUNNEL = "Set the domain and passwords under Setting
  * Change chip and the way chip; then the two addresses.
  */
 @Composable
-private fun ConnCard(s: HomeState, onWay: (Way) -> Unit, onPick: () -> Unit, onCopy: (String) -> Unit) {
+private fun ConnCard(s: HomeState, onWay: (Way) -> Unit, onPick: () -> Unit, onCopy: (String) -> Unit,
+                     onRelay: () -> Unit) {
     val mode = s.conn.mode
     val shape = RoundedCornerShape(20.dp)
     // Only the ways that can work: a provider needs an account and its
-    // servers, your server needs the tunnel set up, and server + exit
-    // needs both. With one way left there is nothing to choose.
+    // servers, your server needs the tunnel set up. Server + exit is the
+    // relay chip's, not the list's, and needs both. With one way left in the
+    // list there is nothing to choose.
     val provider = s.hasCredentials && s.serverCount > 0
     val ways = Way.entries.filter {
         when (it) {
             Way.PROVIDER -> provider
             Way.SERVER -> com.erelay.relay.data.OWN_SERVER && s.tunnelReady
-            Way.SERVER_EXIT -> com.erelay.relay.data.OWN_SERVER && s.tunnelReady && provider
+            Way.SERVER_EXIT -> false
         }
     }
-    LaunchedEffect(ways) {
-        if (ways.isNotEmpty() && s.way !in ways) onWay(ways.first())
+    val wayWorks = s.way in ways || (s.way == Way.SERVER_EXIT && s.tunnelReady && provider)
+    LaunchedEffect(ways, wayWorks) {
+        if (ways.isNotEmpty() && !wayWorks) onWay(ways.first())
     }
     val single = s.way == Way.SERVER
     val canPick = !single && mode != Mode.BUSY
@@ -466,6 +478,8 @@ private fun ConnCard(s: HomeState, onWay: (Way) -> Unit, onPick: () -> Unit, onC
                 Spacer(Modifier.height(9.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Chip(Glyph.globe, "Change", trail = Glyph.chevRight, dim = !canPick, onClick = onPick)
+                    Spacer(Modifier.width(7.dp))
+                    RelayChip(s.relay, enabled = mode != Mode.BUSY, host = s.relayHost, onClick = onRelay)
                     if (ways.size >= 2) {
                         Spacer(Modifier.width(7.dp))
                         WayChip(s.way, ways, enabled = mode != Mode.BUSY, onWay)
@@ -751,6 +765,89 @@ private fun GoButton(mode: Mode, enabled: Boolean, onClick: () -> Unit) {
             fadeIn(tween(Shape.ENTER_MS)) togetherWith fadeOut(tween(Shape.FADE_MS))
         }, label = "goWord", modifier = Modifier.offset(x = x)) { w ->
             Text(w, style = style, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * The bell and its panel: the desktop's `#notesOpen`. Every line the home
+ * screen has said, newest first; the badge counts the ones not yet seen and
+ * goes red when one of those was a failure. Opening it marks them read.
+ */
+@Composable
+private fun Bell(notes: List<com.erelay.relay.data.Note>, seen: Int, onRead: () -> Unit, onClear: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val unread = (notes.size - seen).coerceAtLeast(0)
+    val bad = notes.takeLast(unread).any { it.bad }
+    Box {
+        BarButton(Glyph.bell, if (unread > 0) "Messages, $unread new" else "Messages", {
+            open = !open
+            if (open) onRead()
+        })
+        if (unread > 0) {
+            Text(if (unread > 9) "9+" else unread.toString(),
+                style = Type.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.W700,
+                    color = if (bad) Color.White else Tone.tealInk),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.TopEnd).offset(2.dp, 2.dp)
+                    .clip(CircleShape).background(if (bad) Tone.fail else Tone.mint).widthIn(min = 18.dp)
+                    .padding(horizontal = 5.dp, vertical = 1.dp))
+        }
+        if (open) {
+            val down = with(androidx.compose.ui.platform.LocalDensity.current) { 46.dp.roundToPx() }
+            androidx.compose.ui.window.Popup(
+                alignment = Alignment.TopEnd,
+                offset = androidx.compose.ui.unit.IntOffset(0, down),
+                onDismissRequest = { open = false },
+                properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+            ) {
+                MessagesPanel(notes, onClear = { onClear() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessagesPanel(notes: List<com.erelay.relay.data.Note>, onClear: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    val clock = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.US) }
+    Column(
+        Modifier
+            .width(300.dp)
+            .heightIn(max = 380.dp)
+            .shadow(18.dp, shape)
+            .clip(shape)
+            .background(Tone.surface)
+            .border(1.dp, Tone.wash.copy(alpha = 0.09f), shape),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("Messages", style = Type.strong.copy(fontSize = 15.sp), modifier = Modifier.weight(1f))
+            if (notes.isNotEmpty()) {
+                Text("Clear all", style = Type.small.copy(color = Tone.textMuted, fontWeight = FontWeight.W600),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).tap(onClick = onClear)
+                        .padding(horizontal = 8.dp, vertical = 8.dp))
+            } else Spacer(Modifier.height(34.dp))
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Tone.line))
+        if (notes.isEmpty()) {
+            Text("Nothing to say yet.", style = Type.small.copy(color = Tone.textMuted),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp))
+        } else {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                notes.asReversed().forEach { n ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
+                        Box(Modifier.padding(top = 6.dp).size(6.dp).clip(CircleShape)
+                            .background(if (n.bad) Tone.fail else Tone.mint.copy(alpha = 0.7f)))
+                        Spacer(Modifier.width(10.dp))
+                        Text(n.text, style = Type.small.copy(color = Tone.text, lineHeight = 18.sp),
+                            modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(10.dp))
+                        Text(clock.format(java.util.Date(n.at)), style = Type.mono.copy(fontSize = 11.sp,
+                            color = Tone.textOff), modifier = Modifier.padding(top = 1.dp))
+                    }
+                }
+            }
         }
     }
 }

@@ -69,10 +69,24 @@ data class Setup(
     val step: String = "",
     val provider: String = "",
     val error: String = "",
+    /** Failed: the step it stopped on, "servers" or "pinning". */
+    val failedAt: String = "",
+    /**
+     * Failed because pinning is set to go through the tunnel and no tunnel
+     * is up - not a failure to retry blindly, but a question: pin directly?
+     */
+    val noTunnel: Boolean = false,
 )
 
 /** An address and the country it is in, as whereAmI and seenAs answer. */
 data class Place(val ip: String, val country: String)
+
+/**
+ * A NordVPN sign-in in progress: the page to open in the window, and the
+ * attempt + verifier finishing it needs. The window holds these until it
+ * comes back with an exchange token; this app never sees a password.
+ */
+data class NordLogin(val url: String, val attempt: String, val verifier: String)
 
 /** The tunnel, as the service last published it. */
 data class Conn(
@@ -150,7 +164,8 @@ data class Exit(
 data class PoolServer(val country: String, val countryName: String, val exit: Exit)
 
 /** Multi connection: one server on one port of the phone's own loopback. */
-data class MultiSlot(val port: Int, val file: String)
+/** One Multi connection row: its port, its server, and whether it is reached through the relay. */
+data class MultiSlot(val port: Int, val file: String, val relay: Boolean = false)
 
 /** How one Multi connection port stands: `off`, `on` or `failed`, and who is using it. */
 data class MultiLive(val state: String = "off", val clients: Int = 0, val error: String = "")
@@ -190,6 +205,9 @@ data class ProviderCard(
 }
 
 data class Source(val key: String, val name: String, val note: String, val count: Int)
+
+/** One message behind the home screen's bell: what was said, whether it was bad news, and when. */
+data class Note(val text: String, val bad: Boolean, val at: Long)
 
 data class TunnelPlan(
     val domain: String = "",

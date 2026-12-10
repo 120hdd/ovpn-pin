@@ -32,6 +32,12 @@ type Exit struct {
 	Name string // what the certificate must serve
 	Port int
 	auth string // base64 of user:password, precomputed
+
+	// Via, when set, is how the exit is reached: the user's own server in
+	// single mode, asked for a tunnel to Addr:Port, with the TLS to the exit
+	// run inside it. The server then dials the exit and the line sees only
+	// the server. Nil is a straight dial, as before.
+	Via Way
 }
 
 func NewExit(addr, name, user, password string) *Exit {
@@ -90,8 +96,7 @@ func (e *Exit) Dial(timeout time.Duration) (*tls.Conn, error) {
 	// where the socket has to be marked as not belonging inside the tunnel.
 	// See SetSocketProtector; on every other platform dialControl is nil and
 	// this is an ordinary dial.
-	dialer := net.Dialer{Timeout: timeout, Control: dialControl}
-	raw, err := dialer.Dial("tcp", net.JoinHostPort(e.Addr, strconv.Itoa(e.Port)))
+	raw, err := e.reach(timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +120,41 @@ func (e *Exit) Dial(timeout time.Duration) (*tls.Conn, error) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return conn, nil
+}
+
+// reach is the connection the TLS to the exit runs over: a plain dial, or a
+// tunnel through Via to the same address. Anything Via read past its own
+// answer is handed to the first reads, ahead of the socket, because it is
+// already the exit talking.
+func (e *Exit) reach(timeout time.Duration) (net.Conn, error) {
+	target := net.JoinHostPort(e.Addr, strconv.Itoa(e.Port))
+	if e.Via == nil {
+		dialer := net.Dialer{Timeout: timeout, Control: dialControl}
+		return dialer.Dial("tcp", target)
+	}
+	conn, early, err := e.Via.Open(target, timeout)
+	if err != nil {
+		return nil, fmt.Errorf("your relay server did not open the way to %s: %w", e.Addr, err)
+	}
+	if len(early) > 0 {
+		return &earlyConn{Conn: conn, early: early}, nil
+	}
+	return conn, nil
+}
+
+// earlyConn reads what arrived ahead of time before it reads the socket.
+type earlyConn struct {
+	net.Conn
+	early []byte
+}
+
+func (c *earlyConn) Read(b []byte) (int, error) {
+	if len(c.early) > 0 {
+		n := copy(b, c.early)
+		c.early = c.early[n:]
+		return n, nil
+	}
+	return c.Conn.Read(b)
 }
 
 // verify is what InsecureSkipVerify turned off, done again by hand.

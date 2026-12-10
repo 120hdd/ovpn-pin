@@ -135,4 +135,22 @@ object Glyph {
         "M5 20L9.58333 9.58333L20 5L30.4167 9.58333L35 20H30V11.6667H25.8333L23.3333 14.1667V20H16.6667V14.1667L14.1667 11.6667H10V20H5Z" to .4f,
         "M10 11.6666V29.1666H14.5833L20 23.3333L25.4167 29.1666H30V11.6666H25.8333V24.1666L20 17.9166L14.1667 24.1666V11.6666H10Z" to 1f,
         "M32.0833 7.91677L20 2.91677L7.91666 7.91677L2.91666 20.0001L7.91666 32.0834L20 37.0834L32.0833 32.0834L37.0833 20.0001L32.0833 7.91677ZM34.1667 34.1667L20 40L5.83333 34.1667L0 20L5.83333 5.83333L20 0L34.1667 5.83333L40 20L34.1667 34.1667Z" to 1f)
+
+    /**
+     * NordVPN's mark, the desktop's #i-nv sprite. Its viewBox starts at
+     * y=-4.23, which Compose's viewport cannot express, so the path is drawn
+     * inside a group nudged down by that much to sit in a 0-origin box.
+     */
+    val nordvpn = ImageVector.Builder("nordvpn", 24.dp, 24.dp, 39.461f, 39.461f).apply {
+        addGroup(translationY = 4.23f)
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M3.755 31A19.315 19.315 0 0 1 0 19.534C0 8.745 8.834 0 19.73 0c10.898 0 " +
+                    "19.731 8.745 19.731 19.534 0 4.284-1.393 8.246-3.755 11.466l-9.477-15.235" +
+                    "-.915 1.53.929 4.254-6.512-11.03-4.029 6.732.938 4.298-3.413-5.775L3.755 31Z"
+            ).toNodes(),
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.EvenOdd,
+        )
+    }.build()
 }

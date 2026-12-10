@@ -28,6 +28,7 @@ import urllib.request
 
 import accounts
 import guard
+import nordvpn
 import paths
 import surfshark
 import split
@@ -63,7 +64,10 @@ px = load_proxy_module()
 # shape on the way in - "us-dal.ws.us-central-117.totallyacdn.com_1.2.3.4".
 # Everything downstream of the filename then works on either provider: the
 # catalogue, the racing, the re-pinning, the one-per-city dedupe.
-CONFIG = re.compile(r'^(?:(\d+\.\d+)s-)?([a-z]{2})-([a-z]{3})\.(?:prod|ws)\.',
+#
+# `nv` is NordVPN, written already pinned from a list that carries addresses
+# - "de-ber.nv.de1665.proxy.nordvpn.com_187.13.7.17" (app/nordvpn.py).
+CONFIG = re.compile(r'^(?:(\d+\.\d+)s-)?([a-z]{2})-([a-z]{3})\.(?:prod|ws|nv)\.',
                     re.I)
 
 # The port the proxy sits on. 8877 rather than 8899, which is what the command
@@ -178,7 +182,8 @@ def place_names():
     asks.
     """
     files = (('surfshark', surfshark.META_PATH),
-             ('windscribe', windscribe.META_PATH))
+             ('windscribe', windscribe.META_PATH),
+             ('nordvpn', nordvpn.META_PATH))
     stamp = []
     for _, path in files:
         try:
@@ -290,6 +295,25 @@ def program_on(port):
     return None
 
 
+def provider_of(name):
+    """Which provider a config filename came from. The mark in the middle of
+    the name is the only place it is written down."""
+    if windscribe.is_windscribe(name):
+        return accounts.WINDSCRIBE
+    if nordvpn.is_nordvpn(name):
+        return accounts.NORDVPN
+    return accounts.SURFSHARK
+
+
+def auth_file_of(provider, default):
+    """The credentials file a provider's exits are opened with."""
+    if provider == accounts.WINDSCRIBE:
+        return windscribe.AUTH_FILE
+    if provider == accounts.NORDVPN:
+        return nordvpn.AUTH_FILE
+    return default
+
+
 class Server:
     __slots__ = ('path', 'file', 'seconds', 'country', 'city', 'provider')
 
@@ -299,8 +323,7 @@ class Server:
         # Read off the filename, which is the only place it is written down -
         # and the same fact that decides which credential opens the exit and
         # whether a bare 200 from it can be believed.
-        self.provider = (accounts.WINDSCRIBE if windscribe.is_windscribe(file)
-                         else accounts.SURFSHARK)
+        self.provider = provider_of(file)
 
 
 # -- sharing it on the Wi-Fi -------------------------------------------------
@@ -661,23 +684,28 @@ class SignInBudget:
     """A token bucket per credentials file: SIGNIN_BURST at once, then one
     every SIGNIN_EVERY seconds, shared by everything that probes exits."""
 
-    def __init__(self, burst=SIGNIN_BURST, every=SIGNIN_EVERY):
+    def __init__(self, burst=SIGNIN_BURST, every=SIGNIN_EVERY, limits=None):
         self.burst, self.every = burst, every
+        # A stricter pace for some credentials: {path: (burst, every)}.
+        # NordVPN's, whose account stops taking sign-ins far sooner than
+        # the other two (nordvpn.SIGNIN_BURST).
+        self.limits = dict(limits or {})
         self._lock = threading.Lock()
         self._left = {}
 
     def take(self, key, cancelled=None):
         """Wait for a sign-in's place. False if cancelled while waiting."""
+        burst, every = self.limits.get(key, (self.burst, self.every))
         while True:
             with self._lock:
                 now = time.monotonic()
-                left, at = self._left.get(key, (self.burst, now))
-                left = min(self.burst, left + (now - at) / self.every)
+                left, at = self._left.get(key, (burst, now))
+                left = min(burst, left + (now - at) / every)
                 if left >= 1:
                     self._left[key] = (left - 1, now)
                     return True
                 self._left[key] = (left, now)
-                wait = (1 - left) * self.every
+                wait = (1 - left) * every
             if cancelled is not None:
                 if cancelled.wait(min(wait, 0.5)):
                     return False
@@ -744,6 +772,10 @@ class Engine:
         # (host, port), or None to dial them straight. Set by the window from
         # the upstream-proxy settings; see the via property.
         self._via = None
+        # gost, while a connection goes through the upstream relay: the
+        # program the adapter has to leave alone. None otherwise.
+        self.relay_carrier = None
+        self.relay_keep = []
         # "Block internet if the connection drops". On, the machine stays
         # pointed at the worker's port - the proxy setting or the adapter -
         # through a switch to another exit and after the worker dies, so
@@ -763,7 +795,8 @@ class Engine:
         self.exit_info = None
         self.lock = threading.Lock()
         self.cancelled = threading.Event()
-        self.signins = SignInBudget()
+        self.signins = SignInBudget(limits={
+            nordvpn.AUTH_FILE: (nordvpn.SIGNIN_BURST, nordvpn.SIGNIN_EVERY)})
         # {account: when} - turned away everywhere, and taken anywhere, as
         # last found. The account is _which_account() of its file.
         self.turned_away = {}
@@ -1026,9 +1059,7 @@ class Engine:
         which provider the exit came from, so the filename decides.
         """
         name = getattr(server, 'file', server)
-        if windscribe.is_windscribe(name):
-            return windscribe.AUTH_FILE
-        return self.auth_file
+        return auth_file_of(provider_of(name), self.auth_file)
 
     def credentials_for(self, server):
         path = self.auth_file_for(server)
@@ -1039,6 +1070,8 @@ class Engine:
         except RuntimeError:
             # Named apart from the other one because the fix is different:
             # this credential is signed in for, not typed.
+            if path == nordvpn.AUTH_FILE:
+                raise RuntimeError('no-nordvpn-credentials')
             raise RuntimeError('no-windscribe-credentials')
 
     def username(self):
@@ -1424,8 +1457,10 @@ class Engine:
             took = windscribe.verify_tunnel(
                 px, ip, host, user, password, min(timeout * 2, 8))['ttfb']
         else:
+            # On 443, except NordVPN's on 89 - paths.exit_port.
             took = px.can_connect(
-                px.Exit(ip, 443, host, user, password), timeout)
+                px.Exit(ip, paths.exit_port(host), host, user, password),
+                timeout)
         return took, ip, host
 
     # -- which of them are actually reachable -----------------------------
@@ -1929,7 +1964,7 @@ class Engine:
         otherwise the loopback and nothing else."""
         return paths.LAN_HOST if self.lan_share else paths.LOOPBACK_HOST
 
-    def _spawn(self, ip, host, auth_file=None):
+    def _spawn(self, ip, host, auth_file=None, tunnel=None):
         """The proxy runs as its own process, exactly as `--detach` starts
         it. Keeping it out of this one means a wedged connection cannot take
         the window down with it, and the window closing does not have to be
@@ -1943,7 +1978,8 @@ class Engine:
         os.makedirs(paths.STATE_DIR, exist_ok=True)
         argv = paths.worker_argv(ip, host, self.port,
                                  auth_file or self.auth_file,
-                                 listen=self.listen_host(), via=self.via)
+                                 listen=self.listen_host(), via=self.via,
+                                 tunnel=tunnel)
         env = dict(os.environ)
         env.pop(px.LAN_PASSWORD_ENV, None)
         if self.lan_share:
@@ -2052,6 +2088,8 @@ class Engine:
             progress({'phase': 'starting', 'country': server.country,
                       'city': server.city})
 
+            self.relay_carrier = None
+            self.relay_keep = []
             child, out_path = self._spawn(ip, host,
                                           self.auth_file_for(server))
             self._wait_listening(child, out_path)
@@ -2070,6 +2108,40 @@ class Engine:
             # holding the word "connected" back for it made every connect a
             # second slower than it had to be. The caller confirms
             # afterwards and fills the address in when it arrives.
+            return self.status()
+
+    def connect_tunnel(self, address, label, progress, carrier=None,
+                       exit_ip=None, provider=None, keep=None):
+        """Come up on the relay client, whose local end is already listening.
+
+        The half of connect() that chooses an exit has nothing to do here:
+        the server was pointed at the exit before this was called, and which
+        address the far end leaves by is its business, not ours. What is left
+        is the same in both - spawn the worker, wait for it to listen, point
+        the machine at it - so the window, the meter and the host list cannot
+        tell the difference.
+        """
+        with self.lock:
+            self.disconnect(quiet=True, hold=self.holding())
+            progress({'phase': 'starting', 'country': label, 'city': ''})
+
+            self.relay_carrier = carrier
+            # The relay server's addresses, routed around the adapter: see
+            # tunnel.Tunnel.dial_ips. The same on every exit through the one
+            # server, so the adapter is kept as it is across switches.
+            self.relay_keep = list(keep or [])
+            child, out_path = self._spawn(None, None, tunnel=address)
+            self._wait_listening(child, out_path)
+            self.child = child
+
+            self._engage(progress, keep=self.relay_keep, watch=child.pid)
+
+            self.exit_info = {'ip': address, 'host': '', 'country': label,
+                              'city': '', 'answered': 0.0,
+                              'provider': provider, 'exitIp': exit_ip,
+                              'pid': child.pid, 'since': time.time(),
+                              'tunnel': True}
+            self.expected_up = True
             return self.status()
 
     def disconnect(self, quiet=False, hold=False):
@@ -2173,11 +2245,18 @@ class Engine:
             # The person's own proxy, when the exit is reached through it,
             # carries the tunnel as much as gost does.
             carrier = program_on(self.via[1]) if self.via else None
+            if self.relay_carrier:
+                # Through the upstream relay, gost is what reaches the
+                # server: its own connections have to stay off the adapter
+                # or they would loop back into it.
+                carrier = self.relay_carrier
             rules = split.rules(self.split)
             # Without a split, UDP is refused for everything already.
             if rules and self.webrtc_guard:
                 rules = dict(split.private(rules), guardUdp=list(guard.BROWSERS))
-            want = dict(keep=[keep] if keep else [], own=[sys.executable],
+            keeps = (list(keep) if isinstance(keep, (list, tuple))
+                     else [keep] if keep else [])
+            want = dict(keep=keeps, own=[sys.executable],
                         carriers=[carrier] if carrier else [],
                         split_rules=rules)
             # The adapter that held the line through a switch is kept as it
@@ -2310,14 +2389,23 @@ class Engine:
             self.disconnect(quiet=True, hold=held)
             old = self.port
             self.port = port
-            child, out_path = self._spawn(info['ip'], info['host'])
+            if info.get('tunnel'):
+                child, out_path = self._spawn(None, None, tunnel=info['ip'])
+            else:
+                # With the credential of the exit it is moving, as the race
+                # chose it - not the default one, which opens only Surfshark.
+                child, out_path = self._spawn(
+                    info['ip'], info['host'],
+                    auth_file_of(info.get('provider'), None))
             self._wait_listening(child, out_path)
             self.child = child
             if held and self.tun.engaged_for(old):
                 # An adapter carrying traffic to the old port is no use on
                 # the new one; _engage brings up the right one.
                 self.tun.stop()
-            self._engage(keep=info.get('ip'), watch=child.pid)
+            self._engage(keep=(getattr(self, 'relay_keep', None) if info.get('tunnel')
+                               else info.get('ip')),
+                         watch=child.pid)
             # Everything already known about this exit survives the move -
             # the country, how fast it answered, and the address Cloudflare
             # confirmed. Only the process is new.
@@ -2364,13 +2452,15 @@ class Engine:
             self.disconnect(quiet=True, hold=self.holding())
             # A Windscribe exit opens with its own credential; the one that
             # was raced for decides, as it did the first time.
-            auth = (windscribe.AUTH_FILE
-                    if info.get('provider') == accounts.WINDSCRIBE
-                    else None)
-            child, out_path = self._spawn(info['ip'], info['host'], auth)
+            auth = auth_file_of(info.get('provider'), None)
+            if info.get('tunnel'):
+                child, out_path = self._spawn(None, None, tunnel=info['ip'])
+            else:
+                child, out_path = self._spawn(info['ip'], info['host'], auth)
             self._wait_listening(child, out_path)
             self.child = child
-            self._engage(keep=None if info.get('tunnel') else info.get('ip'),
+            self._engage(keep=(getattr(self, 'relay_keep', None) if info.get('tunnel')
+                               else info.get('ip')),
                          watch=child.pid)
             self.exit_info = {**info, 'pid': child.pid}
             self.expected_up = True

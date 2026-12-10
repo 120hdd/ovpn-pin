@@ -44,9 +44,15 @@ STORE = os.path.join(paths.STATE_DIR, 'accounts.json')
 
 SURFSHARK = 'surfshark'
 WINDSCRIBE = 'windscribe'
-PROVIDERS = (SURFSHARK, WINDSCRIBE)
+# Signed in to through Nord's own page (app/nordvpn.py); what is kept is the
+# service credential it hands back, in the same `proxy` slot Windscribe's
+# proxy credential uses. Nothing else - not the password, which this app
+# never sees, and not the token, which is spent and signed out.
+NORDVPN = 'nordvpn'
+PROVIDERS = (SURFSHARK, WINDSCRIBE, NORDVPN)
 
-LABELS = {SURFSHARK: 'Surfshark', WINDSCRIBE: 'Windscribe'}
+LABELS = {SURFSHARK: 'Surfshark', WINDSCRIBE: 'Windscribe',
+          NORDVPN: 'NordVPN'}
 
 
 def _seal(value):
@@ -163,6 +169,9 @@ def _usable(account, is_active):
     """
     if account['provider'] == WINDSCRIBE:
         return bool(account.get('session'))
+    if account['provider'] == NORDVPN:
+        proxy = account.get('proxy') or [None, None]
+        return bool(proxy[0] and proxy[1])
     if account.get('password'):
         return True
     return is_active and os.path.isfile(paths.AUTH_FILE)
@@ -306,7 +315,7 @@ def spares(provider, skip=()):
     for a in state['accounts']:
         if a['provider'] != provider or a['id'] == current or a['id'] in skip:
             continue
-        if provider == WINDSCRIBE:
+        if provider in (WINDSCRIBE, NORDVPN):
             proxy = a.get('proxy') or [None, None]
             if not (proxy[0] and proxy[1]):
                 continue

@@ -154,6 +154,56 @@ object Providers {
                 (if (Accounts.isFree(plan)) "free" else "pro") != Relay.windscribeFleetTier())
     }
 
+    // -- NordVPN ----------------------------------------------------------------
+
+    /**
+     * NordVPN's fleet for an ordinary account. Unlike the other two, its list
+     * carries each server's own address, so the configs are written already
+     * pinned, straight into the folder the app reads - there is no inbox and
+     * no pin step after.
+     */
+    fun nordvpn(): JSONObject = JSONObject(Relay.nordServersJSON(PATIENCE))
+
+    /**
+     * Start a NordVPN sign-in: the page to open in the window, and the attempt
+     * + verifier finishing it needs. NordVPN takes no email and password from
+     * anything but its own pages, so the person signs in there and the window
+     * comes back with a token - not a password this app ever sees.
+     */
+    fun nordBegin(): JSONObject = JSONObject(Relay.nordBeginJSON(PATIENCE))
+
+    /**
+     * The exchange token out of wherever the sign-in window ended - its
+     * address, the Continue button's nordvpn:// link, or the token alone.
+     * Empty when there is none yet, so the window is not done.
+     */
+    fun nordExchange(text: String): String = Relay.nordExchangeFrom(text)
+
+    /**
+     * Finish a NordVPN sign-in and keep what came of it: the exchange token
+     * becomes the service credential the proxy takes, stored in the same
+     * proxyUser/proxyPass slot Windscribe's uses. The token is spent and
+     * signed out inside the core, so nothing is left as a login on the account.
+     */
+    fun nordComplete(
+        ctx: Context, attempt: String, verifier: String, exchangeToken: String,
+    ): JSONObject {
+        val cred = JSONObject(Relay.nordCompleteJSON(attempt, verifier, exchangeToken, PATIENCE))
+        if (!cred.optBoolean("ok")) return cred
+
+        val username = cred.optString("username").ifEmpty { cred.optString("email") }
+        Accounts.put(
+            ctx, Accounts.NORDVPN, username, username,
+            proxyUser = cred.optString("user"), proxyPass = cred.optString("password"),
+        )
+        return JSONObject().apply {
+            put("ok", true)
+            put("username", username)
+            put("credentials", true)
+            put("error", "")
+        }
+    }
+
     /**
      * The trail the puzzle piece was dragged along, as the core wants it.
      *

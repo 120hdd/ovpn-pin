@@ -55,6 +55,9 @@ import relay.Relay
  */
 data class Said(val ok: Boolean, val text: String = "", val code: Int = 0) {
     companion object {
+        /** [code] of a pin refused because it is set to go through a tunnel that is not up. */
+        const val NO_TUNNEL = 4501
+
         val OK = Said(true)
         fun no(why: String) = Said(false, why)
     }
@@ -67,12 +70,19 @@ const val DEFAULT_PICK = "de"
 /** A name the core matches to no file: "offer nothing", where "" would mean everything. */
 private const val NOTHING = "\u0000none"
 
-/** Whose exit a config is, from its name - Windscribe's carry ".ws.". */
-fun providerOfFile(name: String): String =
-    if (name.contains(".ws.")) com.erelay.relay.Accounts.WINDSCRIBE else com.erelay.relay.Accounts.SURFSHARK
+/** Whose exit a config is, from its name - Windscribe's carry ".ws.", NordVPN's ".nv.". */
+fun providerOfFile(name: String): String = when {
+    name.contains(".ws.") -> com.erelay.relay.Accounts.WINDSCRIBE
+    name.contains(".nv.") -> com.erelay.relay.Accounts.NORDVPN
+    else -> com.erelay.relay.Accounts.SURFSHARK
+}
 
-/** The two providers, in the order every list shows them. */
-val PROVIDERS = listOf(com.erelay.relay.Accounts.SURFSHARK, com.erelay.relay.Accounts.WINDSCRIBE)
+/** The three providers, in the order every list shows them. */
+val PROVIDERS = listOf(
+    com.erelay.relay.Accounts.SURFSHARK,
+    com.erelay.relay.Accounts.WINDSCRIBE,
+    com.erelay.relay.Accounts.NORDVPN,
+)
 
 const val WS_NEED_2FA = 1340
 const val WS_BAD_2FA = 1341
@@ -192,8 +202,7 @@ class RelayCore(private val app: Application) {
 
     private val _accounts = MutableStateFlow<List<Account>>(emptyList())
     val accounts: StateFlow<List<Account>> = _accounts.asStateFlow()
-    private val _cards = MutableStateFlow(mapOf(
-        Accounts.SURFSHARK to ProviderCard(), Accounts.WINDSCRIBE to ProviderCard()))
+    private val _cards = MutableStateFlow(PROVIDERS.associateWith { ProviderCard() })
     val cards: StateFlow<Map<String, ProviderCard>> = _cards.asStateFlow()
 
     // -- which providers, and what to do when an account is turned away ---------
@@ -217,7 +226,7 @@ class RelayCore(private val app: Application) {
     suspend fun setProviderOn(provider: String, on: Boolean): Said = withContext(io) {
         val off = (prefs.getStringSet("providersOff", emptySet()) ?: emptySet()).toMutableSet()
         if (!on && PROVIDERS.all { it == provider || it in off }) {
-            return@withContext Said.no("Keep one provider on: with both off there is " +
+            return@withContext Said.no("Keep one provider on: with the others off there is " +
                 "nothing to connect through.")
         }
         if (on) off.remove(provider) else off.add(provider)
@@ -286,25 +295,49 @@ class RelayCore(private val app: Application) {
      *
      * Every signed-in provider with no servers yet, or just [only].
      */
-    suspend fun prepareServers(only: String? = null): Said = withContext(io) {
+    /**
+     * [route] is the pin's route for this run only; with [fetch] false the
+     * server list already fetched is pinned again without fetching it anew -
+     * what "Pin directly" after a tunnel that was not up needs.
+     */
+    suspend fun prepareServers(only: String? = null, route: String? = null,
+                               fetch: Boolean = true): Said = withContext(io) {
         if (_setup.value.running) return@withContext Said.no("Already getting servers ready.")
-        val todo = listOf(Accounts.SURFSHARK, Accounts.WINDSCRIBE).filter { p ->
+        val todo = PROVIDERS.filter { p ->
             if (only != null) p == only
             else credentials(p) != null && (_cards.value[p]?.servers ?: 0) == 0
         }
         for (p in todo) {
-            _setup.value = Setup(running = true, step = "servers", provider = p)
-            val got = if (p == Accounts.SURFSHARK) surfsharkServers() else windscribeServers()
-            if (!got.ok) {
-                _setup.value = Setup(step = "failed", provider = p, error = got.text)
-                return@withContext got
+            // NordVPN's list carries each server's own address, so its configs
+            // are written already pinned - the fetch is the whole of it, and
+            // there is no pin step to run after.
+            if (p == Accounts.NORDVPN) {
+                if (fetch) {
+                    _setup.value = Setup(running = true, step = "servers", provider = p)
+                    val got = nordServers()
+                    if (!got.ok) {
+                        _setup.value = Setup(step = "failed", provider = p, error = got.text, failedAt = "servers")
+                        return@withContext got
+                    }
+                }
+                refreshList()
+                continue
+            }
+            if (fetch) {
+                _setup.value = Setup(running = true, step = "servers", provider = p)
+                val got = if (p == Accounts.SURFSHARK) surfsharkServers() else windscribeServers()
+                if (!got.ok) {
+                    _setup.value = Setup(step = "failed", provider = p, error = got.text, failedAt = "servers")
+                    return@withContext got
+                }
             }
             _setup.value = Setup(running = true, step = "pinning", provider = p)
             val aimed = pinFor(p)
             if (aimed.ok) {
-                val started = startPin()
+                val started = startPin(route)
                 if (!started.ok) {
-                    _setup.value = Setup(step = "failed", provider = p, error = started.text)
+                    _setup.value = Setup(step = "failed", provider = p, error = started.text,
+                        failedAt = "pinning", noTunnel = started.code == Said.NO_TUNNEL)
                     return@withContext started
                 }
                 pinRun.first { !it.running }
@@ -313,7 +346,8 @@ class RelayCore(private val app: Application) {
         }
         if (_serverCount.value == 0) {
             val why = _pinRun.value.finished.ifEmpty { "No server answered. Try again in a moment." }
-            _setup.value = Setup(step = "failed", error = why)
+            _setup.value = Setup(step = "failed", error = why, failedAt = "pinning",
+                provider = todo.lastOrNull().orEmpty())
             return@withContext Said.no(why)
         }
         _setup.value = Setup(step = "done")
@@ -353,8 +387,7 @@ class RelayCore(private val app: Application) {
     val hasCredentials: StateFlow<Boolean> = _hasCredentials.asStateFlow()
 
     private fun readHasCredentials() {
-        _hasCredentials.value = usable(Accounts.SURFSHARK) != null ||
-            usable(Accounts.WINDSCRIBE) != null
+        _hasCredentials.value = PROVIDERS.any { usable(it) != null }
     }
 
     // -- the service ------------------------------------------------------------
@@ -567,9 +600,8 @@ class RelayCore(private val app: Application) {
         val addr = RelayVpnService.exitAddress
         val name = RelayVpnService.exitName
         if (addr.isEmpty() || seenFor == addr) return
-        val creds = credentials(
-            if (RelayVpnService.exitProvider == Accounts.WINDSCRIBE) Accounts.WINDSCRIBE
-            else Accounts.SURFSHARK) ?: credentials(Accounts.SURFSHARK)
+        val exitProvider = RelayVpnService.exitProvider.ifEmpty { Accounts.SURFSHARK }
+        val creds = credentials(exitProvider) ?: credentials(Accounts.SURFSHARK)
         seenFor = addr
         _seen.value = null
         _seenFailed.value = false
@@ -579,7 +611,7 @@ class RelayCore(private val app: Application) {
                 // because a server is not a provider exit to rebuild.
                 if (RelayVpnService.exitProvider.isEmpty()) Relay.seenAsLiveJSON(20000L)
                 else if (creds == null) "{}"
-                else Relay.seenAsJSON(addr, name, creds.first, creds.second, 20000L)
+                else Relay.seenAsForJSON(exitProvider, addr, name, creds.first, creds.second, 20000L)
             } catch (e: Exception) {
                 "{}"
             }
@@ -800,18 +832,28 @@ class RelayCore(private val app: Application) {
             .sortedWith(compareBy({ it.countryName }, { it.exit.cityName.ifEmpty { it.exit.city } }, { it.exit.provider }))
     }
 
-    /** Export: the chosen servers as one sing-box profile, each with its provider's login. */
-    suspend fun exportText(files: List<String>): Pair<String?, String> = withContext(io) {
+    /**
+     * Export: the chosen servers as one sing-box profile, each with its
+     * provider's login. [throughRelay] sends every one of them through the
+     * relay server's Shadowsocks, as the desktop's "Through relay" does.
+     */
+    suspend fun exportText(files: List<String>, throughRelay: Boolean = false): Pair<String?, String> = withContext(io) {
+        val relay = if (!throughRelay) null else {
+            if (prefs.getString("tunnelDomain", "").isNullOrEmpty()) {
+                return@withContext null to "No relay key is saved. Add one in Settings → Upstream relay server."
+            }
+            exportRelay() ?: return@withContext null to NO_SS
+        }
         val pool = everyServer().associateBy { it.exit.file }
         val servers = mutableListOf<PhoneExport.Server>()
         for (f in files.distinct()) {
             val p = pool[f] ?: return@withContext null to "$f is no longer in the list. Open the screen again."
             val (user, password) = credentials(p.exit.provider)
-                ?: return@withContext null to "Sign in to ${if (p.exit.provider == Accounts.WINDSCRIBE) "Windscribe" else "Surfshark"} first, in Accounts."
+                ?: return@withContext null to "Sign in to ${Accounts.title(p.exit.provider)} first, in Accounts."
             servers += PhoneExport.Server(p.exit.ip, p.exit.host, user, password)
         }
         try {
-            PhoneExport.text(PhoneExport.build(servers)) to ""
+            PhoneExport.text(PhoneExport.build(servers, relay = relay)) to ""
         } catch (e: PhoneExport.Invalid) {
             null to (e.message ?: "Nothing was written.")
         }
@@ -832,14 +874,14 @@ class RelayCore(private val app: Application) {
 
     private fun readSlots(): List<MultiSlot> = try {
         val a = JSONArray(prefs.getString("multiSlots", "[]"))
-        List(a.length()) { a.getJSONObject(it).let { o -> MultiSlot(o.getInt("port"), o.getString("file")) } }
+        List(a.length()) { a.getJSONObject(it).let { o -> MultiSlot(o.getInt("port"), o.getString("file"), o.optBoolean("relay")) } }
     } catch (e: Exception) {
         emptyList()
     }
 
     private fun putSlots(slots: List<MultiSlot>) {
         val a = JSONArray()
-        for (s in slots) a.put(JSONObject().put("port", s.port).put("file", s.file))
+        for (s in slots) a.put(JSONObject().put("port", s.port).put("file", s.file).put("relay", s.relay))
         prefs.edit().putString("multiSlots", a.toString()).apply()
         _multi.value = slots
     }
@@ -852,13 +894,44 @@ class RelayCore(private val app: Application) {
         else -> null
     }
 
-    /** Adds a server on the next free port from 9101. Null when added, else why not. */
-    fun multiAdd(file: String): String? {
+    /**
+     * Adds a server on the next free port from 9101, through the relay when
+     * [relay] and a key is saved. Null when added, else why not.
+     */
+    fun multiAdd(file: String, relay: Boolean = false): String? {
         if (_multi.value.size >= PhoneExport.MAX_SERVERS) return "At most ${PhoneExport.MAX_SERVERS} at once."
         var port = 9101
         while (portProblem(port) != null) port++
-        putSlots(_multi.value + MultiSlot(port, file))
+        putSlots(_multi.value + MultiSlot(port, file, relay && _tunnel.value.ready))
         return null
+    }
+
+    /**
+     * Sends one row through the relay server, or straight again. Only while
+     * it is closed: an open port is holding its way to the exit. Null when
+     * done, else why not.
+     */
+    fun multiSetRelay(port: Int, on: Boolean): String? {
+        if (_multiLive.value[port]?.state == "on") return "Close it first."
+        if (on && relayConfig() == null) return "Add your relay key first, in Settings → Upstream relay server."
+        putSlots(_multi.value.map { if (it.port == port) it.copy(relay = on) else it })
+        multiErrors.remove(port)
+        readMulti()
+        return null
+    }
+
+    /**
+     * Closes the rows that go through the relay. Called when its key is
+     * replaced or removed: each open one holds a way to the old server.
+     */
+    private fun stopRelayed() {
+        val relayed = _multi.value.filter { it.relay }.map { it.port }
+        if (relayed.isEmpty()) return
+        for (port in relayed) {
+            try { Relay.stopPortProxy(port.toLong()) } catch (e: Exception) { }
+            multiErrors.remove(port)
+        }
+        readMulti()
     }
 
     /** Moves a row to another port; a running one is restarted there. Null when done, else why not. */
@@ -888,10 +961,20 @@ class RelayCore(private val app: Application) {
             else -> {
                 val login = credentials(server.provider)
                 if (login == null) {
-                    "Sign in to ${if (server.provider == Accounts.WINDSCRIBE) "Windscribe" else "Surfshark"} first, in Accounts."
+                    "Sign in to ${Accounts.title(server.provider)} first, in Accounts."
                 } else try {
-                    Relay.startPortProxy(port.toLong(), server.ip, server.host, login.first, login.second)
-                    null
+                    if (slot.relay) {
+                        val cfg = relayConfig()
+                        if (cfg == null) {
+                            "Add your relay key first, in Settings → Upstream relay server."
+                        } else {
+                            Relay.startPortProxyThrough(port.toLong(), server.ip, server.host, login.first, login.second, cfg)
+                            null
+                        }
+                    } else {
+                        Relay.startPortProxy(port.toLong(), server.ip, server.host, login.first, login.second)
+                        null
+                    }
                 } catch (e: Exception) {
                     e.message ?: "It did not start."
                 }
@@ -966,9 +1049,14 @@ class RelayCore(private val app: Application) {
     private fun readCards(): Map<String, ProviderCard> {
         var surfshark = 0
         var windscribe = 0
+        var nordvpn = 0
         for (name in AppFiles.pinned(app).list() ?: emptyArray()) {
             if (!name.endsWith(".ovpn")) continue
-            if (name.contains(".ws.")) windscribe++ else surfshark++
+            when {
+                name.contains(".ws.") -> windscribe++
+                name.contains(".nv.") -> nordvpn++
+                else -> surfshark++
+            }
         }
         val roster = _accounts.value
         return mapOf(
@@ -981,6 +1069,13 @@ class RelayCore(private val app: Application) {
                 servers = windscribe,
                 account = roster.any { it.provider == Accounts.WINDSCRIBE && it.signedIn },
                 waiting = AppFiles.waiting(AppFiles.windscribe(app), ".ws."),
+            ),
+            // NordVPN's configs are written already pinned, so nothing ever
+            // waits in an inbox for it - its card never shows a "pin next".
+            Accounts.NORDVPN to ProviderCard(
+                servers = nordvpn,
+                account = roster.any { it.provider == Accounts.NORDVPN && it.signedIn },
+                waiting = 0,
             ),
         )
     }
@@ -1047,8 +1142,8 @@ class RelayCore(private val app: Application) {
             AppFiles.count(AppFiles.pinned(app)) == 0 ->
                 Said.no("No servers yet. Get them under Settings → Accounts, " +
                     "or import a folder of configs under Settings → Servers.")
-            usable(Accounts.SURFSHARK) == null && usable(Accounts.WINDSCRIBE) == null ->
-                Said.no(if (credentials(Accounts.SURFSHARK) == null && credentials(Accounts.WINDSCRIBE) == null)
+            PROVIDERS.all { usable(it) == null } ->
+                Said.no(if (PROVIDERS.all { credentials(it) == null })
                     "No account yet. Add one under Settings → Accounts."
                     else "The providers with an account are switched off. Turn one on under Settings → Accounts.")
             else -> Said.OK
@@ -1079,7 +1174,8 @@ class RelayCore(private val app: Application) {
             // the whole answer for a Surfshark city or server picked alone.
             val surfshark = usable(Accounts.SURFSHARK)
             val windscribe = usable(Accounts.WINDSCRIBE)
-            if (surfshark == null && windscribe == null) {
+            val nordvpn = usable(Accounts.NORDVPN)
+            if (surfshark == null && windscribe == null && nordvpn == null) {
                 return Said.no("No account yet. Add one under Settings → Accounts.")
             }
             // The exact configs behind the row that was tapped, read off the
@@ -1119,6 +1215,10 @@ class RelayCore(private val app: Application) {
             windscribe?.let { (user, password) ->
                 intent.putExtra(RelayVpnService.EXTRA_WS_USER, user)
                     .putExtra(RelayVpnService.EXTRA_WS_PASSWORD, password)
+            }
+            nordvpn?.let { (user, password) ->
+                intent.putExtra(RelayVpnService.EXTRA_NORD_USER, user)
+                    .putExtra(RelayVpnService.EXTRA_NORD_PASSWORD, password)
             }
             if (only.isNotBlank()) intent.putExtra(RelayVpnService.EXTRA_ONLY, only)
         } else {
@@ -1413,6 +1513,48 @@ class RelayCore(private val app: Application) {
         }
     }
 
+    /**
+     * Start a NordVPN sign-in: the page the window opens, and the attempt +
+     * verifier [finishNord] will need. NordVPN takes no email and password
+     * from anything but its own pages, so the person signs in there - this
+     * app only opens the window and reads the token it comes back with.
+     */
+    suspend fun beginNord(): Pair<Said, NordLogin?> = withContext(io) {
+        val begun = Providers.nordBegin()
+        if (!begun.optBoolean("ok")) {
+            return@withContext Said(false, begun.optString("error", "NordVPN did not answer."),
+                begun.optInt("code")) to null
+        }
+        Said.OK to NordLogin(
+            begun.optString("url"), begun.optString("attempt"), begun.optString("verifier"))
+    }
+
+    /**
+     * The exchange token out of wherever the window landed - its address, the
+     * Continue button's nordvpn:// link, or the token alone. Empty when there
+     * is none yet, which is how the window knows the sign-in is not done.
+     */
+    fun nordExchange(text: String): String = Providers.nordExchange(text)
+
+    /**
+     * Finish a NordVPN sign-in the window began: the exchange token becomes
+     * the service credential, kept as the account, and its servers are
+     * fetched at once so there is something to connect through.
+     */
+    suspend fun finishNord(login: NordLogin, exchangeToken: String): Said = withContext(io) {
+        if (exchangeToken.isEmpty()) return@withContext Said.no(
+            "The sign-in window did not come back with a token. Try again.")
+        val out = Providers.nordComplete(app, login.attempt, login.verifier, exchangeToken)
+        if (!out.optBoolean("ok")) {
+            return@withContext Said(false, out.optString("error").ifEmpty { "NordVPN said no." },
+                out.optInt("code"))
+        }
+        forget()
+        refreshAccounts()
+        scope.launch { prepareServers(Accounts.NORDVPN) }
+        Said(true, "Signed in to NordVPN. Getting its servers.")
+    }
+
     suspend fun useAccount(id: String): Said = withContext(io) {
         val a = Accounts.activate(app, id) ?: return@withContext Said.no("No such account.")
         forget()
@@ -1486,6 +1628,24 @@ class RelayCore(private val app: Application) {
             ". Pin them next.")
     }
 
+    /**
+     * NordVPN's fleet for the account in use. Its list carries each server's
+     * own address, so the configs are written already pinned, straight into
+     * the folder the race reads - there is nothing to pin after this, and a
+     * server Nord no longer lists is taken away.
+     */
+    suspend fun nordServers(): Said = withContext(io) {
+        val o = Providers.nordvpn()
+        if (!o.optBoolean("ok")) return@withContext Said.no(o.optString("error", "NordVPN did not answer."))
+        refreshList()
+        refreshPinPlan()
+        val written = o.optInt("written")
+        val removed = o.optInt("removed")
+        Said(true, "${o.optInt("total")} servers ready" +
+            (if (written > 0) ", $written new" else "") +
+            (if (removed > 0) "; $removed no longer listed were taken away" else "") + ".")
+    }
+
     // -- pinning ---------------------------------------------------------------------
 
     suspend fun refreshPinPlan() = withContext(io) {
@@ -1506,10 +1666,15 @@ class RelayCore(private val app: Application) {
      * Start a run. Everything after this arrives as the core's events, which
      * are folded into [pinRun] as they land.
      */
-    fun startPin(): Said {
+    fun startPin(route: String? = null): Said {
         if (_pinRun.value.running) return Said.no("Already pinning.")
-        val o = Pin.start(app) { payload -> onPin(payload) }
-        if (!o.optBoolean("ok")) return Said.no(o.optString("error", "Could not start."))
+        val o = Pin.start(app, route) { payload -> onPin(payload) }
+        if (!o.optBoolean("ok")) {
+            val noTunnel = o.optJSONArray("blockers").objects().any { it.optString("kind") == "no-proxy" }
+            return if (noTunnel) Said(false, "The tunnel pinning is set to go through is not up, " +
+                "so nothing can be looked up through it.", Said.NO_TUNNEL)
+            else Said.no(o.optString("error", "Could not start."))
+        }
         _pinRun.value = PinRun(running = true, phase = "starting", total = o.optInt("total"))
         return Said.OK
     }
@@ -1629,6 +1794,7 @@ class RelayCore(private val app: Application) {
                 putString("tunnelTransport", "ws")
             }
         }.apply()
+        stopRelayed()
         _tunnel.value = readTunnel()
         _export.update { readExport(it) }
         Said(true, "Set up for ${key.optString("host")}" +
@@ -1645,6 +1811,41 @@ class RelayCore(private val app: Application) {
         _tunnel.value = readTunnel()
         return Said(true, if (transport == "ss") "Straight to the server over Shadowsocks."
             else "Through the WebSocket, as before.")
+    }
+
+    /**
+     * The relay server's way that leaves at the server, for reaching an exit
+     * through it: Multi connection's relay rows. Shadowsocks when that is the
+     * way in, the WebSocket otherwise. Null with no key saved.
+     */
+    private fun relayConfig(): relay.ServerConfig? {
+        val domain = prefs.getString("tunnelDomain", "").orEmpty()
+        val password = prefs.getString("tunnelPassword", "").orEmpty()
+        if (domain.isEmpty() || (password.isEmpty() && !viaSs())) return null
+        val cfg = Relay.newServerConfig()
+        cfg.domain = domain
+        cfg.password = password
+        cfg.mode = "single"
+        cfg.edges = prefs.getString("tunnelEdges", "").orEmpty()
+        cfg.pin = prefs.getString("tunnelPin", "").orEmpty()
+        cfg.port = tunnelPort()
+        applySs(cfg)
+        return cfg
+    }
+
+    /**
+     * The relay as an exported file needs it: its Shadowsocks port that
+     * leaves at the server. Null when the key had no Shadowsocks - a phone
+     * importing the file has no client for the WebSocket.
+     */
+    private fun exportRelay(): PhoneExport.Relay? {
+        if (!hasSs()) return null
+        val port = prefs.getInt("tunnelSsPort", 0)
+        if (port <= 0) return null
+        return PhoneExport.Relay(
+            prefs.getString("tunnelDomain", "").orEmpty(), port,
+            prefs.getString("tunnelSsMethod", "").orEmpty(),
+            prefs.getString("tunnelSsPassword", "").orEmpty())
     }
 
     /** The Shadowsocks settings onto a config, when that is the way in. */
@@ -1704,6 +1905,54 @@ class RelayCore(private val app: Application) {
     fun setWay(way: Way) {
         prefs.edit().putString("mode", way.key).apply()
         _way.value = way
+    }
+
+    /**
+     * Takes the upstream relay away: the key's server, its passwords, its
+     * certificate and its Shadowsocks, and the way back to the provider.
+     * Refused while the relay is carrying the connection, because the tunnel
+     * would lose its server underneath it.
+     */
+    fun forgetRelay(): Said {
+        if (RelayVpnService.exitAddress.isNotEmpty() && _way.value != Way.PROVIDER) {
+            return Said.no("Disconnect first: the relay is carrying the connection right now.")
+        }
+        prefs.edit().apply {
+            listOf("tunnelDomain", "tunnelPassword", "tunnelApiPassword", "tunnelPin", "tunnelPort",
+                "tunnelEdges", "tunnelSsMethod", "tunnelSsPassword", "tunnelSsPort", "tunnelSsExitPort",
+                "tunnelTransport", "tunnelExportId", "tunnelExportSlots", "exportLast").forEach { remove(it) }
+        }.apply()
+        stopRelayed()
+        setWay(Way.PROVIDER)
+        _tunnel.value = readTunnel()
+        _export.update { readExport(it) }
+        return Said(true, "Removed.")
+    }
+
+    // -- messages: what the home screen said, kept behind the bell -----------------
+
+    private val _notes = MutableStateFlow<List<Note>>(emptyList())
+    /** Oldest first, the last sixty, as the desktop keeps them. */
+    val notes: StateFlow<List<Note>> = _notes.asStateFlow()
+    private val _notesSeen = MutableStateFlow(0)
+    /** How many of [notes] had been seen when the bell was last opened. */
+    val notesSeen: StateFlow<Int> = _notesSeen.asStateFlow()
+
+    /** One more message, unless it is the one already at the end. */
+    fun note(text: String, bad: Boolean) {
+        val said = text.trim()
+        if (said.isEmpty() || _notes.value.lastOrNull()?.text == said) return
+        val all = _notes.value + Note(said, bad, System.currentTimeMillis())
+        val drop = (all.size - 60).coerceAtLeast(0)
+        _notes.value = all.drop(drop)
+        _notesSeen.update { (it - drop).coerceAtLeast(0) }
+    }
+
+    fun notesRead() { _notesSeen.value = _notes.value.size }
+
+    fun clearNotes() {
+        _notes.value = emptyList()
+        _notesSeen.value = 0
     }
 
     /** Read when the tunnel is built, so from the next connect. True if one is up now. */
@@ -2500,6 +2749,10 @@ const val QUICK = "quick"
  * winner - and puts back.
  */
 private const val EXIT_CHAIN = "exit-chain"
+
+/** Why an export cannot go through the relay: the desktop's words. */
+const val NO_SS = "Your relay's key has no Shadowsocks, and a phone can reach a relay only over it. " +
+    "Set it up on the server and save the new key."
 
 /** One request to the server's API: what the core gives its own SetExit. */
 private const val EXPORT_API_MS = 15_000L

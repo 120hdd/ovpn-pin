@@ -46,6 +46,31 @@ class PhoneExportTest {
     }
 
     @Test
+    fun throughTheRelayEveryExitDetoursThroughIt() {
+        val relay = PhoneExport.Relay("46.29.34.53", 8388, "aes-256-gcm", "ss-secret")
+        val outs = PhoneExport.build(listOf(ss, ws), relay = relay).getJSONArray("outbounds")
+        assertEquals(4, outs.length())
+        assertEquals("relay", outs.getJSONObject(0).getString("detour"))
+        assertEquals("relay", outs.getJSONObject(1).getString("detour"))
+        val r = outs.getJSONObject(2)
+        assertEquals("shadowsocks", r.getString("type"))
+        assertEquals("relay", r.getString("tag"))
+        assertEquals("46.29.34.53", r.getString("server"))
+        assertEquals(8388, r.getInt("server_port"))
+        assertEquals("aes-256-gcm", r.getString("method"))
+        // The relay is a way to the exits, never one of them.
+        val group = outs.getJSONObject(3).getJSONArray("outbounds")
+        assertEquals(2, group.length())
+        assertFalse((0 until group.length()).any { group.getString(it) == "relay" })
+    }
+
+    @Test
+    fun straightHasNoDetour() {
+        val outs = PhoneExport.build(listOf(ss)).getJSONArray("outbounds")
+        assertFalse(outs.getJSONObject(0).has("detour"))
+    }
+
+    @Test
     fun eachServerKeepsItsOwnLogin() {
         val outs = PhoneExport.build(listOf(ss, ws)).getJSONArray("outbounds")
         assertEquals("ss-user", outs.getJSONObject(0).getString("username"))

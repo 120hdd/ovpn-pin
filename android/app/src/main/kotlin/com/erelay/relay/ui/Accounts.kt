@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -59,7 +61,9 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private enum class Who(val key: String, val label: String) {
-    SURFSHARK("surfshark", "Surfshark"), WINDSCRIBE("windscribe", "Windscribe")
+    SURFSHARK("surfshark", "Surfshark"),
+    WINDSCRIBE("windscribe", "Windscribe"),
+    NORDVPN("nordvpn", "NordVPN")
 }
 
 /**
@@ -86,8 +90,16 @@ fun AddAccount(
     restartWindscribe: suspend () -> Pair<Said, Pair<String, Captcha?>?>,
     cancelWindscribe: () -> Unit,
     finishWindscribe: suspend (String, String, List<Int>, List<Int>, String) -> Said,
+    /**
+     * NordVPN signs in on its own page, so this closes the sheet and opens a
+     * window for it rather than taking a password here. The sign-in finishes
+     * in that window.
+     */
+    onNordLogin: () -> Unit,
     /** The line to show, and which provider the new account is for. */
     onDone: (String, String) -> Unit,
+    /** Accounts already kept per provider, for the list's pills. */
+    counts: Map<String, Int> = emptyMap(),
 ) {
     var who by remember { mutableStateOf(Who.SURFSHARK) }
     var user by remember { mutableStateOf("") }
@@ -106,8 +118,15 @@ fun AddAccount(
         if (need2fa) { need2fa = false; cancelWindscribe() }
     }
 
+    // From the list's Add account nothing is chosen yet: the three companies
+    // come first, as the desktop's Add account screen lists them, and the
+    // form for the one tapped after.
+    var chosen by remember { mutableStateOf(provider.isNotEmpty()) }
     LaunchedEffect(open, provider) {
-        if (open) who = if (provider == Who.WINDSCRIBE.key) Who.WINDSCRIBE else Who.SURFSHARK
+        if (open) {
+            who = Who.entries.firstOrNull { it.key == provider } ?: Who.SURFSHARK
+            chosen = provider.isNotEmpty()
+        }
     }
     LaunchedEffect(open) {
         if (!open) {
@@ -154,29 +173,61 @@ fun AddAccount(
 
     // Opened from a provider's page it is for that provider, with nothing to
     // switch; opened from the list's Add account it asks which first.
-    Sheet(open, "Accounts", if (provider.isEmpty()) "Add an account" else "Add a ${who.label} account", onClose) {
+    Sheet(open, "Accounts", if (!chosen) "Add an account" else "Add a ${who.label} account", onClose) {
         Spacer(Modifier.height(4.dp))
-        if (provider.isEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Who.entries.forEach { w ->
-                    val picked = w == who
-                    val shape = RoundedCornerShape(12.dp)
-                    Box(
-                        Modifier.weight(1f).height(44.dp).clip(shape)
-                            .background(if (picked) Tone.teal.copy(alpha = 0.14f) else Tone.card2)
-                            .border(1.dp, if (picked) Tone.teal else Tone.border, shape)
-                            .then(if (busy) Modifier else Modifier.press(shape = shape) {
-                                if (w != who) { drop2fa(); who = w; said = null }
-                            }),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(w.label, style = Type.rowName.copy(color = if (picked) Tone.teal else Tone.text))
-                    }
+        if (!chosen) {
+            SetCap("What to add")
+            SetGroup {
+                Who.entries.forEachIndexed { i, w ->
+                    if (i > 0) RowLine()
+                    PickRow(w, counts[w.key] ?: 0) { drop2fa(); who = w; said = null; chosen = true }
                 }
+            }
+            return@Sheet
+        }
+        if (provider.isEmpty()) {
+            // Back to the three, for somebody who tapped the wrong one.
+            Row(
+                Modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(8.dp))
+                    .then(if (busy) Modifier else Modifier.press(shape = RoundedCornerShape(8.dp)) {
+                        drop2fa(); said = null; chosen = false
+                    })
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Glyph.chevLeft, null, Modifier.size(16.dp), tint = Tone.textMuted)
+                Spacer(Modifier.width(4.dp))
+                Text("Another provider", style = Type.small.copy(color = Tone.textMuted))
             }
         }
         ProviderHero(who)
+
+        if (who == Who.NORDVPN) {
+            // NordVPN takes no password here: it signs in on its own page, in
+            // a window that opens next. This app only reads the token it comes
+            // back with - the password never passes through Relay.
+            Spacer(Modifier.height(18.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(Tone.control.copy(alpha = 0.6f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Glyph.shield, null, Modifier.size(16.dp), tint = Tone.nordvpn)
+                Spacer(Modifier.width(10.dp))
+                Text("A NordVPN window opens next. Sign in there, then tap Done. " +
+                    "Your password never passes through Relay.", style = Type.small)
+            }
+            Spacer(Modifier.height(16.dp))
+            Btn("Sign in with NordVPN", { onNordLogin() },
+                modifier = Modifier.fillMaxWidth().height(52.dp), strong = true, icon = Glyph.user)
+            Box(
+                Modifier.fillMaxWidth().padding(top = 6.dp).height(44.dp)
+                    .press(shape = RoundedCornerShape(12.dp)) { onClose() },
+                contentAlignment = Alignment.Center,
+            ) { Text("Cancel", style = Type.rowName.copy(color = Tone.textMuted)) }
+            said?.let { SaidLine(it.text, bad = !it.ok) }
+        } else {
 
         Spacer(Modifier.height(18.dp))
         Eyebrow(if (who == Who.SURFSHARK) "Service username" else "Username")
@@ -248,6 +299,7 @@ fun AddAccount(
             contentAlignment = Alignment.Center,
         ) { Text("Cancel", style = Type.rowName.copy(color = Tone.textMuted)) }
         said?.let { SaidLine(it.text, bad = !it.ok) }
+        }
     }
 
     CaptchaSheet(
@@ -269,6 +321,59 @@ fun AddAccount(
     )
 }
 
+/**
+ * One company in Add account's list - the desktop's #addProv row: its tile,
+ * its name, which login it wants, how many accounts it already has, and its
+ * mark again, large, turned a little and running off the right edge.
+ */
+@Composable
+private fun PickRow(w: Who, count: Int, onPick: () -> Unit) {
+    val brand = brandColor(w.key)
+    val note = when (w) {
+        Who.SURFSHARK -> "service login from the manual-setup page"
+        Who.WINDSCRIBE -> "your login, then a short puzzle once"
+        Who.NORDVPN -> "your login, on NordVPN's own page"
+    }
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 84.dp)
+            .clip(RoundedCornerShape(0.dp))
+            .press(onClick = onPick),
+    ) {
+        // Drawn under the row without being measured with it: the row is as
+        // tall as its words, and the mark runs past it and is cut.
+        Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+            Icon(brandMark(w.key), null,
+                Modifier.offset(x = 34.dp).requiredSize(124.dp).rotate(-9f),
+                tint = brand.copy(alpha = 0.08f))
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, top = 15.dp, bottom = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BrandTile(w.key, 54.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(w.label, style = Type.rowName.copy(fontSize = 16.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.W600))
+                Text(note, style = Type.small, maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                if (count == 0) "none" else "$count account${if (count == 1) "" else "s"}",
+                style = Type.small.copy(fontSize = 12.sp,
+                    color = if (count > 0) brand else Tone.textMuted),
+                modifier = Modifier.clip(CircleShape)
+                    .background(if (count > 0) brand.copy(alpha = 0.13f) else Tone.control)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(Glyph.chevRight, null, Modifier.size(16.dp), tint = Tone.textOff)
+        }
+    }
+}
+
 /** A field's caption: small capitals over it, and a quiet word for optional. */
 @Composable
 private fun Eyebrow(text: String, hint: String? = null) {
@@ -287,7 +392,20 @@ private fun Eyebrow(text: String, hint: String? = null) {
  */
 @Composable
 private fun ProviderHero(w: Who) {
-    val brand = if (w == Who.WINDSCRIBE) Tone.windscribe else Tone.surfshark
+    val brand = brandColor(w.key)
+    val blurb = when (w) {
+        Who.SURFSHARK -> "The service login from Surfshark's manual-setup page, not your email."
+        Who.WINDSCRIBE -> "Your Windscribe login. A short puzzle comes next, asked once."
+        Who.NORDVPN -> "Sign in on NordVPN's own page, in a window that opens next."
+    }
+    val tip = when (w) {
+        Who.SURFSHARK -> "The service username and password from Surfshark's manual-setup page - not " +
+            "the email you log in with. They change when you reset them there."
+        Who.WINDSCRIBE -> "Your Windscribe username and password. Windscribe asks you to solve a " +
+            "puzzle; the sign-in is tried once, and never again behind your back."
+        Who.NORDVPN -> "NordVPN only lets its own apps take an email and password, so you sign in " +
+            "on its page in a window. Relay reads the token that comes back, never your password."
+    }
     val shape = RoundedCornerShape(Shape.card)
     Row(
         Modifier
@@ -299,27 +417,13 @@ private fun ProviderHero(w: Who) {
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(brand.copy(alpha = 0.16f))
-                .border(1.dp, brand.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(if (w == Who.WINDSCRIBE) Glyph.windscribe else Glyph.surfshark, null,
-                Modifier.size(26.dp), tint = brand)
-        }
+        BrandTile(w.key, 56.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text("Connect ${w.label}", style = Type.strong.copy(fontSize = 17.sp))
-            Text(if (w == Who.SURFSHARK)
-                "The service login from Surfshark's manual-setup page, not your email."
-            else "Your Windscribe login. A short puzzle comes next, asked once.",
-                style = Type.small, modifier = Modifier.padding(top = 2.dp))
+            Text(blurb, style = Type.small, modifier = Modifier.padding(top = 2.dp))
         }
-        InfoTip(if (w == Who.SURFSHARK)
-            "The service username and password from Surfshark's manual-setup page - not " +
-                "the email you log in with. They change when you reset them there."
-        else "Your Windscribe username and password. Windscribe asks you to solve a " +
-            "puzzle; the sign-in is tried once, and never again behind your back.")
+        InfoTip(tip)
     }
 }
 

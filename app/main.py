@@ -32,8 +32,10 @@ import ctypes
 import ctypes.wintypes
 import json
 import os
+import re
 import secrets
 import signal
+import socket
 import sys
 import threading
 import time
@@ -313,6 +315,7 @@ def run_selftest():
     import split
     import sweep
     import windscribe
+    import nordvpn
     import winproxy
     out = {'frozen': paths.FROZEN, 'app': paths.APP_DIR,
            'resources': paths.RES_DIR, 'data': paths.DATA_DIR,
@@ -393,7 +396,8 @@ def run_selftest():
         except Exception:
             active = {}
         for name, path in ((accounts.SURFSHARK, paths.AUTH_FILE),
-                           (accounts.WINDSCRIBE, windscribe.AUTH_FILE)):
+                           (accounts.WINDSCRIBE, windscribe.AUTH_FILE),
+                           (accounts.NORDVPN, nordvpn.AUTH_FILE)):
             got = {'file': False, 'user': None,
                    'activeAccount': None, 'matches': None}
             try:
@@ -474,7 +478,8 @@ def run_probe_test():
         ip, host = px.read_config(s.path)
         t0 = time.monotonic()
         try:
-            took = px.can_connect(px.Exit(ip, 443, host, user, password), 8)
+            took = px.can_connect(
+                px.Exit(ip, paths.exit_port(host), host, user, password), 8)
             print(f'  OK    {host:38} {took:.2f}s')
         except Exception as exc:
             print(f'  FAIL  {host:38} {time.monotonic()-t0:.2f}s  '
@@ -523,6 +528,7 @@ import oneinstance                                           # noqa: E402
 import engine                                                # noqa: E402
 import guard                                                 # noqa: E402
 import pin                                                   # noqa: E402
+import tunnel                                                # noqa: E402
 import sweep                                                 # noqa: E402
 import tun                                                   # noqa: E402
 import split                                                 # noqa: E402
@@ -541,6 +547,7 @@ if paths.DEMO:
     import demo                                              # noqa: E402
     demo.install()
 import windscribe                                            # noqa: E402
+import nordvpn                                               # noqa: E402
 from engine import Engine                                    # noqa: E402
 
 
@@ -551,6 +558,39 @@ UPSTREAM_SAYS = {
     'auth': 'the proxy set in Proxy & sharing wants a password',
     'refused': 'the proxy set in Proxy & sharing will not open a connection',
 }
+
+
+
+# Where Settings -> Upstream relay server points for the server's installer:
+# attached to every desktop release by .github/workflows/desktop-release.yml.
+RELAY_INSTALLER_URL = ('https://github.com/ERelay/ovpn-pin/releases/latest/'
+                       'download/install-server.sh')
+
+
+def _short(e, n=140):
+    said = str(e) or e.__class__.__name__
+    return said if len(said) <= n else said[:n - 1] + '…'
+
+
+def _relay_said(e):
+    """A relay failure as a sentence."""
+    said = str(e)
+    if said == 'relay-no-key':
+        return 'No relay key is saved.'
+    if said == 'relay-no-client':
+        return ('the relay client (relay-tunnel.exe) is missing from this '
+                'copy of Relay. Download Relay again.')
+    if isinstance(e, tunnel.ClientBlocked):
+        return f'{e}: antivirus flagged it as unwanted software'
+    if isinstance(e, tunnel.PinChanged):
+        return said
+    if isinstance(e, (TimeoutError, socket.timeout)):
+        return 'the server did not answer in time'
+    if isinstance(e, ConnectionRefusedError):
+        return 'the server refused the connection'
+    if isinstance(e, OSError):
+        return tunnel.api_said(e)
+    return _short(e)
 
 
 class Api:
@@ -633,6 +673,10 @@ class Api:
         # Spans the two halves of a Windscribe sign-in - the name and password
         # that fetched a puzzle, waiting for the puzzle to be let go of.
         self._ws_pending = None
+        # And of a NordVPN one: the PKCE pair from step 1, waiting for Nord's
+        # page to hand back an exchange token. The window it is open in.
+        self._nv_pending = None
+        self._nv_window = None
         # One reachability test at a time. It is eight connections wide
         # already; two of them racing would measure each other.
         self._testing = False
@@ -643,7 +687,8 @@ class Api:
         # nothing. See app/multi.py.
         self._pool_cache = (0.0, {})
         self._multi = multi.Multi(self._engine, self._settings, save_settings,
-                                  self._find_server, px=engine.px)
+                                  self._find_server, px=engine.px,
+                                  relay=self._multi_via_relay)
         # Set while that action is under way. Quitting closes the window,
         # and without this the close would be answered with "put it in the
         # tray" and refused - an app that could not be quit at all.
@@ -728,6 +773,9 @@ class Api:
                                 if f.endswith('.ovpn') and mark in f)
             except OSError:
                 out[name] = 0
+        # NordVPN's arrive pinned - its list carries the addresses - so none
+        # of them is ever waiting.
+        out[accounts.NORDVPN] = 0
         return out
 
     def _usable_providers(self):
@@ -792,7 +840,8 @@ class Api:
             return fixed
 
         for provider, path in ((accounts.SURFSHARK, paths.AUTH_FILE),
-                               (accounts.WINDSCRIBE, windscribe.AUTH_FILE)):
+                               (accounts.WINDSCRIBE, windscribe.AUTH_FILE),
+                               (accounts.NORDVPN, nordvpn.AUTH_FILE)):
             account = accounts.find(active.get(provider) or '')
             if not account:
                 continue
@@ -829,6 +878,8 @@ class Api:
         """
         if provider == accounts.WINDSCRIBE:
             return windscribe.forget()
+        if provider == accounts.NORDVPN:
+            return nordvpn.forget()
         gone = []
         try:
             os.remove(paths.AUTH_FILE)
@@ -1341,6 +1392,35 @@ class Api:
         return ('The block was not lifted: Windows was not given '
                 'administrator approval, or did not finish.')
 
+    def resetNetwork(self):
+        """Settings → Reset network: Relay's hold on the firewall taken off
+        by hand, for when it and something else (an antivirus's firewall)
+        have left the machine with no internet. Disconnects first if a
+        connection is up. One UAC prompt; refused, nothing changed."""
+        if self._busy:
+            return {'ok': False, 'error': 'Not while it is connecting. Try once it settles.'}
+        if os.name != 'nt':
+            return {'ok': False, 'error': 'This is for Windows.'}
+        if self._engine.running():
+            try:
+                self.disconnect()
+            except Exception:
+                pass
+        try:
+            ok, said = self._engine.tun.reset_network()
+        except Exception as e:
+            ok, said = False, str(e)[:200]
+        if said == 'cancelled':
+            return {'ok': False, 'cancelled': True,
+                    'error': 'Windows asked for administrator rights and they '
+                             'were not given, so nothing changed.'}
+        self._holding = False
+        self._retray('off')
+        if ok:
+            threading.Thread(target=self._look_up_self, daemon=True).start()
+        return {'ok': ok, 'said': said, 'error': '' if ok else said,
+                'lock': self._lock_state(), 'status': self.status()}
+
     def setLockdown(self, on):
         """"Internet only through Relay": Windows Firewall (and filters
         below it) hold everything on this machine whenever Relay is not
@@ -1845,6 +1925,24 @@ class Api:
             pass
         return {'ok': True}
 
+    def paste(self):
+        """The clipboard's text, for the relay key's Paste button: WebView2
+        can refuse navigator.clipboard.readText to a file:// page. Read
+        through PowerShell rather than the Win32 clipboard calls, which need
+        the clipboard opened from a thread with a message loop."""
+        if os.name != 'nt':
+            return ''
+        try:
+            import subprocess
+            out = subprocess.run(
+                ['powershell', '-NoProfile', '-NonInteractive', '-Command',
+                 'Get-Clipboard -Raw'],
+                capture_output=True, text=True, timeout=5,
+                creationflags=0x08000000)          # CREATE_NO_WINDOW
+            return (out.stdout or '').strip()[:4096]
+        except Exception:
+            return ''
+
     def _has_credentials(self):
         """Whether anything at all can be connected through.
 
@@ -1908,6 +2006,15 @@ class Api:
             return None
 
         user, password = secrets['proxy']
+        if account['provider'] == accounts.NORDVPN:
+            if not (user and password):
+                return ('That NordVPN account has no credential stored - '
+                        'remove it and sign in again.')
+            try:
+                nordvpn.save_credentials(user, password)
+            except OSError as e:
+                return str(e)
+            return None
         if not (user and password):
             return ('That Windscribe account has no proxy credential stored '
                     '- press Refresh credential, or sign in again.')
@@ -1931,6 +2038,11 @@ class Api:
         username = (username or '').strip()
         if provider not in accounts.PROVIDERS:
             return {'ok': False, 'error': 'Unknown provider.'}
+        if provider == accounts.NORDVPN:
+            # Never a password in a box here: Nord takes it on its own page.
+            return {'ok': False,
+                    'error': 'NordVPN is signed in to on its own page - '
+                             'press Sign in with NordVPN.'}
         if not username:
             return {'ok': False, 'error': 'Enter the username.'}
         if not password:
@@ -2278,6 +2390,135 @@ class Api:
         out['ok'] = True
         return out
 
+    # -- NordVPN -----------------------------------------------------------
+    #
+    # Signed in to the way Nord's own app signs in (app/nordvpn.py): a PKCE
+    # pair made here, Nord's login page opened in a window of its own, and
+    # the exchange token its success page carries traded for the service
+    # credential. The email and password are typed into Nord's page and
+    # never pass through this app.
+
+    def nordvpnSignIn(self, label=''):
+        """Open Nord's login in a window and wait for it to finish.
+
+        Blocks this call - pywebview runs each one on its own thread - until
+        the window reaches the success page, is closed, or fifteen minutes
+        pass. The window is watched by its address rather than by anything
+        inside the page, so nothing here reads or types into Nord's page.
+        """
+        if self._nv_window is not None:
+            return {'ok': False,
+                    'error': 'A NordVPN sign-in window is already open.'}
+        try:
+            pending = nordvpn.begin_login()
+        except nordvpn.ApiError as e:
+            return {'ok': False, 'error': str(e)}
+        pending['label'] = (label or '').strip()
+        self._nv_pending = pending
+
+        closed = threading.Event()
+        try:
+            win = webview.create_window(
+                'Sign in to NordVPN', pending['url'],
+                width=520, height=760, resizable=True,
+                background_color='#111113')
+        except Exception as e:
+            # No window to be had: Nord's page in the browser instead, and
+            # the link its Continue button carries pasted back.
+            import webbrowser
+            webbrowser.open(pending['url'])
+            return {'ok': False, 'paste': True,
+                    'error': f'Could not open a window ({e}). NordVPN opened '
+                             'in your browser - sign in there, then copy the '
+                             'Continue button\'s link and paste it here.'}
+        win.events.closed += closed.set
+        self._nv_window = win
+
+        exchange, failed = None, None
+        deadline = time.monotonic() + 15 * 60
+        while not closed.is_set() and time.monotonic() < deadline:
+            try:
+                url = win.get_current_url() or ''
+            except Exception:
+                url = ''
+            if '/login/error' in url:
+                code = re.search(r'[?&]code=(\d+)', url)
+                failed = ('NordVPN ended the sign-in with an error'
+                          + (f' ({code.group(1)})' if code else '')
+                          + '. Try again.')
+                break
+            exchange = nordvpn.exchange_from(url)
+            if exchange:
+                break
+            closed.wait(0.4)
+        self._nv_window = None
+        if not closed.is_set():
+            threading.Thread(target=win.destroy, daemon=True).start()
+
+        if failed:
+            self._nv_pending = None
+            return {'ok': False, 'error': failed}
+        if not exchange:
+            self._nv_pending = None
+            return {'ok': False, 'cancelled': True,
+                    'error': 'The NordVPN window was closed before the '
+                             'sign-in finished.'}
+        return self._nv_finish(exchange)
+
+    def nordvpnFromLink(self, link):
+        """The browser fallback: the Continue button's nordvpn:// link, or
+        the success page's address, pasted back."""
+        exchange = nordvpn.exchange_from(link)
+        if not exchange:
+            return {'ok': False,
+                    'error': 'That is not the link from NordVPN\'s Continue '
+                             'button. It starts nordvpn://login and has '
+                             'exchange_token in it.'}
+        return self._nv_finish(exchange)
+
+    def nordvpnCancel(self):
+        win = self._nv_window
+        if win is not None:
+            threading.Thread(target=win.destroy, daemon=True).start()
+        self._nv_pending = None
+        return {'ok': True}
+
+    def _nv_finish(self, exchange):
+        pending = self._nv_pending
+        self._nv_pending = None
+        if not pending:
+            return {'ok': False,
+                    'error': 'That sign-in expired. Start it again.'}
+        try:
+            got = nordvpn.complete(pending, exchange)
+        except nordvpn.ApiError as e:
+            return {'ok': False, 'error': str(e)}
+        username = got['email'] or got['username'] or got['user']
+        account = accounts.put(
+            accounts.NORDVPN, pending.get('label') or username, username,
+            proxy=(got['user'], got['password']))
+        in_use = accounts.is_active(account)
+        problem = self._write_active(account) if in_use else None
+        self._sync_providers()
+        if problem:
+            return {'ok': False, 'error': problem}
+        return {'ok': True, 'username': username, 'label': account['label'],
+                'spare': not in_use}
+
+    def nordvpnServers(self):
+        """Fetch Nord's proxy servers and write them, already pinned, into
+        the pinned folder. Its list carries each server's address, so there
+        is no Pin step after it."""
+        try:
+            out = nordvpn.write_configs(dest=pin.out_dir())
+        except nordvpn.ApiError as e:
+            return {'ok': False, 'error': str(e)}
+        except OSError as e:
+            return {'ok': False,
+                    'error': f'Could not write into {pin.out_dir()}: {e}'}
+        out['ok'] = True
+        return out
+
     # -- measuring the servers properly ------------------------------------
 
     def _sweep_choices(self):
@@ -2556,8 +2797,7 @@ class Api:
         state = self._provider_state()
         usable = [p for p in wanted if state[p]['usable']]
         if not usable:
-            names = {accounts.SURFSHARK: 'Surfshark',
-                     accounts.WINDSCRIBE: 'Windscribe'}
+            names = accounts.LABELS
             # Which half is missing, because the two want opposite things
             # doing about them and "unavailable" says neither.
             why = []
@@ -2776,12 +3016,22 @@ class Api:
 
     # -- pinning them to real addresses ------------------------------------
 
+    def _relay_port(self):
+        """The port this app's own proxy answers on, while it is up - in
+        proxy mode and as a tunnel alike. None when it is not connected."""
+        try:
+            return self._engine.port if self._engine.running() else None
+        except Exception:
+            return None
+
     def _apply_upstream(self):
         """Tell the fetchers which way Settings says to go out, and the
         engine whether the exits are reached that way too - the bolt's test
         has to ask them the way connecting will."""
         upstream.choose(self._settings.get('pinRoute', 'system'),
                         pin.clean_port(self._settings.get('pinPort')))
+        # And through Relay itself first, whenever it is connected.
+        upstream.relay_through(self._relay_port)
         self._engine.via = self._upstream_via()
 
     def _upstream_via(self):
@@ -2885,6 +3135,10 @@ class Api:
         which of two folders to walk it to is exactly the knowledge somebody
         pressing a button called Pin does not have.
         """
+        if provider == accounts.NORDVPN:
+            return {'ok': False,
+                    'error': 'NordVPN servers arrive pinned - there is '
+                             'nothing to pin.'}
         folder = (windscribe.CONFIG_DIR if provider == accounts.WINDSCRIBE
                   else pin.source_dir())
         if not sweep.configs_in(folder):
@@ -3011,8 +3265,14 @@ class Api:
             return {'ok': False}
         return picked[0] if isinstance(picked, (list, tuple)) else picked
 
-    def startPin(self):
+    def startPin(self, route=None):
+        """Start a pin run with the saved choices - or, with route
+        'direct', this one run straight out: what the page offers when the
+        proxy the choices name is not answering. The saved route stays."""
         was, into = self._pin_folders()
+        choices = self._pin_choices()
+        if route == 'direct':
+            choices['route'] = 'direct'
 
         def progress(p):
             # A finished run may have created a folder that was not there
@@ -3038,7 +3298,7 @@ class Api:
             finally:
                 self._emit('Pin', p)
 
-        return self._pin.start(was, into, progress, **self._pin_choices())
+        return self._pin.start(was, into, progress, **choices)
 
     def cancelPin(self):
         return self._pin.cancel()
@@ -3359,15 +3619,16 @@ class Api:
         the list as it stands."""
         got = self.exportList()
         return {'ok': True, 'max': multi.MAX_SLOTS, 'rows': got['rows'],
-                'slots': self._multi.status(), 'mainPort': self._engine.port}
+                'slots': self._multi.status(), 'mainPort': self._engine.port,
+                'relay': self._relay_brief()}
 
     def multiStatus(self):
         return {'ok': True, 'slots': self._multi.status(),
                 'mainPort': self._engine.port}
 
-    def multiAdd(self, file, port=None):
+    def multiAdd(self, file, port=None, relay=False):
         try:
-            slot = self._multi.add(file, port)
+            slot = self._multi.add(file, port, relay=bool(relay))
         except multi.Refused as e:
             return self._multi_refused(e)
         return {'ok': True, 'slot': slot, 'slots': self._multi.status()}
@@ -3378,6 +3639,28 @@ class Api:
         except multi.Refused as e:
             return self._multi_refused(e)
         return {'ok': True, 'port': port, 'slots': self._multi.status()}
+
+    def multiRelay(self, port, on):
+        """Whether that port reaches its exit through the relay."""
+        try:
+            self._multi.set_relay(port, bool(on))
+        except multi.Refused as e:
+            return self._multi_refused(e)
+        return {'ok': True, 'slots': self._multi.status()}
+
+    def _multi_via_relay(self):
+        """The relay's port that exits at the server, up: what a Multi
+        connection port dials its own exit through when it goes by the
+        relay. Each port keeps its own exit - the server only carries it."""
+        try:
+            client = self._relay_client()
+            client.start()
+        except tunnel.ClientBlocked as e:
+            raise multi.Refused(f'Windows security blocked {os.path.basename(e.exe)}, '
+                                'so the relay could not start.')
+        except Exception as e:
+            raise multi.Refused(f'Your relay did not come up: {_relay_said(e)}.')
+        return ('127.0.0.1', tunnel.PORTS['single'])
 
     def multiRemove(self, port):
         try:
@@ -3413,9 +3696,19 @@ class Api:
             for r in self._engine.exits(cc, pool=pool):
                 if r.get('ip'):
                     rows.append({**r, 'country': cc})
-        return {'ok': True, 'max': phoneexport.MAX_SERVERS, 'rows': rows}
+        return {'ok': True, 'max': phoneexport.MAX_SERVERS, 'rows': rows,
+                'relay': self._relay_brief()}
 
-    def exportConfigs(self, files, name):
+    def _relay_brief(self):
+        """What Export and Multi need to know about the relay, and nothing
+        secret: whether there is one, where, and whether a phone can use it
+        (only over Shadowsocks: a phone has no client for the WebSocket)."""
+        st = self._settings
+        ss = st.get('relaySs') if isinstance(st.get('relaySs'), dict) else None
+        return {'hasKey': bool(st.get('relayHost')), 'host': st.get('relayHost', ''),
+                'ss': bool(ss), 'on': self._relay_on()}
+
+    def exportConfigs(self, files, name, through=None):
         """Write the chosen servers (at most twelve) into one sing-box .json
         for a phone, where Windows' own Save dialog says, under the name
         given. See phoneexport.py for the file and the limit."""
@@ -3447,12 +3740,28 @@ class Api:
                 user, password = engine.Engine.read_auth(
                     self._engine.auth_file_for(s))
             except RuntimeError:
-                who = 'Windscribe' if s.provider == accounts.WINDSCRIBE else 'Surfshark'
+                who = accounts.LABELS.get(s.provider, s.provider)
                 return {'ok': False, 'error': f'There is no {who} account signed '
                                               f'in to open {f} with.'}
             exits.append({'ip': ip, 'name': host, 'user': user,
-                          'password': password})
-        config = phoneexport.build(exits)
+                          'password': password,
+                          'port': paths.exit_port(host)})
+        relay = None
+        if through == 'relay':
+            st = self._settings
+            ss = st.get('relaySs') if isinstance(st.get('relaySs'), dict) else None
+            if not st.get('relayHost'):
+                return {'ok': False, 'error': 'No relay key is saved. Add one in '
+                                              'Settings → Upstream relay server.'}
+            if not ss:
+                return {'ok': False, 'error': "Your relay's key has no "
+                        'Shadowsocks, and a phone can only reach a relay over '
+                        'Shadowsocks. Set it up on the server and save the new key.'}
+            # The port that exits at the server: from there each entry goes
+            # on to its own exit.
+            relay = {'server': st['relayHost'], 'port': ss['port'],
+                     'method': ss['method'], 'password': ss['password']}
+        config = phoneexport.build(exits, relay=relay)
         try:
             picked = self._window.create_file_dialog(
                 webview.SAVE_DIALOG,
@@ -3473,7 +3782,8 @@ class Api:
         except OSError as e:
             return {'ok': False, 'error': f'Could not write {path}: {e}'}
         self._last_export = path
-        return {'ok': True, 'path': path, 'count': len(exits)}
+        return {'ok': True, 'path': path, 'count': len(exits),
+                'relay': bool(relay)}
 
     def showExport(self):
         """Show the file just written in its folder. Only that one: the page
@@ -3725,7 +4035,274 @@ class Api:
     def status(self):
         return self._engine.status()
 
-    def connect(self, country):
+    # -- the upstream relay: your own server between this line and the exit --
+    #
+    # A server set up with tunnel/install-server.sh, described by the
+    # relay:// key it printed. With the relay on, a connection goes from here
+    # to that server over Shadowsocks (or its WebSocket, for a key without
+    # Shadowsocks), and the server leaves by the provider exit picked here:
+    # set through the server's own API just before the worker comes up. From
+    # a line that throttles uploads per foreign address, the leg from an
+    # Iranian server to the exit is the one that carries them.
+
+    RELAY_KEYS = ('relayHost', 'relayPassword', 'relayApiPassword',
+                  'relayPin', 'relayPort', 'relaySs', 'relayKeyHead')
+
+    def _relay_client(self):
+        """The gost client for the saved key, rebuilt when the key changes.
+
+        RuntimeError('relay-no-key') without a key, ('relay-no-client')
+        without gost to run."""
+        st = self._settings
+        if not st.get('relayHost'):
+            raise RuntimeError('relay-no-key')
+        ss = st.get('relaySs') if isinstance(st.get('relaySs'), dict) else None
+        exe, singbox, wsclient = self._relay_exes(ss)
+        if not (exe or singbox or wsclient):
+            raise RuntimeError('relay-no-client')
+        port = st.get('relayPort')
+        port = port if isinstance(port, int) and 0 < port < 65536 else 443
+        want = (exe, st['relayHost'], st.get('relayPassword', ''),
+                st.get('relayApiPassword', ''),
+                json.dumps(ss, sort_keys=True) if ss else '',
+                st.get('relayPin', ''), port, singbox, wsclient)
+        client = getattr(self, '_relay', None)
+        if not client or getattr(self, '_relay_want', None) != want:
+            if client:
+                # Its config is the old server's, and start() only writes a
+                # new one when nothing is listening.
+                try:
+                    client.stop()
+                except Exception:
+                    pass
+            client = tunnel.Tunnel(
+                exe=exe, workdir=paths.TUNNEL_STATE, domain=want[1],
+                password=want[2], api_password=want[3], ss=ss,
+                expected_pin=want[5], port=want[6], singbox=singbox,
+                wsclient=wsclient)
+            self._relay, self._relay_want = client, want
+        return client
+
+    @staticmethod
+    def _relay_exes(ss):
+        """(gost, sing-box, relay-tunnel) for a key. sing-box carries
+        Shadowsocks and relay-tunnel the WebSocket, so neither kind of key
+        needs gost - which Defender quarantines on sight."""
+        return (paths.gost_exe(), paths.singbox_exe() if ss else None,
+                None if ss else paths.relay_tunnel_exe())
+
+    def _relay_has_client(self):
+        ss = self._settings.get('relaySs')
+        return any(self._relay_exes(ss if isinstance(ss, dict) else None))
+
+    def _relay_on(self):
+        return bool(self._settings.get('relayOn')
+                    and self._settings.get('relayHost'))
+
+    def _relay_carrying(self):
+        info = self._engine.exit_info or {}
+        return bool(self._engine.running() and info.get('tunnel'))
+
+    def relayInfo(self):
+        """What the chip and the settings screen draw. The passwords never
+        go back to the page - a screenshot of Settings should not be a leak -
+        only the start of the key, which spells the server and nothing else."""
+        st = self._settings
+        ss = st.get('relaySs') if isinstance(st.get('relaySs'), dict) else None
+        port = st.get('relayPort')
+        return {
+            'hasKey': bool(st.get('relayHost')),
+            'on': self._relay_on(),
+            'host': st.get('relayHost', ''),
+            'transport': 'ss' if ss else 'ws',
+            'port': (ss or {}).get('exitPort') if ss else (port or 443),
+            'keyHead': st.get('relayKeyHead', ''),
+            'hasClient': self._relay_has_client(),
+            'carrying': self._relay_carrying(),
+            'installUrl': RELAY_INSTALLER_URL,
+        }
+
+    def setRelayKey(self, text):
+        """Save the server a relay:// key describes, replacing any other.
+
+        Everything is replaced at once - a key is one server's whole
+        description, and half of one mixed with half of another is a server
+        that exists nowhere."""
+        try:
+            key = tunnel.parse_key(text)
+        except ValueError as e:
+            return {'ok': False, 'error': str(e)[:1].upper() + str(e)[1:] + '.'}
+        if self._relay_carrying():
+            return {'ok': False, 'error': 'Disconnect first: the relay is '
+                                          'carrying the connection right now.'}
+        self._multi.stop_relayed()
+        try:
+            self._relay_client().stop()
+        except Exception:
+            pass
+        self._relay = None
+        st = self._settings
+        st['relayHost'] = key['host']
+        st['relayPassword'] = key['password']
+        st['relayApiPassword'] = key['api_password']
+        st['relayPin'] = key['pin']
+        if key['port'] != 443:
+            st['relayPort'] = key['port']
+        else:
+            st.pop('relayPort', None)
+        if key['ss']:
+            st['relaySs'] = key['ss']
+        else:
+            st.pop('relaySs', None)
+        raw = ''.join((text or '').split())
+        st['relayKeyHead'] = raw[:36]
+        # Saving a key is asking to use it.
+        st['relayOn'] = True
+        save_settings(st)
+        # A server set up again has a new certificate, and the key's pin is
+        # the authority on which one is real.
+        try:
+            self._relay_client().forget_cert()
+        except RuntimeError:
+            pass
+        return {'ok': True, **self.relayInfo()}
+
+    def forgetRelayKey(self):
+        if self._relay_carrying():
+            return {'ok': False, 'error': 'Disconnect first: the relay is '
+                                          'carrying the connection right now.'}
+        self._multi.stop_relayed()
+        try:
+            client = self._relay_client()
+            client.stop()
+            client.forget_cert()
+        except Exception:
+            pass
+        self._relay = None
+        for k in self.RELAY_KEYS + ('relayOn',):
+            self._settings.pop(k, None)
+        save_settings(self._settings)
+        return {'ok': True, **self.relayInfo()}
+
+    def setRelay(self, on):
+        """The chip. Returns whether the page should reconnect: a connection
+        that is up goes on the old way until it is made again."""
+        on = bool(on)
+        if on and not self._settings.get('relayHost'):
+            return {'ok': False, 'error': 'relay-no-key', **self.relayInfo()}
+        if on and not self._relay_has_client():
+            return {'ok': False, 'error': 'relay-no-client', **self.relayInfo()}
+        self._settings['relayOn'] = on
+        save_settings(self._settings)
+        up = self._engine.running() and not self._busy
+        return {'ok': True, 'reconnect': bool(up and on != self._relay_carrying()),
+                **self.relayInfo()}
+
+    def testRelay(self):
+        """Carry one request through the server and ask its API one question.
+
+        Two separate answers, because they fail separately: the tunnel can
+        work with a wrong API password (and then the exit cannot be chosen),
+        and the API can answer while the Shadowsocks port is filtered."""
+        try:
+            client = self._relay_client()
+            client.start()
+        except Exception as e:
+            return {'ok': False, 'error': _relay_said(e)}
+        t0 = time.monotonic()
+        try:
+            ip = client.probe('single', timeout=12)
+        except Exception as e:
+            return {'ok': False, 'error': 'Nothing came back through the relay '
+                                          f'({_short(e)}). Is its port open?'}
+        ms = int((time.monotonic() - t0) * 1000)
+        try:
+            client.current_exit()
+            api = ''
+        except Exception as e:
+            api = _relay_said(e)
+        return {'ok': not api, 'ip': ip, 'ms': ms, 'api': api,
+                'error': ('The tunnel works, but the server would not let the '
+                          f'exit be chosen: {api}') if api else ''}
+
+    def _through_relay(self, country, provider=None, only=None, city=None):
+        """Connect by way of the upstream relay to the exit that was picked.
+
+        The exit is set on the server before the worker comes up. For a
+        country or a city, each candidate is set in turn and asked to carry
+        an upload end to end, and the first that does is kept: from a server
+        in Iran, upload is throttled per foreign exit address, and most in a
+        city carry next to nothing up. One server picked by hand is used as
+        it is.
+        """
+        progress = lambda p: self._emit('Progress', p)
+        try:
+            client = self._relay_client()
+            progress({'phase': 'relay', 'country': '', 'city': ''})
+            client.start()
+        except tunnel.ClientBlocked as e:
+            raise RuntimeError(f'relay-blocked: {os.path.basename(e.exe)}') from e
+        except Exception as e:
+            raise RuntimeError(f'relay-down: {_relay_said(e)}') from e
+        ordered = self._engine.candidates(
+            None if country in (None, '', 'auto') else country,
+            provider=provider, only=only, city=city)
+        if not ordered:
+            raise RuntimeError('no-servers')
+        try:
+            server, ip, _u, _p, _rate = self._best_exit(
+                client, ordered, 1 if only else 6,
+                lambda s: progress({
+                    'phase': 'starting', 'country': s.country,
+                    'city': f'testing upload via {s.file.split("_")[0]}'}))
+        except (RuntimeError, OSError) as e:
+            # OSError too: a connection the line cut is a URLError, and let
+            # through as it was, it reached the page as "Could not connect:
+            # <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] ...>".
+            if str(e) in ('no-servers',) or str(e).startswith(
+                    ('no-windscribe', 'no-nordvpn')):
+                raise
+            raise RuntimeError(f'relay-api: {_relay_said(e)}') from e
+        return self._engine.connect_tunnel(
+            client.address('multi'), server.country, progress,
+            carrier=client.exe, exit_ip=ip, provider=server.provider,
+            keep=client.dial_ips())
+
+    def _best_exit(self, client, ordered, tries, testing=None):
+        """The server's exit-chain on whichever of `ordered` carries an
+        upload best, tried in order: (server, ip, user, password, rate)."""
+        best, last = None, None
+        for server in ordered[:tries]:
+            ip, host = engine.px.read_config(server.path)
+            # The chosen exit's own provider's credential: a Windscribe exit
+            # handed the Surfshark one refuses, and the server then answers
+            # 503 to every connection after. And its own port - NordVPN's
+            # proxies are on 89 (paths.exit_port).
+            user, password = self._engine.credentials_for(server)
+            port = paths.exit_port(host)
+            client.set_exit(ip, user, password, name=server.file, port=port)
+            last = server.file
+            if tries == 1:
+                best = (server, ip, user, password, 0, port)
+                break
+            if testing:
+                testing(server)
+            rate = client.upload_rate('multi')
+            if best is None or rate > best[4]:
+                best = (server, ip, user, password, rate, port)
+            if rate >= 64 << 10:
+                break
+        if best is None:
+            raise RuntimeError('no-servers')
+        server, ip, user, password, rate, port = best
+        if server.file != last:
+            client.set_exit(ip, user, password, name=server.file, port=port)
+        return best[:5]
+
+    def connect(self, country, route=None):
+        """Connect to a pick. route 'direct' is this one connection
+        without the person's own proxy - the page's answer when that proxy
+        is not taking connections. The setting stays as it was."""
         if self._busy:
             return {'ok': False, 'error': 'busy'}
         self._busy = True
@@ -3762,11 +4339,20 @@ class Api:
                 and want not in self._engine.providers:
             want = None
 
+        relay = self._relay_on()
+
         def attempt():
+            if relay:
+                # gost dials the server itself; the person's own proxy has
+                # no part in a relayed connection.
+                self._engine.via = None
+                return self._through_relay(where, provider=want, only=only,
+                                           city=city)
             # Asked again on every connect rather than kept: "System" is
             # whatever Windows says right now, and a proxy that was up an
             # hour ago is not a promise.
-            self._engine.via = self._upstream_via()
+            self._engine.via = (None if route == 'direct'
+                                else self._upstream_via())
             if self._engine.via:
                 host, port = self._engine.via
                 answer = pin.proxy_answer(port, host)
@@ -4082,6 +4668,15 @@ def install_safety(api):
             # And the Multi connection workers with it, by the same rule.
             try:
                 api._multi.stop_all()
+            except Exception:
+                pass
+            # And the relay's client. Started detached like the worker, it
+            # outlived the window: still running from dist/ after a quit,
+            # it held sing-box.exe open and the next build could not delete
+            # the folder (2026-12-10).
+            try:
+                if api._settings.get('relayHost'):
+                    api._relay_client().stop()
             except Exception:
                 pass
             # The time zone and location back as they were: the connection

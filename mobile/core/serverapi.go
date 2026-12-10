@@ -12,12 +12,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -99,24 +101,123 @@ func apiHost(host string, port int) string {
 	return net.JoinHostPort(host, strconv.Itoa(tlsPort(port)))
 }
 
+// apiTries and apiPause are how hard ServerAPI tries: a connection cut
+// short, or a 5xx while the server is busy, is tried again after 1s and
+// then 2s. A refusal, a timeout or a 4xx is not - those are the answer.
+var (
+	apiTries = 3
+	apiPause = time.Second
+)
+
+// passing are the answers that mean "not now" rather than "no".
+func passing(code int) bool {
+	return code == 500 || code == 502 || code == 503 || code == 504
+}
+
+// cutShort is a connection that was opened and then cut: worth one more
+// try, unlike one that was refused or never answered. What the desktop
+// first met as an SSL EOF on its first call of the day.
+func cutShort(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) ||
+		said(err, "connection reset", "forcibly closed")
+}
+
+// said is a match on the error's words as well as its value: on Windows,
+// where these tests run, the socket errors are WSA numbers that are not the
+// syscall constants Android returns.
+func said(err error, words ...string) bool {
+	msg := err.Error()
+	for _, w := range words {
+		if strings.Contains(msg, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// apiSaid is a failed request to the server as the end of a sentence, in
+// the desktop's words, so the two apps say the same thing.
+func apiSaid(err error) string {
+	var ne net.Error
+	switch {
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return "the connection to your server was cut before it answered"
+	case errors.Is(err, syscall.ECONNRESET) || said(err, "connection reset", "forcibly closed"):
+		return "the connection to your server was reset"
+	case errors.Is(err, syscall.ECONNABORTED):
+		return "something on this phone cut the connection to your server"
+	case errors.Is(err, syscall.ECONNREFUSED) || said(err, "connection refused", "actively refused"):
+		return "your server refused the connection"
+	case errors.Is(err, ErrPinChanged):
+		return err.Error()
+	case errors.As(err, &ne) && ne.Timeout():
+		return "your server did not answer in time"
+	}
+	said := err.Error()
+	if len(said) > 160 {
+		said = said[:160]
+	}
+	return said
+}
+
+// serverSays is gost's own word on an error, from its JSON body: " (msg)"
+// or nothing.
+func serverSays(body []byte) string {
+	var answer struct {
+		Msg string `json:"msg"`
+	}
+	if json.Unmarshal(body, &answer) != nil || answer.Msg == "" {
+		return ""
+	}
+	if len(answer.Msg) > 120 {
+		answer.Msg = answer.Msg[:120]
+	}
+	return " (" + answer.Msg + ")"
+}
+
 // ServerAPI is one request to the server's API, straight to it - protected
 // out of the phone's own tunnel, and pinned when the server is an address.
+// Tried up to three times when the connection is cut or the server answers
+// 5xx; see apiTries.
 func ServerAPI(host string, port int, apiPassword, pin, method, path string, body []byte, timeout time.Duration) ([]byte, error) {
 	tr := &http.Transport{DialContext: (&net.Dialer{Timeout: timeout, Control: dialControl}).DialContext}
 	if net.ParseIP(host) != nil {
 		tr.TLSClientConfig = PinnedTLS(pin, nil)
 	}
+	defer tr.CloseIdleConnections()
 	client := &http.Client{Timeout: timeout, Transport: tr}
+	url := "https://" + apiHost(host, port) + "/api/" + path
+	shown := strings.SplitN(path, "?", 2)[0]
 
+	var last error
+	for attempt := 0; attempt < apiTries; attempt++ {
+		if attempt > 0 {
+			time.Sleep(apiPause * time.Duration(attempt))
+		}
+		out, again, err := apiOnce(client, url, method, path, shown, apiPassword, body, timeout)
+		if err == nil {
+			return out, nil
+		}
+		last = err
+		if !again {
+			break
+		}
+	}
+	return nil, last
+}
+
+// apiOnce is one try, and whether another is worth making.
+func apiOnce(client *http.Client, url, method, path, shown, apiPassword string, body []byte, timeout time.Duration) ([]byte, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+apiHost(host, port)+"/api/"+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, url, reader)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.SetBasicAuth("relay", apiPassword)
 	req.Header.Set("User-Agent", "Relay (ovpn-pin phone)")
@@ -125,17 +226,18 @@ func ServerAPI(host string, port int, apiPassword, pin, method, path string, bod
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, cutShort(err), errors.New(apiSaid(err))
 	}
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return nil, fmt.Errorf("the server refused the API password")
+		return nil, false, fmt.Errorf("the server refused the API password")
 	case resp.StatusCode == http.StatusNotFound && strings.HasPrefix(path, "config/chains/loc-"):
-		return nil, fmt.Errorf("the server has no exported locations - run the installer from this version again")
+		return nil, false, fmt.Errorf("the server has no exported locations - run the installer from this version again")
 	case resp.StatusCode/100 != 2:
-		return nil, fmt.Errorf("the server answered %s to %s %s", resp.Status, method, strings.SplitN(path, "?", 2)[0])
+		return nil, passing(resp.StatusCode), fmt.Errorf("the server answered %d to %s %s%s",
+			resp.StatusCode, method, shown, serverSays(out))
 	}
-	return out, nil
+	return out, false, nil
 }
