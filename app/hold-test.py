@@ -324,7 +324,7 @@ def test_the_source_is_what_the_old_powershell_compiles():
         assert word not in hold.HOLD_PS and word not in hold.MANUAL_LIFT, word
 
 
-def test_the_readme_can_lift_it_by_hand():
+def test_the_docs_can_lift_it_by_hand():
     here = os.path.dirname(os.path.abspath(__file__))
     lift = hold.MANUAL_LIFT.strip()
     assert hold.KEY_PATTERN in lift and '0..63' in lift
@@ -338,12 +338,12 @@ def test_the_readme_can_lift_it_by_hand():
     # And the word of the hold goes only after that, with the filters gone.
     assert stuck < lift.index(
         "Remove-Item -LiteralPath 'HKLM:\\" + hold.MARK_KEY + "'")
-    for name in ('README.md', 'README.fa.md'):
-        with open(os.path.join(here, '..', name), encoding='utf-8') as f:
-            readme = f.read().replace('\r\n', '\n')
-        assert lift in readme, (
-            f'{name} must print hold.MANUAL_LIFT as it is: a hold that Relay '
-            'cannot lift has no other way off the machine')
+    with open(os.path.join(here, '..', 'docs', 'manual-unblock.md'),
+              encoding='utf-8') as f:
+        doc = f.read().replace('\r\n', '\n')
+    assert lift in doc, (
+        'docs/manual-unblock.md must print hold.MANUAL_LIFT as it is: a hold '
+        'that Relay cannot lift has no other way off the machine')
 
 
 def _exercise():

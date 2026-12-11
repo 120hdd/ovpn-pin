@@ -1,146 +1,168 @@
 # Relay / ovpn-pin
 
-For the isolated Xray/Cloudflare Patt experiment, see [Cloudflare / Patt diagnostic](docs/patt-diagnostic.md).
-
 ![Relay network banner](docs/relay-banner.png)
 
 [English](README.md) · [فارسی](README.fa.md)
 
-## Choose your setup
+Relay gets your Surfshark, Windscribe or NordVPN account connected on a censored internet line, where the provider's own app fails. It does not sell VPN service: you bring the account.
 
-| Your computer | Start here |
+## Why your VPN doesn't work
+
+Two things are usually going on.
+
+**Your line lies about where the server is.** Every VPN server has a name, such as `de-fra.prod.surfshark.com`. Before connecting, the app asks DNS, the internet's phone book, for the number behind that name. On a censored line the phone book has been tampered with: you get a made-up address, the app dials it, and nothing answers.
+
+**Your line recognises VPN traffic and chokes it.** Even with the right address, a standard VPN protocol such as OpenVPN is easy to pick out, so it gets blocked or slowed to a crawl.
+
+## What Relay does about it
+
+**It gets the real address.** Relay asks for it over an encrypted channel (DNS-over-HTTPS) that nobody in the middle can rewrite, throws away forged answers, and saves the result. This is called **pinning**, and it means nothing has to be looked up when you connect.
+
+**It uses a door that looks like ordinary web traffic.** The same VPN servers also run an HTTPS proxy on port 443. Relay connects to that, and never sends the server's name in the clear, so from outside it looks like any other website visit. The server's certificate is still fully checked. On our own line, the same server gave 0.3 Mbit/s over OpenVPN and 99 Mbit/s this way.
+
+In the apps all of this is automatic. You sign in and press Connect.
+
+## Which guide is for you
+
+| Your device | Go to |
 | --- | --- |
-| Windows 10/11, 64-bit | [Install the Relay app](#windows-relay-app) |
-| Linux | [Install the `ovpn` command](#linux) |
+| Windows 10 or 11, 64-bit | [Windows](#windows) |
+| Android 7 or newer | [Android](#android) |
+| Linux | [Linux](#linux) |
+| iPhone or Mac | [iPhone and Mac](#iphone-and-mac) |
 
-You need an account with a supported VPN provider. The download does not include an account or password. For the Windows app, use Surfshark or Windscribe. The Linux steps below use the Surfshark OpenVPN configs included in this repository; you can also put your own provider's `.ovpn` files in `configs/`.
+## Which account to sign in with
 
-## Windows: Relay app
+Any one of these is enough.
 
-### 1. Download the app
+- **Surfshark:** do **not** use your email and password. On Surfshark's website, open Manual setup. You will find a long, random-looking username and password called Service credentials. Use those.
+- **Windscribe:** your username (not your email) and password. It may show a small puzzle to prove you are human, and asks for your two-factor code if you have one. Free accounts work too, with fewer servers and a monthly data limit.
+- **NordVPN:** a window opens with NordVPN's own login page, and you sign in there.
 
-1. Open the [latest GitHub release](https://github.com/120hdd/ovpn-pin/releases/latest).
-2. Under **Assets**, download the file named `Relay-windows-x64-….zip`. Download the matching `.zip.sha256` file if you want to check the download. Do not choose **Source code**: that is the repository, not the ready-to-run app.
-3. In File Explorer, right-click the ZIP and choose **Extract All**. Open the extracted folder that contains `Relay.exe`. Keep its contents together.
+**Careful:** don't sign in over and over, and don't keep testing servers for no reason. Each one counts as a login, and a provider may lock an account that logs in too often.
 
-No Git, Python, or installer is needed for this route.
+## You need another VPN the first time
 
-<details>
-<summary>Optional: check the ZIP before opening it</summary>
+To set up the Windows or Android app, you need some other VPN or circumvention tool that already works for you:
 
-Put the ZIP and its `.sha256` file in the same folder. Open PowerShell in that folder and run:
+- You cannot download the server list without it, whichever provider you use.
+- With **NordVPN** and **Windscribe**, you cannot even sign in without it.
 
-```powershell
-Get-FileHash .\Relay-windows-x64-*.zip -Algorithm SHA256
-Get-Content .\Relay-windows-x64-*.zip.sha256
-```
+So turn it on, sign in to Relay, and wait until your servers are ready. Then turn it off and connect with Relay. You won't need it again: whenever you want to refresh the server list, just be connected through Relay.
 
-The two long hashes should match. Windows may show a SmartScreen warning because the app is not code-signed; check the release and checksum before choosing **More info → Run anyway**.
+## Windows
 
-</details>
+### Download and run
 
-### 2. Add your account
+There is no installer. It is a ZIP that you extract and run.
 
-1. Double-click `Relay.exe` in the extracted folder.
-2. Click the gear icon, then open **Accounts** and choose **Add an account**.
-3. Choose a provider:
-   - **Surfshark:** enter the **service username and password** from Surfshark's manual setup page. Your usual login email is not the service username.
-   - **Windscribe:** sign in with your Windscribe account and complete the prompt shown by the app.
-4. Under **Connect through**, select the provider you just added. The release includes a few starter configs whose IPs are already pinned. Follow the next step to fetch and pin a larger or newer set.
+1. Open the [downloads page](https://github.com/120hdd/ovpn-pin/releases). Windows and Android are released separately, so find the newest entry with `desktop` in its name.
+2. Under its **Assets**, download `Relay-windows-x64-….zip`. Don't take **Source code**: that is the raw code, not the app.
+3. Right-click the ZIP and choose **Extract All**. It will not work if you run it from inside the ZIP.
+4. In the extracted folder, run `Relay.exe`. Leave the files next to it where they are.
 
-### 3. Pin the IPs in your configs
+If Windows shows a blue warning about an unknown app, click **More info**, then **Run anyway**. The app is not code-signed.
 
-Do this when you fetch new servers or add your own `.ovpn` files. A downloaded config usually names a server by hostname. Pinning looks up its public IP and writes a separate config with that IP in the `remote` line. Connect using the **pinned copy**, not the downloaded original.
+### First run
 
-1. In **Settings → Accounts**, click **Get servers** or **Update servers** on your provider's card. This downloads the provider's `.ovpn` configs. If you already have `.ovpn` files, keep them together in a folder instead.
-2. Open **Settings → Servers → Pin them to real addresses**. Check **From**: it must point to the folder containing those original `.ovpn` files. Use **Change…** if it points somewhere else. The screen shows how many configs are waiting.
-3. Under **Over**, choose **Straight out** if you have no local proxy. If DNS-over-HTTPS does not work directly and you already run a local HTTP proxy, choose **Through a proxy** and enter its actual port beside `127.0.0.1`. This proxy is used for the lookup only.
-4. Leave **Into** on the default `pinned` folder. Leave the address check on, then click **Pin** and wait for **Done**. Check that it says files were written; a config with several public IPs can produce several pinned copies. The originals stay untouched.
-5. The default `pinned` folder joins Relay's server list automatically. If you chose another **Into** folder, click **Connect through these** when the run finishes.
+Turn on your other VPN and open Relay. It asks how you want to connect. Pick your provider and sign in. Relay then downloads the server list and pins it (the **Getting your servers ready** screen). That takes a few minutes, once per account. When it finishes, turn the other VPN off.
 
-If **Pin** is disabled, check that **From** contains `.ovpn` files and, when using **Through a proxy**, that the proxy is running on the port shown. If the run writes zero files, read the reason beside the configs before continuing.
+### Connect
 
-### 4. Connect
+Click **Connect**, or click the orb in the middle of the window. It goes to Germany until you pick something else; use **Change** to choose a country.
 
-1. Close Settings and leave the route set to **Provider**.
-2. Choose an **Exit location**, or leave **Whichever answers first** selected.
-3. Click **Connect**. When connected, the **Seen as** address should appear.
-4. Click **Disconnect** when finished.
+Once connected, **Seen as** shows the address websites see. If it differs from your own, it is working. **Disconnect** ends it.
 
-**Kill switch.** *Block internet if the connection drops* is on by default (**Settings → Connection**). If the connection drops, nothing goes out on your normal line until you reconnect or press **Disconnect**. In Tunnel mode, if `sing-box.exe` itself stops (a crash, or an antivirus removing it), Windows Firewall takes over and blocks the internet for everything except Relay, until Relay reconnects, you press **Disconnect**, or Relay is opened again. Lifting that block needs administrator approval (one UAC prompt).
+### Proxy or Tunnel
 
-**Internet only through Relay (the lock).** Off by default; it is under the kill switch. With it on, this PC is kept offline whenever Relay is not connected: from Windows starting until you connect, after **Disconnect**, and after Relay is quit or crashes. Opening Relay does not lift it. There are two ways out: connect, or turn the lock off. Turning it on or off needs administrator approval (one UAC prompt each time), and turning it off puts your firewall settings back as they were.
+You will find both under **Settings → Routing**:
 
-**Iranian sites straight out.** In **Settings → Split tunnelling**, the Iran switch sends Iranian destinations on your normal line and everything else through the exit. A name the list does not know is also looked up on your line, and goes straight when it answers with an Iranian address, unless your DNS is one of the Iranian proxy-DNS services (Shecan, 403, Begzar, Electro, Radar), whose answers say nothing about where a site really is.
+- **Proxy** (default): Relay tells Windows to send its internet through Relay. Browsers and most programs obey; some ignore it and go straight out.
+- **Tunnel:** Relay creates a virtual network card that every program has to go through. Windows asks for administrator approval.
 
-Relay keeps account data and settings in `%LOCALAPPDATA%\Relay`. You can move the extracted app folder later without moving those settings.
+Start with Proxy. If some program is still blocked, switch to Tunnel.
+
+Voice calls and online games usually don't work through Relay, in either mode.
+
+To point Telegram Desktop at Relay by hand, choose **SOCKS5**, address `127.0.0.1`, port `8877`.
+
+### Useful settings
+
+- **Block internet if it drops**, the kill switch (under Routing, on by default): if the connection drops, your internet is blocked so your real address doesn't leak.
+- **Internet only through Relay** (off by default): a stricter version. With it on, you have no internet at all unless Relay is connected, even after a restart. If you are not sure you need it, you don't.
+- **Iranian sites direct:** under **Settings → Routing**, set Split tunnel to **Except these** and turn on **Iranian sites**. Iranian sites then use your normal connection and everything else uses the VPN.
+- **Proxy & sharing:** lets a phone or laptop on the same Wi-Fi use your computer's connection.
+- **Multi connection:** several servers at once, each on its own port. For example, one browser in Germany and another in the Netherlands.
+- **Leak protection** stops your browser from quietly revealing your real address. **Geo spoof** sets Windows' time zone to match the country you are connected to.
+
+When a new version is out, an **Update** button appears at the top of the window.
 
 ### If it does not connect
 
-- Check the account in **Settings → Accounts**. Surfshark needs its service credentials.
-- If the server list is empty, fetch the provider's configs in **Accounts**, then pin them in **Settings → Servers** as described above.
-- If Windows still points to a proxy after an unexpected shutdown, open Relay again and disconnect; it restores the previous system proxy setting.
+- Try another country.
+- With Surfshark, make sure you used the Service credentials and not your email.
+- If signing in or downloading the server list fails, check that your other VPN is on. If it is one that only provides a proxy (v2rayN, for example), enter its port under **Settings → Proxy & sharing → Your own proxy**.
 
-### If the internet stays blocked after Relay is gone
+### If your whole internet is stuck off
 
-Opening Relay again lifts the kill switch's firewall block. It does not lift the lock (*Internet only through Relay*): for that, turn the lock off in **Settings**, and do it before removing Relay. If Relay is no longer on this computer, lift either one by hand: open PowerShell **as administrator** and run the two blocks below. The first removes Relay's own filters and says how many it found (none is fine); if one cannot be removed it stops and says so, which usually means this PowerShell is not running as administrator. The second puts Windows Firewall back.
+This is usually the kill switch: it is on, the connection dropped, so it blocked the internet. Reconnect, or press **Disconnect**.
 
-```powershell
-$wfp = Add-Type -PassThru -Namespace RelayManual -Name Wfp -MemberDefinition @'
-[DllImport("fwpuclnt.dll")] public static extern uint FwpmEngineOpen0(IntPtr server, uint authn, IntPtr identity, IntPtr session, out IntPtr engine);
-[DllImport("fwpuclnt.dll")] public static extern uint FwpmFilterDeleteByKey0(IntPtr engine, ref Guid key);
-[DllImport("fwpuclnt.dll")] public static extern uint FwpmEngineClose0(IntPtr engine);
-'@
-$engine = [IntPtr]::Zero
-if ($wfp::FwpmEngineOpen0([IntPtr]::Zero, [uint32]::MaxValue, [IntPtr]::Zero, [IntPtr]::Zero, [ref]$engine) -ne 0) { throw 'Could not open the Windows filtering engine.' }
-$removed = 0
-$stuck = 0
-foreach ($i in 0..63) {
-    [Guid]$key = '6d0a1c5e-3b7f-4e52-b0{0:x2}-0052656c6179' -f $i
-    $code = $wfp::FwpmFilterDeleteByKey0($engine, [ref]$key)
-    if ($code -eq 0) { $removed++ } elseif ($code -ne 2150760451 -and $code -ne 2150760456) { $stuck++ }
-}
-[void]$wfp::FwpmEngineClose0($engine)
-if ($stuck) { throw "$stuck of Relay's filters could not be removed. Is this PowerShell running as administrator?" }
-Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Relay\Hold' -Recurse -ErrorAction SilentlyContinue
-"Removed $removed of Relay's filters."
-```
+If that doesn't fix it, open **Settings** and press **Reset** next to **Reset network**. Approve the Windows administrator prompt. If you already deleted Relay and still have no internet, download it again and press the same button.
 
-```powershell
-Set-NetFirewallProfile -Profile Domain,Private,Public -DefaultOutboundAction NotConfigured
-Remove-NetFirewallRule -Group 'Relay kill switch' -ErrorAction SilentlyContinue
-Remove-Item 'HKLM:\SOFTWARE\Relay\KillSwitch' -Recurse -ErrorAction SilentlyContinue
-```
+Your accounts and settings are kept in `%LOCALAPPDATA%\Relay`, so you can move the app folder anywhere without losing them.
 
-(Relay saves your previous firewall setting under that registry key and normally puts it back exactly; `NotConfigured` is the Windows default. The lock is a value in the same key, so removing the key turns the lock off as well. If this PC blocked outbound traffic by default before Relay, set that again in your firewall manager afterwards.)
+## Android
 
-For the Windows PowerShell tools, see [windows/README.md](windows/README.md). For app build and advanced settings, see [app/README.md](app/README.md).
+### Install
+
+1. On your phone, open the [downloads page](https://github.com/120hdd/ovpn-pin/releases) and find the newest entry with `android` in its name.
+2. Download the file ending in `.apk` and open it.
+3. Your phone will say it is not allowed to install apps from here. That is normal for an app that is not from Google Play. Allow it, go back, and tap **Install**.
+
+### First run
+
+Turn on your other VPN and open Relay. Pick your provider and sign in. Wait for **Getting your servers ready** to finish. Then turn the other VPN off and tap **Connect** in Relay. Android asks once whether Relay may set up a VPN connection; allow it.
+
+There is no Proxy or Tunnel choice on a phone: every app goes through Relay. Voice calls and online games usually don't work, same as on Windows.
+
+Tap **Change** to pick another country.
+
+### Useful settings
+
+- **Iranian apps direct:** under **Settings → Routing**, set Split tunnel to **Except these** and turn on **Iranian sites and apps**. Banking, ride-hailing and similar apps dislike VPNs, and this lets them use your normal connection. You can add any other app by hand.
+- **If the connection drops:** under **Routing**, the **If it drops** section takes you to Android's own VPN settings. Turn on **Always-on VPN** and **Block connections without VPN**, so the phone never goes online without Relay.
+- **Share this connection:** other devices can use your phone's VPN over Wi-Fi or hotspot.
+- **Geo spoof:** moves your phone's location to the country you are connected to. You have to select Relay once as the mock location app in Developer options; the app walks you there.
+
+When a new version is out, an **Update** button appears on the home screen.
+
+### If something goes wrong
+
+- If signing in or downloading the server list fails, check that your other VPN is on.
+- If it does not connect, try another country.
+- If a manual update refuses to install, uninstall the old version and install again. You will have to sign in again.
 
 ## Linux
 
-The commands below are for Ubuntu or Debian. On another distribution, install the equivalent packages: Git, curl, OpenVPN, and iproute2. Run the commands in a terminal.
+There is no window on Linux; you use the terminal. It is only a few commands. This guide assumes Surfshark on Ubuntu or Debian.
 
-### 1. Install the required packages
+### Set up
+
+Install the tools you need:
 
 ```bash
 sudo apt update
-sudo apt install git curl openvpn iproute2 nano
+sudo apt install git curl openvpn iproute2 python3 nano
 ```
 
-### 2. Get the files
-
-**With Git:**
+Get the files and go into the folder:
 
 ```bash
 git clone https://github.com/120hdd/ovpn-pin.git
 cd ovpn-pin
 ```
 
-**Without Git:** open the [repository page](https://github.com/120hdd/ovpn-pin), click **Code → Download ZIP**, and extract it. In your file manager, open the extracted `ovpn-pin-main` folder, right-click an empty area, and choose **Open in Terminal**. All remaining commands assume the terminal is in that folder. Keep the folder after setup: the installed command points back to it.
-
-### 3. Add your VPN credentials
-
-The included configs are Surfshark configs. Copy the example file, make it private, and edit the two values at its top:
+Put your username and password in a file called `.env`:
 
 ```bash
 cp .env.example .env
@@ -148,65 +170,91 @@ chmod 600 .env
 nano .env
 ```
 
+Fill in the first two lines with your Service credentials, not your email. Save with `Ctrl+O` and `Enter`, then exit with `Ctrl+X`.
+
 ```ini
 OVPN_USER=your-service-username
 OVPN_PASS=your-service-password
 ```
 
-Save in nano with **Ctrl+O**, **Enter**, then **Ctrl+X**. Use the Surfshark *service* credentials from its manual setup page, not your account email. If you have another provider's `.ovpn` files, copy them into `configs/` first and use the credentials that provider gives for OpenVPN.
-
-### 4. Install the command and pin the configs
+Install the command and pin the servers:
 
 ```bash
 bash linux/ovpn install
+./linux/ovpn pin
 ```
 
-This adds `ovpn` to `~/.local/bin`. The installer prints a PATH command if this terminal cannot find `ovpn` yet. You can keep using `./linux/ovpn` from the repository instead.
+The second command takes a little while. The results go into the `pinned` folder.
 
-1. Make sure your original `.ovpn` files are in `configs/`. The repository already includes Surfshark files. Do not connect with these originals yet.
-2. Run the pin command:
+### Connect
 
-   ```bash
-   ./linux/ovpn pin
-   ```
+There are two ways.
 
-3. Wait for the result. The command looks up each server over DNS-over-HTTPS, rejects non-public answers, and writes copies into `pinned/` with the public IP in each `remote` line. It can write up to four IP-specific copies per original config. It never edits `configs/`.
-4. Check that files were created before connecting:
-
-   ```bash
-   ls pinned/*.ovpn | head
-   grep '^remote ' pinned/*.ovpn | head
-   ```
-
-   The second command should show IP addresses after `remote`, not server hostnames. If no files were written, read the pin command's error. If DNS-over-HTTPS is blocked and you already have a local HTTP proxy, retry with `./linux/ovpn pin --proxy http://127.0.0.1:10808`, replacing the port with yours.
-
-### 5. Connect and disconnect
+**Recommended: the proxy.** This is what the apps do, and it is much faster on a censored line.
 
 ```bash
-./linux/ovpn connect
+./linux/ovpn proxy connect
 ```
 
-Pick a number from the displayed list. Enter your Linux password when `sudo` asks; OpenVPN needs administrator access to create the tunnel. Then:
+It finds a working server and listens on `127.0.0.1:8888`. Set that as your browser's proxy (HTTP or SOCKS5, either works). You stay connected while this terminal is open; `Ctrl+C` disconnects.
+
+To send terminal commands through it too, open another terminal in the same folder and run:
 
 ```bash
-./linux/ovpn status
-./linux/ovpn stop
+eval "$(./linux/ovpn proxy env)"
 ```
 
-In a new terminal, `ovpn connect`, `ovpn status`, and `ovpn stop` work from anywhere if `~/.local/bin` is on your PATH.
+**The other way: full OpenVPN.** The whole system goes through the VPN, but if your line chokes OpenVPN it will be very slow.
+
+```bash
+./linux/ovpn connect     # shows a list; type a server's number
+./linux/ovpn status      # are you connected?
+./linux/ovpn stop        # disconnect
+```
+
+When `sudo` asks for a password, it means your Linux user's password.
 
 ### If it does not connect
 
-- If the saved addresses are old, run `./linux/ovpn sync` and try again.
-- If OpenVPN rejects the login, check the two values in `.env`, then run `./linux/ovpn pin` again.
-- If `ovpn: command not found`, open a new terminal or use `./linux/ovpn` while in the repository folder.
+- Server addresses change now and then. Run `./linux/ovpn sync` and try again.
+- If it says your password is wrong, check `.env`, then run `./linux/ovpn pin` again.
+- If `pin` wrote nothing and you have another proxy that works, go through it (use your own port): `./linux/ovpn pin --proxy http://127.0.0.1:10808`
 
-More commands and Linux options: [linux/README.md](linux/README.md).
+All the other commands are in the [full Linux guide](linux/README.md).
+
+## iPhone and Mac
+
+There is no app for these. But if you have a Windows PC or an Android phone running Relay, there are two ways.
+
+### Borrow the connection over Wi-Fi
+
+The device running Relay connects, and your iPhone gets its internet through it. Both have to be on the same Wi-Fi (or the iPhone on the Android phone's hotspot).
+
+1. On Windows open **Settings → Proxy & sharing → Share on Wi-Fi**; on Android, **Settings → Share this connection**. Set a password and turn it on. Relay shows you an address and a port.
+2. On the iPhone open **Settings → Wi-Fi**, tap `(i)` next to the network, then **Configure Proxy → Manual**.
+3. Enter the address and port, turn on **Authentication**, and enter the password. For the username, Windows accepts anything; Android needs `relay`.
+
+Turn the proxy off again when you leave that network, or the iPhone will have no internet.
+
+### Give another app a file
+
+In Relay open **Export for phones**, pick some servers (12 at most) and save the `.json` file. Import it on your iPhone or Mac with an app such as sing-box or Hiddify. This way the other device doesn't need to stay on.
+
+**Don't hand that file to just anyone.** Your account's username and password are inside it.
 
 ## Set up a tunnel of your own
 
-The isolated [PattN reference A/B diagnostic](docs/patt-reference-ab.md)
-compares the actual PattN Xray engine with the official-Xray baseline before
-testing this project's diagnostic endpoint.
+This is optional; skip it if everything works. It helps when, for example, your uploads are very slow or stall. You put a server of your own in the middle: you connect to your server, and your server connects to the VPN.
 
-This is optional. First complete the Windows or Linux setup above. In the Windows app, open **Settings → Your own tunnel** and follow its server setup instructions. You will need a server and a domain; the server installer prints the values to enter in Relay. The equivalent Linux commands are in [linux/README.md](linux/README.md#the-proxy-and-your-own-tunnel).
+You need an Ubuntu or Debian server you have root access to. In the Windows or Android app, open **Settings → Upstream relay server**. It shows a ready-made command to run on your server. At the end the server prints a key; paste it into the same screen.
+
+On Linux, see [the proxy and your own tunnel](linux/README.md#the-proxy-and-your-own-tunnel).
+
+## More reading
+
+- [Windows PowerShell tools](windows/README.md)
+- [Windows app internals and building it](app/README.md)
+- [Linux](linux/README.md)
+- [Privacy](PRIVACY.md)
+- [Cloudflare / Patt diagnostic](docs/patt-diagnostic.md), an isolated Xray experiment
+- [PattN reference A/B diagnostic](docs/patt-reference-ab.md), which compares the PattN Xray engine with official Xray
