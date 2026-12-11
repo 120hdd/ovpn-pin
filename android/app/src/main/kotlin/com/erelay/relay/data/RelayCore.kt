@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -301,8 +302,20 @@ class RelayCore(private val app: Application) {
      * what "Pin directly" after a tunnel that was not up needs.
      */
     suspend fun prepareServers(only: String? = null, route: String? = null,
-                               fetch: Boolean = true): Said = withContext(io) {
-        if (_setup.value.running) return@withContext Said.no("Already getting servers ready.")
+                               fetch: Boolean = true): Said =
+        // In [scope], not the caller's: the screen that asked can go away
+        // while the run is still going, and the run has to outlive it.
+        scope.async {
+            // A first sign-in asks twice at once - the form that took the
+            // account and the setup screen it opens - so seeing that nobody
+            // is at it and taking the turn have to be one step.
+            if (!preparing.compareAndSet(false, true)) Said.no("Already getting servers ready.")
+            else try { getServersReady(only, route, fetch) } finally { preparing.set(false) }
+        }.await()
+
+    private val preparing = AtomicBoolean(false)
+
+    private suspend fun getServersReady(only: String?, route: String?, fetch: Boolean): Said {
         val todo = PROVIDERS.filter { p ->
             if (only != null) p == only
             else credentials(p) != null && (_cards.value[p]?.servers ?: 0) == 0
@@ -317,7 +330,7 @@ class RelayCore(private val app: Application) {
                     val got = nordServers()
                     if (!got.ok) {
                         _setup.value = Setup(step = "failed", provider = p, error = got.text, failedAt = "servers")
-                        return@withContext got
+                        return got
                     }
                 }
                 refreshList()
@@ -328,7 +341,7 @@ class RelayCore(private val app: Application) {
                 val got = if (p == Accounts.SURFSHARK) surfsharkServers() else windscribeServers()
                 if (!got.ok) {
                     _setup.value = Setup(step = "failed", provider = p, error = got.text, failedAt = "servers")
-                    return@withContext got
+                    return got
                 }
             }
             _setup.value = Setup(running = true, step = "pinning", provider = p)
@@ -338,7 +351,7 @@ class RelayCore(private val app: Application) {
                 if (!started.ok) {
                     _setup.value = Setup(step = "failed", provider = p, error = started.text,
                         failedAt = "pinning", noTunnel = started.code == Said.NO_TUNNEL)
-                    return@withContext started
+                    return started
                 }
                 pinRun.first { !it.running }
             }
@@ -348,10 +361,10 @@ class RelayCore(private val app: Application) {
             val why = _pinRun.value.finished.ifEmpty { "No server answered. Try again in a moment." }
             _setup.value = Setup(step = "failed", error = why, failedAt = "pinning",
                 provider = todo.lastOrNull().orEmpty())
-            return@withContext Said.no(why)
+            return Said.no(why)
         }
         _setup.value = Setup(step = "done")
-        Said.OK
+        return Said.OK
     }
 
     private val _feel = MutableStateFlow(readFeel())
