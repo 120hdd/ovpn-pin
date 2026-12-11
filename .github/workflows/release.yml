@@ -41,6 +41,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The installer is a file of the repo, not of the build: without a
+      # checkout the attach step below finds no tunnel/install-server.sh,
+      # skips it with only a warning, and the apps' latest/download link
+      # answers 404 whenever an Android release is the latest.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tunnel/install-server.sh
+          sparse-checkout-cone-mode: false
       # A called workflow's artifacts belong to this run, so they are here to
       # be picked up rather than fetched across runs.
       - uses: actions/download-artifact@v4
@@ -58,6 +66,7 @@ jobs:
           # The relay server's installer rides on every release, so the
           # apps' "latest/download/install-server.sh" link answers whichever
           # of the two (desktop or Android) was published last.
+          fail_on_unmatched_files: true
           files: |
             relay-${{ github.ref_name }}.apk
             tunnel/install-server.sh
