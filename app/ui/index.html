@@ -216,7 +216,7 @@
       <canvas class="netring" id="netRing" aria-hidden="true"></canvas>
       <span class="home-orb" id="orb" role="button" tabindex="0" aria-label="Connect">
         <span class="home-orb__glow" aria-hidden="true"></span>
-        <canvas id="orbCanvas" data-src="orb.png" aria-hidden="true"></canvas>
+        <canvas id="orbCanvas" aria-hidden="true"></canvas>
       </span>
       <canvas class="netring netring--front" id="netRingFront" aria-hidden="true"></canvas>
     </div>
@@ -1636,32 +1636,6 @@
         <div class="themes" id="themes" role="radiogroup" aria-label="Theme"></div>
       </span>
     </section>
-
-    <!-- How the orb on the home screen moves. Its colour is not a choice: it
-         comes from the two beads, one colour per state. -->
-    <p class="setcap">ORB MOVEMENT</p>
-    <section class="pane" style="--i:2">
-      <span class="pane__glyph"><svg class="ico" aria-hidden="true"><use href="#i-gauge"/></svg></span>
-      <span class="pane__copy">
-        <h3 class="pane__title">Orb movement</h3>
-        <p class="pane__why">How the orb on the home screen moves. It moves the
-          same way in every state; only its colour, from the two beads on its
-          ring, says what the connection is doing.</p>
-        <div class="motions" id="orbMotion" role="radiogroup" aria-label="Orb movement">
-          <button class="motions__opt" type="button" data-motion="float" aria-pressed="false"><b>Float</b><span>rises and falls</span></button>
-          <button class="motions__opt" type="button" data-motion="spin" aria-pressed="false"><b>Slow spin</b><span>turns in place</span></button>
-          <button class="motions__opt" type="button" data-motion="pulse" aria-pressed="false"><b>Breathe</b><span>grows a little</span></button>
-          <button class="motions__opt" type="button" data-motion="liquid" aria-pressed="false"><b>Liquid</b><span>the folds flow</span></button>
-          <button class="motions__opt" type="button" data-motion="sway" aria-pressed="false"><b>Sway</b><span>rocks side to side</span></button>
-          <button class="motions__opt" type="button" data-motion="still" aria-pressed="true"><b>Still + light</b><span>a light passes</span></button>
-        </div>
-        <!-- For comparing, for now: the orb before the mockup's. -->
-        <div class="motions motions--style" id="orbStyle" role="radiogroup" aria-label="Which orb">
-          <button class="motions__opt" type="button" data-style="new" aria-pressed="false"><b>This orb</b><span>the mockup's</span></button>
-          <button class="motions__opt" type="button" data-style="old" aria-pressed="true"><b>Old orb</b><span>the twisted sphere</span></button>
-        </div>
-      </span>
-    </section>
     </div>
     <p class="setcap">WINDOW &amp; CLOSING</p>
     <div class="setgroup setgroup--panes" id="windowGroup">
@@ -2246,13 +2220,9 @@
 
 <script src="fuse.js"></script>
 <script src="qrcode.min.js"></script>
-<!-- The old orb, kept for comparing for now: sphere.js takes
-     window.OrbCore first and is put aside as OrbSphere before
-     orbimg.js takes the name. -->
+<!-- The orb: the twisted sphere. -->
 <script src="sphere.js"></script>
 <script src="netring.js"></script>
-<script>window.OrbSphere = window.OrbCore; window.OrbCore = null;</script>
-<script src="orbimg.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -8049,7 +8049,6 @@ canvas.blob__body {
    the highlight as wet. Matched to the reference picture of the orb. */
 #hero[data-orb='old'][data-state='on'] { --blob-a: #9fe6bf; --blob-b: #2f8f5f; --blob-c: #0f3b27; }
 #hero[data-orb='old'][data-state='fail'] { --blob-a: #ff8495; --blob-b: #b968e7; --blob-c: #8b2849; }
-#prefs #orbStyle { margin-top: 8px; grid-template-columns: 1fr 1fr; }
 /* The beads were moved by the new orb's renderer; with the old orb they
    turn on their own, opposite ways, half a ring apart. */
 @keyframes old-orb-a { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }

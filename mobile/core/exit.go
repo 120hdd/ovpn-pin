@@ -178,14 +178,16 @@ func (e *Exit) verify(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 	}
 
 	// Everything after the leaf is offered as a route to a root, not trusted
-	// as one. Roots stay nil, which means the platform store - Android reads
+	// as one. The roots are the platform store - Android reads
 	// /system/etc/security/cacerts, iOS goes through Security.framework, and
-	// on a desktop it is whatever the machine already trusts.
+	// on a desktop it is whatever the machine already trusts - plus the few
+	// newer roots an older phone lacks (roots.go).
 	inter := x509.NewCertPool()
 	for _, c := range certs[1:] {
 		inter.AddCert(c)
 	}
 	if _, err := certs[0].Verify(x509.VerifyOptions{
+		Roots:         exitRoots(),
 		Intermediates: inter,
 		// Deliberately empty. The name is checked below instead, so that a
 		// chain failure and a name failure arrive as different sentences.

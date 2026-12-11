@@ -531,7 +531,7 @@ def _orb_lost(p):
     })()""", 0.8)
     _out('  orb-lost               ' + str(p.ask(
         "JSON.stringify({canvas: !!document.getElementById('orbCanvas'),"
-        " img: !!document.querySelector('#hero img[src$=\"orb.png\"]')})")))
+        " gap: !!document.querySelector('#hero .orb-none')})")))
 
 
 # Export and Multi connection with a relay key saved: the route strip and

@@ -87,22 +87,19 @@ function icon(href, className, title) {
 function initConnectionCore() {
   const canvas = $('orbCanvas');
   if (!canvas) return;
-  canvas.dataset.motion = state.orbMotion || 'still';
   canvas.dataset.reach = '1.35';
-  // Which orb: the mockup's (orbimg.js), or the old twisted sphere
-  // (sphere.js) while the two are being compared.
-  // The old orb unless the new one was chosen, while they are compared.
-  const old = state.orbStyle !== 'new';
-  $('hero').dataset.orb = old ? 'old' : 'new';
-  const engine = old ? window.OrbSphere : window.OrbCore;
-  /* No WebGL2 (blocked GPU, remote session): the orb as drawn, still. */
+  // The orb is the twisted sphere (sphere.js); data-orb='old' gives it
+  // its colours and turning bead rings in app.css.
+  $('hero').dataset.orb = 'old';
+  const engine = window.OrbCore;
+  /* No WebGL2 (blocked GPU, remote session): no orb rather than a picture
+     of a different one. */
   const still = () => {
     if (!canvas.isConnected) return;
-    const img = document.createElement('img');
-    img.src = canvas.dataset.src || 'orb.png';
-    img.alt = '';
-    img.setAttribute('aria-hidden', 'true');
-    canvas.replaceWith(img);   // and both engines' loops end on isConnected
+    const gap = document.createElement('div');
+    gap.className = 'orb-none';
+    gap.setAttribute('aria-hidden', 'true');
+    canvas.replaceWith(gap);   // and both engines' loops end on isConnected
   };
   /* WebGL2 that started and then went: the GPU process crashed, a driver
      reset, Windows reclaimed the adapter. Chromium paints a lost canvas as a
@@ -3509,10 +3506,6 @@ function paintPrefs(info) {
   state.demo = !!info.demo;
   document.documentElement.dataset.demo = state.demo ? '1' : '0';
   $('sysProxy').setAttribute('aria-checked', String(state.systemProxy));
-  if (info.orbMotion) state.orbMotion = info.orbMotion;
-  paintOrbMotion();
-  state.orbStyle = info.orbStyle === 'new' ? 'new' : 'old';
-  paintOrbStyle();
   if (info.theme) applyTheme(info.theme);
   state.onClose = info.onClose || '';
   paintOnClose();
@@ -4552,56 +4545,6 @@ async function reconnect() {
   });
 })();
 
-/* Which orb is drawn. A WebGL context belongs to its canvas for good, so a
-   change is a fresh canvas in the same place; the renderer on the old one
-   stops when it finds its canvas gone. */
-function paintOrbStyle() {
-  const style = state.orbStyle === 'new' ? 'new' : 'old';
-  for (const b of $('orbStyle').querySelectorAll('.motions__opt')) {
-    b.setAttribute('aria-pressed', String(b.dataset.style === style));
-  }
-  if (($('hero').dataset.orb || 'new') === style) return;
-  const was = $('orbCanvas');
-  if (!was) return;
-  const fresh = document.createElement('canvas');
-  // Not its size or style: those are the last renderer's, and one that
-  // finds the size already right skips setting up its own projection.
-  for (const a of was.attributes) {
-    if (!['width', 'height', 'style'].includes(a.name)) fresh.setAttribute(a.name, a.value);
-  }
-  was.replaceWith(fresh);
-  // Whatever the last renderer left on the bead rings goes with it.
-  for (const o of document.querySelectorAll('#hero .orbit')) o.removeAttribute('style');
-  initConnectionCore();
-}
-
-$('orbStyle').addEventListener('click', async (e) => {
-  const b = e.target.closest('.motions__opt');
-  if (!b) return;
-  state.orbStyle = b.dataset.style;
-  paintOrbStyle();
-  await window.pywebview.api.setOrbStyle(b.dataset.style);
-});
-
-/* How the orb moves: one of six, saved, and handed to the renderer on its
-   canvas, where it is read every frame. */
-const ORB_MOTIONS = ['float', 'spin', 'pulse', 'liquid', 'sway', 'still'];
-function paintOrbMotion() {
-  const m = ORB_MOTIONS.includes(state.orbMotion) ? state.orbMotion : 'still';
-  const canvas = $('orbCanvas');
-  if (canvas) canvas.dataset.motion = m;
-  for (const b of $('orbMotion').querySelectorAll('.motions__opt')) {
-    b.setAttribute('aria-pressed', String(b.dataset.motion === m));
-  }
-}
-
-$('orbMotion').addEventListener('click', async (e) => {
-  const b = e.target.closest('.motions__opt');
-  if (!b) return;
-  state.orbMotion = b.dataset.motion;
-  paintOrbMotion();
-  await window.pywebview.api.setOrbMotion(b.dataset.motion);
-});
 /* Settings, Accounts: a provider's row opens its own page; the last
    row adds one. */
 for (const card of document.querySelectorAll('.prov')) {
