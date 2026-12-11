@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.erelay.relay.data.Mode
 import com.erelay.relay.data.RelayCore
 import com.erelay.relay.data.Way
+import com.erelay.relay.data.OWN_SERVER
 import kotlinx.coroutines.launch
 
 /** What the window is, before it can be the main screen. */
@@ -42,7 +43,7 @@ enum class Over2 { NONE, SOURCES, ADD_ACCOUNT }
  * and hands every other action straight to the core.
  */
 @Composable
-fun Root(core: RelayCore) {
+fun Root(core: RelayCore, homeAsks: Int = 0) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -60,6 +61,7 @@ fun Root(core: RelayCore) {
     val loaded by core.loaded.collectAsStateWithLifecycle()
     val accounts by core.accounts.collectAsStateWithLifecycle()
     val dead by core.dead.collectAsStateWithLifecycle()
+    val update by core.update.collectAsStateWithLifecycle()
     val favourites by core.favourites.collectAsStateWithLifecycle()
     val sort by core.sort.collectAsStateWithLifecycle()
     val reach by core.reach.collectAsStateWithLifecycle()
@@ -80,6 +82,13 @@ fun Root(core: RelayCore) {
     var notice by remember { mutableStateOf("") }
     // Which page Settings opens on: the menu from the gear, a page from the welcome.
     var prefsStart by rememberSaveable { mutableStateOf("menu") }
+    // The notification was tapped: home, with nothing open over it.
+    LaunchedEffect(homeAsks) {
+        if (homeAsks > 0) {
+            over = Over.NONE
+            over2 = Over2.NONE
+        }
+    }
     // Which provider the add-account sheet opens on: the card it came from.
     var addFor by rememberSaveable { mutableStateOf("surfshark") }
     var said by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -190,7 +199,19 @@ fun Root(core: RelayCore) {
     // Usable means something to connect with: an account with servers to race,
     // or a server of its own. Until then the window is the way to get there,
     // not a Connect button that cannot work.
-    val usable = (hasCredentials && serverCount > 0) || tunnel.ready
+    val usable = (hasCredentials && serverCount > 0) || (OWN_SERVER && tunnel.ready)
+    // A way through your own server saved by a build that offered one, or a
+    // relay switched on whose key has since gone.
+    LaunchedEffect(way, tunnel.ready) {
+        if ((!OWN_SERVER && way == Way.SERVER) || (way == Way.SERVER_EXIT && !tunnel.ready)) {
+            core.setWay(Way.PROVIDER)
+        }
+    }
+    val notes by core.notes.collectAsStateWithLifecycle()
+    val notesSeen by core.notesSeen.collectAsStateWithLifecycle()
+    var relaySheet by rememberSaveable { mutableStateOf(false) }
+    // NordVPN's sign-in window: opened from Add account, over everything else.
+    var nordSheet by rememberSaveable { mutableStateOf(false) }
     val gate = when {
         !loaded -> Gate.LOADING
         usable -> Gate.READY
@@ -206,6 +227,8 @@ fun Root(core: RelayCore) {
 
     val (hint, hintBad) = said ?: hintOf(conn, way, seen, seenFailed, loaded, serverCount,
         countries.size, hasCredentials, picked, names, closedMinutes)
+    // Every line the home screen says goes to the bell, as on the desktop.
+    LaunchedEffect(hint, hintBad) { core.note(hint, hintBad) }
 
     androidx.compose.runtime.CompositionLocalProvider(LocalFeel provides feel) {
     Box(Modifier.fillMaxSize()) {
@@ -215,17 +238,22 @@ fun Root(core: RelayCore) {
             Gate.WELCOME -> Welcome(
                 paused = !foreground || over != Over.NONE || over2 != Over2.NONE,
                 onProvider = { provider -> addFor = provider; over2 = Over2.ADD_ACCOUNT },
-                onServer = {
+                onServer = if (!OWN_SERVER) null else ({
                     core.setWay(Way.SERVER)
                     prefsStart = "connection"
                     over = Over.PREFS
-                },
+                }),
             )
             Gate.SETUP -> SetupScreen(
                 setup = setup, run = pinRun,
                 paused = !foreground || over2 != Over2.NONE,
                 onRetry = { scope.launch { core.prepareServers() } },
                 onOtherAccount = { over2 = Over2.ADD_ACCOUNT },
+                // The list is already fetched: pin it again, directly, this once.
+                onDirect = { scope.launch {
+                    core.prepareServers(only = setup.provider.ifEmpty { null }, route = "direct", fetch = false)
+                } },
+                onPinSettings = { prefsStart = "servers"; over = Over.PREFS },
             )
             Gate.READY -> Unit
         }
@@ -236,13 +264,27 @@ fun Root(core: RelayCore) {
                 tunnelReady = tunnel.ready, picked = picked,
                 pickLabel = nameOfPick(picked, names, countries.associate { it.code to it.cities }),
                 countries = countries.size,
+                known = countries.mapTo(HashSet()) { it.code.substringBefore('/').lowercase() },
                 serverCount = serverCount, loaded = loaded, hasCredentials = hasCredentials,
                 deadCount = dead.dead, hint = hint, hintBad = hintBad, feel = feel,
+                relayHost = tunnel.domain, notes = notes, notesSeen = notesSeen,
             ),
             orbPaused = over != Over.NONE || over2 != Over2.NONE || !foreground || showWelcome,
             onLog = { over = Over.LOG },
-            onDrop = { over = Over.DROP },
             onSettings = { prefsStart = "menu"; over = Over.PREFS },
+            // No key yet: ask for one. Otherwise switch, and move a tunnel
+            // that is up onto the new way at once.
+            onRelay = {
+                if (!tunnel.ready) relaySheet = true
+                else {
+                    core.setWay(if (way == Way.SERVER_EXIT) Way.PROVIDER else Way.SERVER_EXIT)
+                    if (conn.mode == Mode.ON) connect(picked)
+                }
+            },
+            onNotesRead = { core.notesRead() },
+            onNotesClear = { core.clearNotes() },
+            update = update,
+            onUpdate = { core.installUpdate() },
             onWay = { core.setWay(it) },
             onPick = { over = Over.PICKER },
             onAct = {
@@ -276,7 +318,7 @@ fun Root(core: RelayCore) {
                 },
                 onSources = { over2 = Over2.SOURCES },
                 onTestAll = { core.quickTest().let { if (!it.ok) Toast.makeText(context, it.text, Toast.LENGTH_SHORT).show() } },
-                onOpen = { if (core.quickDue()) core.quickTest() },
+                onShowAll = { scope.launch { core.setSource("all") } },
             ),
             onClose = { over = Over.NONE },
         )
@@ -296,6 +338,14 @@ fun Root(core: RelayCore) {
             onFeel = { core.setFeel(it) },
         )
 
+        RelayKeySheet(relaySheet, core,
+            onClose = { relaySheet = false },
+            onSaved = { host ->
+                relaySheet = false
+                Toast.makeText(context, "Relay on, through $host", Toast.LENGTH_SHORT).show()
+            },
+            onSetup = { relaySheet = false; prefsStart = "relay"; over = Over.PREFS })
+
         LogSheet(over == Over.LOG, live = conn.mode == Mode.ON, hosts = { core.hosts() },
             onClose = { over = Over.NONE })
 
@@ -313,11 +363,14 @@ fun Root(core: RelayCore) {
             onClose = { over2 = Over2.NONE })
 
         AddAccount(over2 == Over2.ADD_ACCOUNT, provider = addFor,
-            taken = accounts.map { it.provider }.toSet(),
             onClose = { over2 = Over2.NONE },
             addSurfshark = { label, user, pass -> core.addSurfshark(label, user, pass) },
             beginWindscribe = { label, user, pass -> core.beginWindscribe(label, user, pass) },
+            restartWindscribe = { core.restartWindscribe() },
+            cancelWindscribe = { core.cancelWindscribe() },
             finishWindscribe = { token, solution, xs, ys, code -> core.finishWindscribe(token, solution, xs, ys, code) },
+            onNordLogin = { over2 = Over2.NONE; nordSheet = true },
+            counts = accounts.groupingBy { it.provider }.eachCount(),
             onDone = { msg, added ->
                 // A new account is fetched and pinned at once. On a first run
                 // the setup screen shows it; added later from Settings, the
@@ -326,12 +379,31 @@ fun Root(core: RelayCore) {
                 over2 = Over2.NONE
                 scope.launch { core.prepareServers(added) }
             })
+
+        NordLoginWindow(
+            open = nordSheet,
+            begin = { core.beginNord() },
+            exchangeFrom = { core.nordExchange(it) },
+            finish = { login, token -> core.finishNord(login, token) },
+            onClose = { nordSheet = false },
+            onDone = { msg ->
+                // The credential is kept and its servers fetched inside
+                // finishNord; this only says so and lands on Accounts.
+                nordSheet = false
+                notice = msg
+                prefsStart = "accounts"
+                over = Over.PREFS
+            })
     }
     }
 
 
 
     LaunchedEffect(Unit) { scope.launch { core.refreshList() } }
+    // An account swapped for the next one, said as it happens.
+    LaunchedEffect(Unit) {
+        core.events.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
 }
 
 /**
@@ -380,9 +452,23 @@ fun failureSaid(why: String, picked: String, names: Map<String, String>): String
         "whichever answers first."
     why.startsWith("credentials-refused") ->
         "${why.removePrefix("credentials-refused").trimStart(':', ' ').ifEmpty { "Every server turned this account away" }}. " +
-            "So this is the account rather than the servers. Check the service username and " +
-            "password on the provider's manual-setup page — they are not the email you log in " +
-            "with, and they change when you reset them there."
+            "So this is the account rather than the servers. " +
+            if ("Windscribe" in why && "Surfshark" !in why)
+                "Sign in to it again under Settings → Accounts, or add another account."
+            else "Check the service username and password on the provider's manual-setup page " +
+                "— they are not the email you log in with, and they change when you reset them " +
+                "there. Another account added under Settings → Accounts is tried next."
+    // Turned away here while the provider's other exits took the account:
+    // the account is fine, this place is not having it.
+    why.startsWith("place-refused") ->
+        "The ${nameOfPick(picked, names)} servers turned this account away, but the " +
+            "provider's other servers took it, so the account is fine. Pick another place, " +
+            "or try this one again later."
+    // Windscribe's API said why every server refused: a used-up free month,
+    // a lapsed Pro plan, a ban. The sentence is the core's, numbers and all.
+    why.startsWith("windscribe-limit") ->
+        why.removePrefix("windscribe-limit").trimStart(':', ' ')
+            .ifEmpty { "This Windscribe account has used up what it is allowed." }
     why.startsWith("no-servers") -> "No servers for that country."
     why.startsWith("no-credentials") || why.startsWith("no credentials") ->
         "There is no account to sign in with. Add one under Settings → Accounts."

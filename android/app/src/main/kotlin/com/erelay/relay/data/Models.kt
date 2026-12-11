@@ -16,6 +16,14 @@ import org.json.JSONObject
 enum class Mode { OFF, BUSY, ON, FAIL }
 
 /** The way out the strip at the top chooses. */
+/**
+ * Whether this build offers your own server at all - its setup in settings,
+ * the first run's "My own server", and the two ways out that go through it.
+ * Off for now: the code is all here, and turning this on brings it back.
+ * While it is off every connection goes out the provider's way.
+ */
+const val OWN_SERVER = false
+
 enum class Way(val key: String, val label: String) {
     PROVIDER("surfshark", "Provider"),
     SERVER("single", "Your server"),
@@ -61,10 +69,24 @@ data class Setup(
     val step: String = "",
     val provider: String = "",
     val error: String = "",
+    /** Failed: the step it stopped on, "servers" or "pinning". */
+    val failedAt: String = "",
+    /**
+     * Failed because pinning is set to go through the tunnel and no tunnel
+     * is up - not a failure to retry blindly, but a question: pin directly?
+     */
+    val noTunnel: Boolean = false,
 )
 
 /** An address and the country it is in, as whereAmI and seenAs answer. */
 data class Place(val ip: String, val country: String)
+
+/**
+ * A NordVPN sign-in in progress: the page to open in the window, and the
+ * attempt + verifier finishing it needs. The window holds these until it
+ * comes back with an exchange token; this app never sees a password.
+ */
+data class NordLogin(val url: String, val attempt: String, val verifier: String)
 
 /** The tunnel, as the service last published it. */
 data class Conn(
@@ -138,6 +160,16 @@ data class Exit(
     val why: String,
 )
 
+/** One pinned server and the country it is in: a row of the export and multi connection screens. */
+data class PoolServer(val country: String, val countryName: String, val exit: Exit)
+
+/** Multi connection: one server on one port of the phone's own loopback. */
+/** One Multi connection row: its port, its server, and whether it is reached through the relay. */
+data class MultiSlot(val port: Int, val file: String, val relay: Boolean = false)
+
+/** How one Multi connection port stands: `off`, `on` or `failed`, and who is using it. */
+data class MultiLive(val state: String = "off", val clients: Int = 0, val error: String = "")
+
 /** One row of what the log sheet lists: a destination, and who went there. */
 data class HostRow(
     val host: String,
@@ -158,6 +190,10 @@ data class Account(
     val username: String,
     val active: Boolean,
     val signedIn: Boolean,
+    /** Windscribe: "Free · 3.2 of 10 GB used", "Pro", or "" when not known. */
+    val usage: String = "",
+    /** Windscribe: why every server turns it away, when its allowance is spent. */
+    val limit: String = "",
 )
 
 data class ProviderCard(
@@ -169,6 +205,9 @@ data class ProviderCard(
 }
 
 data class Source(val key: String, val name: String, val note: String, val count: Int)
+
+/** One message behind the home screen's bell: what was said, whether it was bad news, and when. */
+data class Note(val text: String, val bad: Boolean, val at: Long)
 
 data class TunnelPlan(
     val domain: String = "",
@@ -530,6 +569,8 @@ fun parseAccounts(array: JSONArray): List<Account> = array.objects().map { a ->
         username = a.optString("username"),
         active = a.optBoolean("active"),
         signedIn = a.optBoolean("signedIn"),
+        usage = a.optString("usage"),
+        limit = a.optString("limit"),
     )
 }
 

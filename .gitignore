@@ -44,6 +44,8 @@ windscribe.md
 # which is already ignored below.
 .windscribe-auth
 .windscribe-auth.*
+.nordvpn-auth
+.nordvpn-auth.*
 # Cloudflare API token and account id, for deploying worker/relay.js.
 cl_api.txt
 
@@ -62,11 +64,18 @@ release-build/
 # installer and the build fetch it rather than the repo carrying it.
 tunnel/gost.exe
 tunnel/gost
+# Relay's own relay client, built from mobile/core/cmd/relay-tunnel.
+tunnel/relay-tunnel.exe
+tunnel/relay-tunnel
 # The same for what brings up the adapter in tunnel mode, and its licence,
 # which the release fetch writes beside it.
 tunnel/sing-box.exe
 tunnel/sing-box
 tunnel/sing-box-LICENSE.txt
+tunnel/xray.exe
+tunnel/patt-xray.exe
+tunnel/xray
+runtime/
 
 # The demo copy's own data folder (python app/main.py --demo).
 .demo/

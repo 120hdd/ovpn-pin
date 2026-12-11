@@ -105,6 +105,13 @@ func NewLANProxy(be LANBackend, password string) *LANProxy {
 	}
 }
 
+// LoopbackOnly makes the proxy answer this machine alone, and nothing on
+// the network: the desktop's relay client (cmd/relay-tunnel), which listens
+// on 127.0.0.1 for Relay's own worker. Call it before Serve.
+func (p *LANProxy) LoopbackOnly() {
+	p.allow = func(ip net.IP) bool { return ip.IsLoopback() }
+}
+
 // Start listens on every address of this device, on TCP port.
 //
 // "tcp4": the tun is IPv4 only, the addresses shown to the user are IPv4,

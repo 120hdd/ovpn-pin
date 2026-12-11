@@ -27,12 +27,14 @@ buttons on it. So the window always says which, every time: -Proxy for one,
 -NoProxy for the other.
 """
 
+import json
 import math
 import os
 import re
 import socket
 import subprocess
 import threading
+import urllib.request
 
 import paths
 import sweep
@@ -175,6 +177,51 @@ def find_port(first=DEFAULT_PORT):
     return None
 
 
+# One name, asked of Cloudflare's resolver with no proxy, to tell whether a
+# lookup can go straight out from this line at all.
+DOH_PROBE = 'https://cloudflare-dns.com/dns-query?name=example.com&type=A'
+
+
+def direct_doh(timeout=10.0, tries=2):
+    """Whether DNS-over-HTTPS answers with no proxy at all.
+
+    Asked twice before the answer is no: on the line this app is for a
+    single attempt can fail where the next one passes, and one failure is
+    not the same as a blocked resolver. A forged answer cannot get here -
+    the certificate is checked - so any A record back means the route works.
+    """
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(
+        DOH_PROBE, headers={'Accept': 'application/dns-json',
+                            'User-Agent': 'ovpn-pin'})
+    for _ in range(max(1, tries)):
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                body = json.loads(response.read().decode('utf-8', 'replace'))
+        except (OSError, ValueError):
+            # URLError, timeouts and TLS failures are all OSErrors.
+            continue
+        if isinstance(body, dict) and any(
+                isinstance(a, dict) and a.get('type') == 1
+                for a in body.get('Answer') or []):
+            return True
+    return False
+
+
+def auto_route(port_hint=DEFAULT_PORT):
+    """('direct', None), ('proxy', port), or (None, None) when neither works.
+
+    Direct first: it needs nothing else running, and a lookup that works
+    without a proxy keeps working when that proxy is closed. Then whatever
+    local proxy (v2rayN, Clash, Nekoray, Hiddify...) really carries one."""
+    if direct_doh():
+        return 'direct', None
+    found = find_port(clean_port(port_hint))
+    if found:
+        return 'proxy', found
+    return None, None
+
+
 def clean_port(value, fallback=DEFAULT_PORT):
     try:
         port = int(str(value).strip())
@@ -274,35 +321,41 @@ class Pin:
                 answer = proxy_answer(sp[1], sp[0])
                 where = f'{sp[0]}:{sp[1]}'
                 if answer == 'none':
-                    said.append({'kind': 'no-proxy',
+                    said.append({'kind': 'no-proxy', 'where': where,
+                                 'answer': answer,
                                  'say': f'Windows is set to the proxy {where}, but '
                                         f'nothing is listening there. Pick Direct, '
                                         f'or start that proxy.'})
                 elif answer == 'auth':
-                    said.append({'kind': 'no-proxy',
+                    said.append({'kind': 'no-proxy', 'where': where,
+                                 'answer': answer,
                                  'say': f'Windows\' proxy {where} asks for a '
                                         f'password, so every lookup through it '
                                         f'is refused. Pick Proxy and give an HTTP '
                                         f'port, or Direct.'})
                 elif answer == 'refused':
-                    said.append({'kind': 'no-proxy',
+                    said.append({'kind': 'no-proxy', 'where': where,
+                                 'answer': answer,
                                  'say': f'Windows\' proxy {where} will not carry '
                                         f'a lookup. Pick Proxy or Direct.'})
             return said
         answer = proxy_answer(port) if route == 'proxy' and not quick else None
         if answer == 'none':
-            said.append({'kind': 'no-proxy',
+            said.append({'kind': 'no-proxy', 'where': f'127.0.0.1:{port}',
+                         'answer': 'none',
                          'say': f'Nothing is listening on 127.0.0.1:{port}. '
                                 f'Start your proxy - v2rayN, Clash, Nekoray, '
                                 f'sing-box, Hiddify - or resolve directly.'})
         elif answer == 'auth':
-            said.append({'kind': 'no-proxy',
+            said.append({'kind': 'no-proxy', 'where': f'127.0.0.1:{port}',
+                         'answer': 'auth',
                          'say': f'127.0.0.1:{port} asks for a password, so '
                                 f'every lookup through it is refused. Use '
                                 f'your proxy\'s HTTP port - often the next '
                                 f'number up - or resolve directly.'})
         elif answer == 'refused':
-            said.append({'kind': 'no-proxy',
+            said.append({'kind': 'no-proxy', 'where': f'127.0.0.1:{port}',
+                         'answer': 'refused',
                          'say': f'127.0.0.1:{port} answers but will not '
                                 f'carry a lookup. Use your proxy\'s HTTP '
                                 f'port, or resolve directly.'})
@@ -357,6 +410,8 @@ class Pin:
             blockers = self.blockers(folder, out, route, port)
             if blockers:
                 return {'ok': False, 'error': blockers[0]['say'],
+                        'kind': blockers[0]['kind'],
+                        'where': blockers[0].get('where', ''),
                         'blockers': blockers}
 
             total = len(sweep.configs_in(folder))

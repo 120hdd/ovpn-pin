@@ -17,8 +17,8 @@ permissions:
 
 env:
   PYTHON_VERSION: '3.12'
-  GOST_VERSION: '3.3.0'
-  GOST_ARCHIVE_SHA256: 'cc8ac946f86994a3aed47ef1f838cfb6b7649d9245c91fcb9899654b33d61170'
+  # relay-tunnel, the relay client, is built from mobile/core with this.
+  GO_VERSION: '1.26.0'
   SINGBOX_VERSION: '1.14.4'
   SINGBOX_ARCHIVE_SHA256: '99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df'
 
@@ -37,25 +37,12 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install --disable-pip-version-check -r requirements-desktop-build.txt
 
-      - name: Fetch the pinned tunnel client
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'gost.zip'
-          $unpacked = Join-Path $env:RUNNER_TEMP 'gost'
-          $url = "https://github.com/go-gost/gost/releases/download/v$env:GOST_VERSION/gost_$env:GOST_VERSION`_windows_amd64.zip"
-          Invoke-WebRequest -UseBasicParsing $url -OutFile $archive
-          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $env:GOST_ARCHIVE_SHA256) {
-            throw "gost checksum mismatch: $actual"
-          }
-          Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
-          $exe = Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter gost.exe | Select-Object -First 1
-          if (-not $exe) { throw 'gost.exe was not present in the verified archive' }
-          Copy-Item -LiteralPath $exe.FullName -Destination tunnel/gost.exe
-
       - name: Fetch the pinned TUN engine
         shell: pwsh
         run: |
+          # tunnel/ has no tracked files since the server installer went
+          # (303dea3), so a fresh checkout does not have the folder.
+          New-Item -ItemType Directory -Force tunnel | Out-Null
           $archive = Join-Path $env:RUNNER_TEMP 'sing-box.zip'
           $unpacked = Join-Path $env:RUNNER_TEMP 'sing-box'
           $url = "https://github.com/SagerNet/sing-box/releases/download/v$env:SINGBOX_VERSION/sing-box-$env:SINGBOX_VERSION-windows-amd64.zip"
@@ -73,6 +60,28 @@ jobs:
           if (-not $license) { throw 'sing-box LICENSE was not present in the verified archive' }
           Copy-Item -LiteralPath $license.FullName -Destination tunnel/sing-box-LICENSE.txt
 
+      # The relay client: Relay's own, built from the Android core, rather
+      # than gost - which Defender quarantines as a trojan.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: mobile/core/go.sum
+
+      - name: Build the relay client
+        shell: pwsh
+        working-directory: mobile/core
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test ./...
+          go build -trimpath -o ../../tunnel/relay-tunnel.exe ./cmd/relay-tunnel
+
+      - name: Fetch the pinned diagnostic Xray sidecar
+        run: python tunnel/install-xray.py
+
+      - name: Fetch the exact PattN Xray engine
+        run: python tunnel/install-patt-xray.py
+
       - name: Test
         shell: pwsh
         run: |
@@ -86,9 +95,17 @@ jobs:
             'app/pin-test.py',
             'app/sweep-test.py',
             'app/tun-test.py',
+            'app/hold-test.py',
+            'app/updates-test.py',
+            'app/phoneexport-test.py',
+            'app/multi-test.py',
             'app/split-test.py',
             'app/connect-test.py',
-            'core/ovpn-proxy-test.py'
+            'app/key-test.py',
+            'app/relay-test.py',
+            'core/ovpn-proxy-test.py',
+            'core/patt-diagnose-test.py',
+            'core/patt-ab-test.py'
           )
           foreach ($test in $tests) {
             python $test
@@ -112,8 +129,13 @@ jobs:
         run: |
           $out = Resolve-Path 'release-build/dist/Relay'
           $required = @(
-            'Relay.exe', 'gost.exe', 'install-server.sh', 'README.md',
+            'Relay.exe', 'README.md', 'relay-tunnel.exe', 'install-server.sh',
             'sing-box.exe', 'sing-box-LICENSE.txt',
+            'ovpn.cmd', 'tunnel/xray.exe', 'tunnel/patt-xray.exe',
+            'core/ovpn-diagnose.py', 'core/patt_ab.py',
+            'docs/patt-diagnostic.md', 'docs/patt-reference-ab.md',
+            'transport-profiles/vanilla.json', 'transport-profiles/patt-current.json',
+            'transport-profiles/patt-reference-current.json',
             'Sweep-OvpnExits.ps1', 'Resolve-OvpnRemote.ps1',
             'servers/lt-vno.prod.surfshark.com_tcp_62.197.149.105.ovpn',
             'servers/tr-ist.ws.tr-022.totallyacdn.com_149.50.208.46.ovpn',
@@ -182,6 +204,7 @@ jobs:
           gh release create "$env:GITHUB_REF_NAME" `
             "$env:RELEASE_ZIP" `
             "${env:RELEASE_ZIP}.sha256" `
+            tunnel/install-server.sh `
             --title "Relay $env:GITHUB_REF_NAME" `
             --generate-notes `
             --notes "Windows x64 portable desktop build. Extract the whole ZIP before running Relay.exe. The bundle includes credential-free starter servers for Surfshark and Windscribe; add your own provider account in the app. Relay stores accounts, settings and server data under %LOCALAPPDATA%\Relay, so it can run from Program Files without Administrator access. Existing data beside the EXE is imported on first run. Accounts and credentials are not included in the download. This executable is not code-signed, so Windows may show a SmartScreen warning. Verify the accompanying SHA-256 file before running it."

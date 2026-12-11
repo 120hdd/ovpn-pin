@@ -181,3 +181,15 @@ func SeenAsLiveJSON(timeoutMs int) string {
 	out, _ := core.SeenAsThrough(w, time.Duration(timeoutMs)*time.Millisecond)
 	return out
 }
+
+// PlaceLiveJSON is where the running tunnel comes out, as a position and a
+// time zone, for geo spoofing: asked through the exit when the service
+// answers, else `country`'s main city. "{}" when neither says anything.
+func PlaceLiveJSON(country string, timeoutMs int) string {
+	p, ok := core.PlaceFor(core.LiveWay(), country, time.Duration(timeoutMs)*time.Millisecond)
+	if !ok {
+		return "{}"
+	}
+	b, _ := json.Marshal(p)
+	return string(b)
+}

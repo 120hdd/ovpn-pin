@@ -53,7 +53,8 @@ class FormatTest {
         assertEquals("France", nameOfPick("fr", names))
         assertEquals("France · Windscribe", nameOfPick("fr:windscribe", names))
         assertEquals("Par, France", nameOfPick("fr/par", names))
-        assertEquals("fr-par.prod.surfshark.com", nameOfPick("file:1.23s-fr-par.prod.surfshark.com.ovpn", names))
+        // One server reads as where it is, not as its config's file name.
+        assertEquals("France", nameOfPick("file:1.23s-fr-par.prod.surfshark.com.ovpn", names))
 
         assertEquals("", countryOfPick("auto"))
         assertEquals("fr", countryOfPick("fr/par:surfshark"))

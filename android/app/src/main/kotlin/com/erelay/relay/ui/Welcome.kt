@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -54,7 +57,8 @@ import com.erelay.relay.ui.theme.restTone
 fun Welcome(
     paused: Boolean,
     onProvider: (String) -> Unit,
-    onServer: () -> Unit,
+    /** Null when this build has no own-server way: the choice is not offered. */
+    onServer: (() -> Unit)?,
 ) {
     Backdrop {
         Column(
@@ -93,16 +97,20 @@ fun Welcome(
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn("Surfshark", { onProvider(Accounts.SURFSHARK) }, Modifier.weight(1f),
-                        strong = true)
+                        strong = true, icon = Glyph.surfshark)
                     Btn("Windscribe", { onProvider(Accounts.WINDSCRIBE) }, Modifier.weight(1f),
-                        strong = true)
+                        strong = true, icon = Glyph.windscribe)
                 }
+                Btn("NordVPN", { onProvider(Accounts.NORDVPN) },
+                    Modifier.fillMaxWidth().padding(top = 8.dp), strong = true, icon = Glyph.nordvpn)
             } }
-            Spacer(Modifier.height(12.dp))
-            Rise(400) {
-                Choice(Glyph.tower, "My own server",
-                    "A server of yours behind Cloudflare. Set its domain and password.",
-                    onClick = onServer)
+            if (onServer != null) {
+                Spacer(Modifier.height(12.dp))
+                Rise(400) {
+                    Choice(Glyph.tower, "My own server",
+                        "A server of yours behind Cloudflare. Set its domain and password.",
+                        onClick = onServer)
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -121,8 +129,15 @@ fun SetupScreen(
     paused: Boolean,
     onRetry: () -> Unit,
     onOtherAccount: () -> Unit,
+    onDirect: () -> Unit = {},
+    onPinSettings: () -> Unit = {},
 ) {
     val provider = providerName(setup.provider.ifEmpty { Accounts.SURFSHARK })
+    val failed = setup.step == "failed"
+    // Which step to mark, and how: red where it broke, amber where it only
+    // waits on an answer.
+    val stopped = if (!failed) "" else setup.failedAt.ifEmpty { "pinning" }
+    val mark = if (setup.noTunnel) StepMark.WARN else StepMark.FAIL
     Backdrop {
         Column(
             Modifier
@@ -147,25 +162,30 @@ fun SetupScreen(
                 style = Type.body, textAlign = TextAlign.Center)
             Spacer(Modifier.height(28.dp))
 
-            val fetched = setup.step == "pinning" || setup.step == "done"
+            val fetched = setup.step == "pinning" || setup.step == "done" || (failed && stopped == "pinning")
             Step("Signed in to $provider", done = true, active = false)
             Step("Getting $provider's server list", done = fetched,
-                active = setup.step == "servers")
+                active = setup.step == "servers", mark = if (stopped == "servers") mark else null)
             Step("Pinning each server to its real address", done = setup.step == "done",
-                active = setup.step == "pinning",
+                active = setup.step == "pinning", mark = if (stopped == "pinning") mark else null,
                 detail = if (setup.step == "pinning" && run.total > 0)
                     "${run.done} of ${run.total} · ${run.reachable} answering" else null,
                 progress = if (setup.step == "pinning" && run.total > 0) run.done.toFloat() / run.total else null)
 
-            if (setup.step == "failed") {
-                Spacer(Modifier.height(16.dp))
-                SaidLine(setup.error, bad = true)
-                Spacer(Modifier.height(16.dp))
-                // The second goes under the first when they do not fit side by side.
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("Try again", onRetry, strong = true, icon = Glyph.refresh)
-                    Btn("Use another account", onOtherAccount)
+            if (failed) {
+                Spacer(Modifier.height(18.dp))
+                if (setup.noTunnel) {
+                    Why(warn = true, cap = "TUNNEL NOT UP",
+                        text = "Pinning is set to look names up through the tunnel, and no tunnel " +
+                            "is up yet. Pin directly instead?",
+                        keep = "Just this once. Your pinning setting stays as it is.")
+                    SetupActs(primary = "Pin directly", onPrimary = onDirect,
+                        links = listOf("Retry the tunnel" to onRetry, "Pinning settings" to onPinSettings))
+                } else {
+                    Why(warn = false, cap = "WHAT WENT WRONG",
+                        text = setup.error.ifEmpty { "Something went wrong." })
+                    SetupActs(primary = "Try again", onPrimary = onRetry,
+                        links = listOf("Use another account" to onOtherAccount))
                 }
             } else {
                 Spacer(Modifier.height(20.dp))
@@ -178,8 +198,56 @@ fun SetupScreen(
     }
 }
 
+private enum class StepMark { FAIL, WARN }
+
+/**
+ * Why setup stopped: a tinted block, its caption in the tone, the reason in
+ * plain words, and - for a question rather than a failure - what answering
+ * it leaves alone. The desktop's `.why`.
+ */
 @Composable
-private fun Step(title: String, done: Boolean, active: Boolean, detail: String? = null, progress: Float? = null) {
+private fun Why(warn: Boolean, cap: String, text: String, keep: String? = null) {
+    val tone = if (warn) Tone.work else Tone.fail
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(tone.copy(alpha = 0.08f))
+            .border(1.dp, tone.copy(alpha = 0.28f), shape)
+            .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(cap, style = Type.cap.copy(color = tone))
+        Spacer(Modifier.height(6.dp))
+        Text(text, style = Type.body.copy(color = Tone.text))
+        if (keep != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(keep, style = Type.small.copy(color = Tone.textMuted))
+        }
+    }
+}
+
+/**
+ * One thing to do, full width, and the quieter ways out under it as plain
+ * words - not two equal buttons fighting over a row.
+ */
+@Composable
+private fun SetupActs(primary: String, onPrimary: () -> Unit, links: List<Pair<String, () -> Unit>>) {
+    Spacer(Modifier.height(16.dp))
+    Btn(primary, onPrimary, Modifier.fillMaxWidth().heightIn(min = 50.dp), strong = true)
+    Spacer(Modifier.height(6.dp))
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+        links.forEach { (label, go) ->
+            Text(label, style = Type.small.copy(color = Tone.textMuted, fontWeight = FontWeight.W600),
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).tap(onClick = go)
+                    .padding(horizontal = 12.dp, vertical = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun Step(title: String, done: Boolean, active: Boolean, detail: String? = null, progress: Float? = null,
+                 mark: StepMark? = null) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
         Box(
             Modifier
@@ -187,13 +255,25 @@ private fun Step(title: String, done: Boolean, active: Boolean, detail: String? 
                 .size(22.dp)
                 .clip(CircleShape)
                 .background(when {
+                    mark == StepMark.FAIL -> Tone.fail.copy(alpha = 0.16f)
+                    mark == StepMark.WARN -> Tone.work.copy(alpha = 0.16f)
                     done -> Tone.ok
                     active -> Tone.ok.copy(alpha = 0.18f)
                     else -> Tone.control
                 })
-                .border(1.dp, if (active) Tone.ok else androidx.compose.ui.graphics.Color.Transparent, CircleShape),
+                .border(1.dp, when {
+                    mark == StepMark.FAIL -> Tone.fail
+                    mark == StepMark.WARN -> Tone.work
+                    active -> Tone.ok
+                    else -> androidx.compose.ui.graphics.Color.Transparent
+                }, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
+            if (mark != null) {
+                Text("!", style = Type.strong.copy(fontSize = 13.sp, fontWeight = FontWeight.W800, lineHeight = 13.sp,
+                    color = if (mark == StepMark.FAIL) Tone.fail else Tone.work))
+                return@Box
+            }
             // The tick pops in with a little overshoot when its step finishes.
             val pop by androidx.compose.animation.core.animateFloatAsState(if (done) 1f else 0f,
                 androidx.compose.animation.core.spring(dampingRatio = 0.45f,

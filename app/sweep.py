@@ -543,6 +543,54 @@ def _ps_string(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def elevated(script, folder, stem):
+    """A script for an elevated PowerShell, and the arguments that run it
+    only if it is still the script that was written.
+
+    Anything this user can write, malware running as this user can rewrite -
+    and a file in .state handed to `powershell -File` behind a UAC prompt is
+    a way to have the prompt approve something else. So the file gets a name
+    nobody can guess in advance, and the elevated side is not told to run
+    it: it is told to read it once, compare its SHA-256 with the hash taken
+    here from the text in memory, delete it, and run exactly the bytes it
+    compared. A file swapped at any point before that read fails the check
+    (exit 87) and nothing runs; one swapped after it is never read again.
+
+    Returns (argv, path): the PowerShell arguments, for -ArgumentList or a
+    direct start, and the file - which the caller removes if the elevated
+    side never ran (a refused prompt).
+    """
+    import base64
+    import hashlib
+    import secrets
+    os.makedirs(folder, exist_ok=True)
+    data = script.encode('utf-8')
+    digest = hashlib.sha256(data).hexdigest().upper()
+    path = os.path.join(folder, f'{stem}-{secrets.token_hex(12)}.ps1')
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                 | getattr(os, 'O_BINARY', 0), 0o600)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(data)
+    boot = (f'$p={_ps_string(path)};'
+            '$b=[IO.File]::ReadAllBytes($p);'
+            'Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue;'
+            '$h=[BitConverter]::ToString([Security.Cryptography.SHA256]::'
+            "Create().ComputeHash($b)).Replace('-','');"
+            f"if($h -ne '{digest}'){{exit 87}};"
+            '&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($b)))')
+    encoded = base64.b64encode(boot.encode('utf-16-le')).decode('ascii')
+    return (['-NoProfile', '-ExecutionPolicy', 'Bypass',
+             '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], path)
+
+
+def discard(path):
+    """Remove a script elevated() wrote, when nothing ran it."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def _win_arg(value):
     """One argument, carrying its own quotes.
 

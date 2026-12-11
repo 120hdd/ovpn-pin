@@ -289,6 +289,34 @@ def _first(dlg):
     return enter, leave
 
 
+def _setup_failed(p):
+    # Drawn through the sheet's own functions, but not setupFail(), which
+    # would also write a setup failure to the person's log.
+    p.do("document.getElementById('setupDlg').showModal()", 1.2)
+    p.do("setupAt('servers','done'); setupAt('pinning','fail');"
+         "document.getElementById('setupWhyCap').textContent='WHAT WENT WRONG';"
+         "document.getElementById('setupError').textContent='Surfshark\\'s server "
+         "list came back, but none of the 1,184 servers could be looked up. The "
+         "line may be blocking DNS over HTTPS.';"
+         "document.getElementById('setupWhyKeep').hidden=true;"
+         "setupEnd('bad')", 0.8)
+
+
+def _setup_proxy(p):
+    p.do("document.getElementById('setupDlg').showModal()", 1.2)
+    p.do("setupAt('servers','done'); setupProxyDown('127.0.0.1:10809')", 0.8)
+
+
+def _setup_unfail(p):
+    p.do("setupWorking(); setupAt('servers','todo'); setupAt('pinning','todo');"
+         "document.getElementById('setupDlg').close()")
+
+
+_RELAY_ON = ("relay.info={hasKey:true,on:true,host:'46.29.34.53',transport:'ss',"
+             "port:8389,keyHead:'relay://eyJ2IjoxLCJob3N0IjoiNDYuMjkuMzQu',"
+             "hasClient:true,carrying:false};relayPaintChip()")
+
+
 def _log(p):
     p.click('#logOpen', 0.6)
 
@@ -378,6 +406,183 @@ def _shut_dropped(p):
     p.do("document.getElementById('dropDlg').close()")
 
 
+def _captcha_2fa(p):
+    """Windscribe's puzzle for an account with two-factor on: the code
+    field above the picture, the piece over the gap.
+
+    The pictures are drawn here rather than fetched - the real ones come
+    from a sign-in, which costs an attempt on somebody's account - at the
+    shape theirs are: a 280-wide background and a piece about a fifth of it.
+    Shown through the page's own wsShowCaptcha, so a dialog that stops
+    matching the app fails here rather than being photographed as it was.
+    """
+    p.do("""(() => {
+      const draw = (w, h, fill) => {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const g = c.getContext('2d');
+        g.fillStyle = fill; g.fillRect(0, 0, w, h);
+        return c.toDataURL('image/png').split(',')[1];
+      };
+      ws.need2fa = true;
+      ws.token = 'ui-layout';
+      wsShowCaptcha({kind: 'slider', background: draw(280, 160, '#3a5f7a'),
+                     slider: draw(56, 56, '#d9c27a'), top: 40});
+    })()""", 1.0)
+
+
+def _shut_captcha_2fa(p):
+    p.do("wsHideCaptcha(); ws.need2fa = false;")
+
+
+def _accounts_plan(p):
+    """The Accounts screen with Windscribe rows that say what they are
+    allowed: a Pro one, a free one partway through its month, and a free one
+    past it, whose second line is the longest thing a row can carry.
+
+    Stubbed rows, painted by the page's own acctPaint: the demo's accounts
+    were never told a plan, and this is about the row, not the roster.
+    """
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("""(() => {
+      const gb = 1024 ** 3;
+      acct.rows = [
+        {id: 'a1', provider: 'surfshark', providerName: 'Surfshark',
+         label: 'Surfshark', username: 'svc-user', active: true,
+         hasPassword: true, signedIn: true, health: null},
+        {id: 'w1', provider: 'windscribe', providerName: 'Windscribe',
+         label: 'Pro account', username: 'someone', active: false,
+         hasPassword: true, signedIn: true, health: null,
+         plan: {premium: true, status: 1}, usage: 'Pro', limit: null},
+        {id: 'w2', provider: 'windscribe', providerName: 'Windscribe',
+         label: 'Free, partway', username: 'free-one', active: false,
+         hasPassword: true, signedIn: true, health: null,
+         plan: {premium: false, status: 1, used: 3.2 * gb, max: 10 * gb},
+         usage: 'Free · 3.2 of 10 GB used', limit: null},
+        {id: 'w3', provider: 'windscribe', providerName: 'Windscribe',
+         label: 'Free, used up', username: 'free-two', active: true,
+         hasPassword: true, signedIn: true,
+         health: {state: 'refused', at: Math.floor(Date.now() / 1000) - 120},
+         plan: {premium: false, status: 2, used: 10 * gb, max: 10 * gb},
+         usage: 'Free · 10 of 10 GB used',
+         limit: 'This Windscribe account has used up its free data for the '
+           + 'month - 10 of 10 GB, so every server turns it away until it '
+           + 'resets on 20 Dec 2026. Use another account, or upgrade it to Pro.'},
+      ];
+      acctPaint();
+      // The rows are on Windscribe's own page, one in from the list.
+      showScreen('windscribe');
+    })()""", 0.8)
+
+
+def _shut_accounts_plan(p):
+    p.do("acctRefresh(); showScreen(null);"
+         "document.getElementById('prefs').close()", 0.4)
+
+
+
+def _accounts_nordvpn(p):
+    """NordVPN's own page with an account on it: the third card, and the
+    one whose servers arrive pinned, so its Pin row is not there. A stubbed
+    row, painted by the page's own acctPaint - a real one costs a sign-in."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("""(() => {
+      acct.rows = [
+        {id: 'n1', provider: 'nordvpn', providerName: 'NordVPN',
+         label: 'someone@example.com', username: 'someone@example.com',
+         active: true, hasPassword: false, signedIn: true, health: null},
+      ];
+      acctPaint();
+      showScreen('nordvpn');
+    })()""", 0.8)
+
+
+def _add_picker(p):
+    """Add account: one row per provider, three of them now."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("showScreen('addprov')", 0.6)
+
+
+def _add_nordvpn(p):
+    """The add sheet for NordVPN: no username or password of ours - the
+    login is NordVPN's own page - so only the name and the one button.
+    Opened in its own call: showModal and a read in one would deadlock."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("acctSetProvider('nordvpn'); acctShowForm(true)", 0.8)
+
+
+def _shut_add_nordvpn(p):
+    p.do("acctShowForm(false); showScreen(null);"
+         "document.getElementById('prefs').close()", 0.4)
+
+def _orb_lost(p):
+    """The GPU going away under a running orb, as a driver reset does: the
+    still image is meant to take the canvas's place, not Chromium's white box.
+    Last in the list, because nothing puts the canvas back."""
+    p.do("""(() => {
+      const c = document.getElementById('orbCanvas');
+      const gl = c && c.getContext('webgl2');
+      const lose = gl && gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+    })()""", 0.8)
+    _out('  orb-lost               ' + str(p.ask(
+        "JSON.stringify({canvas: !!document.getElementById('orbCanvas'),"
+        " gap: !!document.querySelector('#hero .orb-none')})")))
+
+
+# Export and Multi connection with a relay key saved: the route strip and
+# the per-port mark only exist then, and a test copy has no key. The
+# backend's answers are wrapped rather than replaced, so the servers are the
+# real list; the ports are made up from its first three rows.
+_RELAY_STUB = """(() => {
+  const api = window.pywebview.api;
+  window.__relayStub = { exportList: api.exportList, multiList: api.multiList,
+                         multiStatus: api.multiStatus };
+  const relay = { hasKey: true, host: '46.29.34.53', ss: %s, on: true };
+  let slots = null;
+  const fake = (rows) => {
+    if (slots) return slots;
+    const f = rows.slice(0, 3).map((r) => r.file);
+    slots = [
+      { file: f[0], port: 9101, known: true, relay: true, state: 'on',
+        traffic: { downRate: 4200000, upRate: 380000 } },
+      { file: f[1] || f[0], port: 9102, known: true, relay: false, state: 'off' },
+      { file: f[2] || f[0], port: 9103, known: true, relay: true, state: 'failed',
+        error: 'Your relay did not come up: it did not answer on 443.' },
+    ];
+    return slots;
+  };
+  api.exportList = async () => ({ ...(await window.__relayStub.exportList()), relay });
+  api.multiList = async () => {
+    const r = await window.__relayStub.multiList();
+    return { ...r, relay, slots: fake(r.rows || []) };
+  };
+  api.multiStatus = async () => ({ ok: true, slots: slots || [] });
+})()"""
+_RELAY_UNSTUB = ("(() => { const api = window.pywebview.api, o = window.__relayStub;"
+                 " if (o) Object.assign(api, o); delete window.__relayStub; })()")
+
+
+def _relay_screen(slug, ss=True):
+    def enter(p):
+        _prefs(p)
+        p.do(_RELAY_STUB % ('true' if ss else 'false'), 0.2)
+        p.click(f'.menu__row[data-goto="{slug}"]', 1.6)
+        if slug == 'export':
+            # The strip sits under the server list, below the fold.
+            p.do("document.getElementById('xpVia').scrollIntoView({block: 'center'})", 0.4)
+
+    def leave(p):
+        p.do(_RELAY_UNSTUB, 0.1)
+        p.click('#prefsBack', 0.4)
+        _shut_prefs(p)
+    return enter, leave
+
+
 SCENES = [
     ('main', None, None),
     ('main-dead', _dead_mark, _no_dead_mark),
@@ -415,8 +620,45 @@ SCENES = [
      lambda p: p.do("document.getElementById('introDlg').close()")),
     ('welcome', *_first('welcomeDlg')),
     ('setup', *_first('setupDlg')),
+    ('setup-failed', _setup_failed, _setup_unfail),
+    ('setup-proxy', _setup_proxy, _setup_unfail),
+    ('main-relay-on', lambda p: p.do(_RELAY_ON, 0.6), lambda p: p.do('relayRefresh()', 0.4)),
+    ('relay-sheet', lambda p: p.do('relaySheet(true)', 0.8),
+     lambda p: p.do("document.getElementById('relayDlg').close()")),
+    ('main-proxy-ask', lambda p: p.do("proxyAsk(document.getElementById('act'),"
+                                      "'127.0.0.1:10809','Connect',()=>0,()=>0)", 0.6),
+     lambda p: p.do('proxyAskGone()')),
     ('source', _source, _shut_source),
     ('dropped', _dropped, _shut_dropped),
+    ('captcha-2fa', _captcha_2fa, _shut_captcha_2fa),
+    ('accounts-plan', _accounts_plan, _shut_accounts_plan),
+    ('accounts-nordvpn', _accounts_nordvpn, _shut_accounts_plan),
+    ('add-picker', _add_picker, _shut_accounts_plan),
+    ('add-nordvpn', _add_nordvpn, _shut_add_nordvpn),
+    # The last thing in Settings, so below the fold: scrolled to, then
+    # shown asking, as it does when a connection is up.
+    ('prefs-reset', lambda p: (_prefs(p), p.do(
+        "document.getElementById('netReset').scrollIntoView({block: 'center'});"
+        "const b = document.getElementById('netReset'); b.dataset.ask = 'true';"
+        "b.textContent = 'Disconnect and reset';"
+        "said(document.getElementById('netResetSaid'),"
+        "     'Relay is connected. This disconnects it first.', 'work')", 0.5)),
+     lambda p: (p.do("const b = document.getElementById('netReset');"
+                     "delete b.dataset.ask; b.textContent = 'Reset';"
+                     "said(document.getElementById('netResetSaid'), '')"), _shut_prefs(p))),
+    # A relay failure that offers Reset network, and where its button goes.
+    # Windows' toast stubbed: a layout run has no business notifying.
+    ('main-reset-ask', lambda p: p.do(
+        "window.__notify = window.pywebview.api.notify;"
+        "window.pywebview.api.notify = () => null;"
+        "window.onFailed({kind: 'relay-api', detail: 'relay-api: the connection "
+        "to your server was cut during the secure handshake'})", 0.8),
+     lambda p: (p.do("proxyAskGone(); window.pywebview.api.notify = window.__notify"), _idle(p))),
+    ('prefs-reset-called', lambda p: p.do('openReset()', 1.2), _shut_prefs),
+    ('export-relay', *_relay_screen('export')),
+    ('export-relay-ws', *_relay_screen('export', ss=False)),
+    ('multi-relay', *_relay_screen('multi')),
+    ('orb-lost', _orb_lost, None),
 ]
 
 
@@ -534,13 +776,19 @@ def run(window, only=None, verbose=False):
     # The page has to have finished booting, or the first scene measures a
     # window that is still empty and calls it clean.
     time.sleep(2.5)
+    # This copy's window, by caption AND process. The caption alone is also
+    # the caption of a built Relay the person has open, and matching on it
+    # photographed their live window for every scene - with their real
+    # address in it - while the audit measured this one.
+    title = getattr(window, 'title', None) or 'Relay'
     try:
         import ctypes
         import vdesk
         # Not on another desktop: forward there takes the person with it.
         if not vdesk.wanted():
-            handle = ctypes.windll.user32.FindWindowW(None, 'Relay')
-            ctypes.windll.user32.SetForegroundWindow(handle)
+            handle = uishot.find_window(title, os.getpid())
+            if handle:
+                ctypes.windll.user32.SetForegroundWindow(handle)
             time.sleep(0.4)
     except Exception:
         pass
@@ -550,7 +798,7 @@ def run(window, only=None, verbose=False):
         it costs a millisecond and it survives the page being reloaded."""
         p.w.evaluate_js(auditor + ';null')
         got = p.w.evaluate_js('window.__audit({})') or {}
-        got['shot'] = uishot.shot(name, OUT)
+        got['shot'] = uishot.shot(name, OUT, title, os.getpid())
         report[name] = got
         return got
 

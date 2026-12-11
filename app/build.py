@@ -45,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -89,10 +90,12 @@ KEEP = (
     '.state/windscribe.json',      # a session that cost a captcha to get
     '.state/windscribe-meta.json',
     '.state/surfshark-meta.json',
+    '.state/nordvpn-meta.json',
     '.state/reach.json',           # what the last timing run measured
     '.state/owners.tsv',           # fallback only, as with .ovpn-auth below
     '.state/tunnel',               # which CDN addresses answered, and when
     '.windscribe-auth',            # what opens Windscribe's exits
+    '.nordvpn-auth',               # and NordVPN's
     '.ovpn-auth',                  # fallback only - see restore_user_data
     '.state/dropped.json',         # where each set-aside exit came from
     'pinned',                      # what a pin run resolved - minutes of it
@@ -160,6 +163,58 @@ def app_is_running():
         return False
     except OSError:
         return True
+
+
+# What the app starts from its own folder and leaves running on purpose or
+# by accident: the relay's client, and sing-box for the Tunnel adapter.
+HELPERS = ('sing-box.exe', 'relay-tunnel.exe', 'gost.exe')
+
+
+def helpers_in_use():
+    """The helpers in dist/ that something still has open - the same test
+    as app_is_running, file by file."""
+    out = []
+    for name in HELPERS:
+        path = os.path.join(DIST, NAME, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            open(path, 'r+b').close()
+        except OSError:
+            out.append(path)
+    return out
+
+
+def stop_helpers():
+    """Stop what a quit Relay left running from dist/, so the folder can
+    go. Only processes whose program is one of those exact files: never
+    another copy of sing-box elsewhere on the machine. One that will not
+    stop - the Tunnel adapter's, which runs as administrator - stops the
+    build with what to do about it, before anything is deleted."""
+    held = helpers_in_use()
+    if not held:
+        return
+    ps = ('$want = @(' + ','.join("'" + p.replace("'", "''") + "'" for p in held) + ');'
+          'Get-CimInstance Win32_Process | Where-Object { $want -contains $_.ExecutablePath } |'
+          ' ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop;'
+          ' "stopped $($_.Name) $($_.ProcessId)" } catch { "held $($_.Name) $($_.ProcessId)" } }')
+    try:
+        said = subprocess.run(['powershell', '-NoProfile', '-Command', ps],
+                              capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        said = ''
+    for line in said.splitlines():
+        if line.strip():
+            print('left running by Relay: ' + line.strip())
+    for _ in range(20):
+        if not helpers_in_use():
+            return
+        time.sleep(0.25)
+    names = ', '.join(os.path.basename(p) for p in helpers_in_use())
+    raise SystemExit(
+        f'{names} is still running from dist/ and could not be stopped.\n'
+        'If it is the Tunnel adapter it runs as administrator: open Relay,\n'
+        'disconnect, quit it from the tray icon, then build again.')
 
 
 def stash_user_data():
@@ -406,9 +461,10 @@ def write_version_file():
 def audit_public_output(out):
     """Stop before packaging if user data somehow crossed into the build."""
     forbidden = (
-        '.env', '.ovpn-auth', '.windscribe-auth', '.state', 'accounts.json',
-        'settings.json', 'windscribe.json', 'windscribe-meta.json',
-        'surfshark-meta.json', 'owners.tsv', 'reach.json', 'dropped.json',
+        '.env', '.ovpn-auth', '.windscribe-auth', '.nordvpn-auth', '.state',
+        'accounts.json', 'settings.json', 'windscribe.json',
+        'windscribe-meta.json', 'surfshark-meta.json', 'nordvpn-meta.json',
+        'owners.tsv', 'reach.json', 'dropped.json',
         'pinned', 'success', 'dropped', 'windscribe',
     )
     found = []
@@ -438,7 +494,7 @@ def audit_public_output(out):
 DEMO_NAME = 'RelayDemo'
 # Never copied into the demo: anything that is somebody's data rather than
 # part of the program. The demo keeps its own under LocalAppData\RelayDemo.
-DEMO_SKIP = {'.ovpn-auth', '.windscribe-auth', '.env', '.state', 'servers',
+DEMO_SKIP = {'.ovpn-auth', '.windscribe-auth', '.nordvpn-auth', '.env', '.state', 'servers',
              'pinned', 'configs', 'windscribe', 'dropped', 'accounts.json',
              'settings.json'}
 
@@ -505,6 +561,11 @@ def main():
         raise SystemExit(
             'Relay is running, and a build deletes the folder it is running\n'
             'from. Quit it from its tray icon first, then build.')
+    # With the app gone, what it left running: the relay's client held
+    # sing-box.exe open, and rmtree - told to ignore errors - left it and
+    # every file beside it for PyInstaller to fail on.
+    if not PUBLIC_RELEASE:
+        stop_helpers()
 
     # Out of the way before the delete, back in after it. Everything the last
     # build's app was told - the account, the tunnel domain, the session -
@@ -546,12 +607,20 @@ def main():
         '--hidden-import', 'winwindow',
         '--hidden-import', 'oneinstance',
         '--hidden-import', 'windscribe',
+        '--hidden-import', 'nordvpn',
         '--hidden-import', 'engine',
         '--hidden-import', 'countries',
         '--hidden-import', 'paths',
         '--hidden-import', 'sweep',
         '--hidden-import', 'pin',
+        '--hidden-import', 'tunnel',
         '--hidden-import', 'demo',
+        # The kill switch's filters below the firewall, and the About
+        # screen's update check (imported inside the function that asks).
+        '--hidden-import', 'hold',
+        '--hidden-import', 'updates',
+        '--hidden-import', 'phoneexport',
+        '--hidden-import', 'multi',
         # Named like the rest of them. main.py imports it, but every
         # local module here is declared rather than discovered, and one
         # that is not is a build that runs and a window that cannot
@@ -667,6 +736,52 @@ def main():
               'will be greyed out. Put sing-box.exe in tunnel/ and build '
               'again.')
 
+    # The upstream relay's client, and the script that sets up the far end
+    # of it. Beside the exe for the same reason as sing-box: the paths
+    # helpers look in DATA_DIR, which frozen is here and not inside _internal.
+    #
+    # The client is relay-tunnel, built from mobile/core - the Android app's
+    # own WebSocket client - and not gost: Defender quarantines gost.exe as
+    # a trojan, and a zip with it inside is flagged as a whole. Shadowsocks
+    # keys run on the sing-box already copied above.
+    client = os.path.join(ROOT, 'tunnel', 'relay-tunnel.exe')
+    if not os.path.isfile(client) and shutil.which('go'):
+        subprocess.run(['go', 'build', '-trimpath', '-o', client,
+                        './cmd/relay-tunnel'],
+                       cwd=os.path.join(ROOT, 'mobile', 'core'), check=True,
+                       env=dict(os.environ, GOOS='windows', GOARCH='amd64',
+                                CGO_ENABLED='0'))
+    relayed = 0
+    for name in ('relay-tunnel.exe', 'install-server.sh'):
+        src = os.path.join(ROOT, 'tunnel', name)
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(out, name))
+            relayed += 1
+    if relayed == 2:
+        print('relay: relay-tunnel and the server installer copied')
+    else:
+        print('relay: MISSING - the app connects through the provider, but '
+              'a WebSocket relay key has no client to run. Install Go (or '
+              'put relay-tunnel.exe in tunnel/) and install-server.sh in '
+              'tunnel/, and build again.')
+
+    # The Patt diagnostic is a separate CLI with its own Xray binary and
+    # profiles. It cannot change the app's running GOST or proxy settings.
+    diagnostic = os.path.join(out, 'core')
+    os.makedirs(diagnostic, exist_ok=True)
+    for name in ('ovpn-diagnose.py', 'patt_diagnose.py', 'patt_ab.py', 'patt_server.py', 'ovpn-proxy.py'):
+        shutil.copy2(os.path.join(ROOT, 'core', name), os.path.join(diagnostic, name))
+    shutil.copytree(os.path.join(ROOT, 'transport-profiles'),
+                    os.path.join(out, 'transport-profiles'), dirs_exist_ok=True)
+    shutil.copy2(os.path.join(ROOT, 'windows', 'ovpn.cmd'), os.path.join(out, 'ovpn.cmd'))
+    diagnostic_bin = os.path.join(out, 'tunnel')
+    os.makedirs(diagnostic_bin, exist_ok=True)
+    for name in ('xray.exe', 'patt-xray.exe', 'install-xray.py', 'install-patt-xray.py', 'patt-server.sh'):
+        source = os.path.join(ROOT, 'tunnel', name)
+        if not os.path.isfile(source):
+            raise FileNotFoundError(f'Patt diagnostic dependency missing: {source}')
+        shutil.copy2(source, os.path.join(diagnostic_bin, name))
+
     # Who each address is rented from. Already paid for - one HTTP request per
     # hundred addresses, with a deliberate wait between them - and without it
     # the "one per company" groupings come out as zero and the chips are an
@@ -705,6 +820,12 @@ def main():
     if PUBLIC_RELEASE:
         shutil.copy2(os.path.join(HERE, 'README.md'),
                      os.path.join(out, 'README.md'))
+        guide_dir = os.path.join(out, 'docs')
+        os.makedirs(guide_dir, exist_ok=True)
+        shutil.copy2(os.path.join(ROOT, 'docs', 'patt-diagnostic.md'),
+                     os.path.join(guide_dir, 'patt-diagnostic.md'))
+        shutil.copy2(os.path.join(ROOT, 'docs', 'patt-reference-ab.md'),
+                     os.path.join(guide_dir, 'patt-reference-ab.md'))
         audit_public_output(out)
         link = None
     else:

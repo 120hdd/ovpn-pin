@@ -273,19 +273,30 @@ void main() {
 
   float lam  = dot(N, L)*0.5 + 0.5;           /* wrapped: nothing goes black */
   float rim  = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.8);
-  float spec = pow(max(dot(reflect(-L, N), V), 0.0), 30.0);
+  /* Two highlights: a tight wet one that runs along the ridges and a broad
+     soft one under it. One wide lobe read as plastic; the tight one alone
+     read as glitter. Together the body looks like wet jade. */
+  vec3  R    = reflect(-L, N);
+  float spec = pow(max(dot(R, V), 0.0), 34.0);
+  float sheen = pow(max(dot(R, V), 0.0), 9.0);
 
   /* Kept deliberately short of blowing out. The gain used to run to 1.16
      before the rim and the highlight were even added, which washed the crown
      of the body to white and took the palette with it - invisible while the
      fragments were still being composited at partial alpha, obvious the
      moment they were not. */
-  vec3 col = base * (0.44 + 0.56*lam*lam);
-  col += u_rim * rim * 0.42;
-  col += vec3(1.0) * spec * 0.15;
+  /* The floor came down from 0.44 to 0.26 so the folds go properly dark -
+     at 0.44 every crease was lit nearly as well as the crown and the body
+     read flat. The rim came down with it, or the silhouette glowed. */
+  vec3 col = base * (0.26 + 0.74*lam*lam);
+  col += u_rim * rim * 0.30;
+  col += mix(base, vec3(1.0), 0.55) * sheen * 0.10;
+  col += vec3(0.92, 1.0, 0.96) * spec * 0.26;
 
-  /* 8-bit banding is plainly visible across a gradient this smooth */
-  col += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+  /* 8-bit banding shows across a gradient this smooth. The old sin() hash
+     broke it up but read as grain; interleaved gradient noise is an even
+     fixed pattern at half a step, below what the eye picks out. */
+  col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) * 0.5 / 255.0;
 
   /* Fully opaque, always. This is a solid body that overlaps itself, and any
      alpha below 1 here blends its own back faces through its front - which
@@ -319,10 +330,14 @@ void main() {
      noise coordinate before density scales it, so denser cells stream past
      faster at the same nominal speed. */
   const STATES = {
-    off:  { spin: 0.17, wave: 0.32, twist: 0.92, noise: 0.24, density: 2.50 },
-    busy: { spin: 0.52, wave: 1.00, twist: 1.05, noise: 0.28, density: 2.60 },
-    on:   { spin: 0.24, wave: 0.42, twist: 0.62, noise: 0.20, density: 2.45 },
-    fail: { spin: 0.05, wave: 0.10, twist: 0.38, noise: 0.19, density: 2.40 },
+    /* Twist is kept under about 0.6: above it the body folds through
+       itself and the inside of the fold shows as dark cut-out patches. */
+    off:  { spin: 0.17, wave: 0.30, twist: 0.52, noise: 0.22, density: 2.30 },
+    busy: { spin: 0.50, wave: 0.85, twist: 0.60, noise: 0.25, density: 2.40 },
+    /* Connected: more folds, and finer, than it used to have - the
+       reference is a kneaded body, not a smooth pebble - but still slow. */
+    on:   { spin: 0.22, wave: 0.36, twist: 0.48, noise: 0.21, density: 2.45 },
+    fail: { spin: 0.05, wave: 0.10, twist: 0.32, noise: 0.18, density: 2.20 },
   };
 
   const FALLBACK = { a: [0.61, 0.55, 1.0], b: [0.30, 0.89, 0.82], c: [0.28, 0.23, 0.76] };
@@ -417,7 +432,9 @@ void main() {
       }
       gl.useProgram(prog);
 
-      const mesh = icosphere(4);
+      /* Order 5 (10242 vertices): at 4 the lumps were finer than the triangles
+         could follow and the silhouette came out jagged. */
+      const mesh = icosphere(5);
       gl.bindVertexArray(gl.createVertexArray());
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
       gl.bufferData(gl.ARRAY_BUFFER, mesh.pos, gl.STATIC_DRAW);

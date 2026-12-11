@@ -97,6 +97,13 @@ class RelayVpnService : VpnService() {
         // rather than as "wrong question".
         const val EXTRA_WS_USER = "wsUser"
         const val EXTRA_WS_PASSWORD = "wsPassword"
+
+        // NordVPN's, a third account whose proxy answers on 89 rather than 443
+        // - the port the core picks per provider at dial time. Same story as
+        // Windscribe's: an exit asked with another provider's credential is
+        // refused, so a folder with all three needs all three handed over.
+        const val EXTRA_NORD_USER = "nordUser"
+        const val EXTRA_NORD_PASSWORD = "nordPassword"
         const val EXTRA_CONFIG_DIR = "configDir"
         const val EXTRA_COUNTRY = "country"
 
@@ -159,6 +166,14 @@ class RelayVpnService : VpnService() {
 
         /** The measured exit country, two letters, or empty until checked. */
         @Volatile var seenCountry: String = ""
+            private set
+
+        /** Where geo spoof is placing the phone, "City, CC", or empty. */
+        @Volatile var geoPlace: String = ""
+            private set
+
+        /** The exit's time zone (IANA), while geo spoof is placing the phone. */
+        @Volatile var geoZone: String = ""
             private set
 
         /**
@@ -238,6 +253,7 @@ class RelayVpnService : VpnService() {
             if (exitAddress.isNotEmpty()) {
                 seenCountry = intent.getStringExtra(EXTRA_SEEN_COUNTRY).orEmpty()
                 notificationManager().notify(NOTIFICATION, notification(status))
+                followGeo()
             }
             return START_STICKY
         }
@@ -274,6 +290,8 @@ class RelayVpnService : VpnService() {
         val password = intent?.getStringExtra(EXTRA_PASSWORD).orEmpty()
         val wsUser = intent?.getStringExtra(EXTRA_WS_USER).orEmpty()
         val wsPassword = intent?.getStringExtra(EXTRA_WS_PASSWORD).orEmpty()
+        val nordUser = intent?.getStringExtra(EXTRA_NORD_USER).orEmpty()
+        val nordPassword = intent?.getStringExtra(EXTRA_NORD_PASSWORD).orEmpty()
         val configDir = intent?.getStringExtra(EXTRA_CONFIG_DIR).orEmpty()
         val country = intent?.getStringExtra(EXTRA_COUNTRY) ?: "auto"
         val only = intent?.getStringExtra(EXTRA_ONLY).orEmpty()
@@ -287,8 +305,12 @@ class RelayVpnService : VpnService() {
         scope.launch {
             stopTunnel()
             if (provider == "surfshark") {
-                connect(user, password, wsUser, wsPassword, configDir, country, only)
+                connect(user, password, wsUser, wsPassword, nordUser, nordPassword,
+                    configDir, country, only)
             } else {
+                // Server + exit does not yet reach NordVPN exits: its chain is
+                // set on the user's own server, which has no port-89 path. The
+                // provider race above is where NordVPN connects for now.
                 connectServer(provider, domain, tunnelPassword, edges, pin,
                     ServerExit(country, apiPassword, user, password, wsUser, wsPassword))
             }
@@ -364,6 +386,8 @@ class RelayVpnService : VpnService() {
         val entries: String,
         /** The listed apps' uids, comma-joined, when the core is to ask whose a connection is. */
         val uids: String,
+        /** Browsers' uids, comma-joined, whose UDP never goes around the exit. */
+        val guarded: String = "",
     )
 
     /**
@@ -406,13 +430,25 @@ class RelayVpnService : VpnService() {
         // the exit is protected but every other thing the process does - a
         // crash report, an update check - re-enters its own tunnel.
         fun leaveSelfOut() = b.addDisallowedApplication(packageName)
-        fun told(m: SplitMode, uids: String = "") = CoreSplit(m, iran, entries, uids)
+        // WebRTC leak protection: browsers' UDP never goes around the exit,
+        // wherever the split sends the rest of what they do.
+        val guard = prefs.getBoolean("webrtcGuard", false)
+        var guarded = ""
+        fun told(m: SplitMode, uids: String = "") = CoreSplit(m, iran, entries, uids, guarded)
 
         if (mode == SplitMode.OFF) {
             leaveSelfOut()
             return told(SplitMode.OFF)
         }
         val apps = splitApps(prefs.getString("splitApps", "").orEmpty(), iran)
+        // Leak protection. In "except these" every app's UDP stays off the
+        // line: an app whose web traffic leaves from the exit could still
+        // reach a STUN server on an Iranian address straight, and be told
+        // this line's own. (An app listed by name is out of the interface
+        // entirely - somebody sending it around on purpose.) In "only these"
+        // the unlisted apps' TCP goes straight too, so holding their UDP
+        // back would hide nothing; there it is the browsers, as before.
+        if (guard) guarded = if (mode == SplitMode.BYPASS) "*" else browserUids(emptySet())
 
         if (mode == SplitMode.BYPASS) {
             for (pkg in apps.keys) {
@@ -439,7 +475,13 @@ class RelayVpnService : VpnService() {
                 leaveSelfOut()
                 told(SplitMode.ONLY)
             }
-            hasDest && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+            // With protection on, browsers have to be inside to be held back:
+            // left out of an "only these" interface, their UDP would go
+            // straight out where nothing could stop it. So every app comes
+            // in, and the core sends the unlisted ones straight on - minus
+            // the browsers' UDP.
+            (hasDest || (guard && guarded.isNotEmpty())) &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
                 leaveSelfOut()
                 told(SplitMode.ONLY, apps.values.distinct().joinToString(","))
             }
@@ -462,6 +504,61 @@ class RelayVpnService : VpnService() {
                 if (admitted == 0) leaveSelfOut()
                 told(SplitMode.OFF)
             }
+        }
+    }
+
+    /**
+     * Every app that opens web links - the browsers, found by asking rather
+     * than by a list of names, so a new one is covered the day it is
+     * installed. Their uids, comma-joined; never this app.
+     */
+    private fun browserUids(except: Set<String>): String = try {
+        val probe = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        packageManager.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+            .mapNotNull { it.activityInfo?.applicationInfo }
+            .filter { it.packageName != packageName && it.packageName !in except }
+            .map { it.uid }
+            .distinct()
+            .joinToString(",")
+    } catch (e: Exception) {
+        ""
+    }
+
+    private val geo by lazy { GeoMock(applicationContext) }
+    private var geoJob: Job? = null
+
+    /**
+     * Geo spoof: the phone's position to the exit's, asked through the exit
+     * (the core falls back on the country's main city). Again whenever the
+     * window confirms where the tunnel comes out - after a connect, after a
+     * switch to another exit.
+     */
+    private fun followGeo() {
+        geoJob?.cancel()
+        val prefs = getSharedPreferences("relay", MODE_PRIVATE)
+        if (!prefs.getBoolean("geoSpoof", false) || exitAddress.isEmpty()) {
+            geo.stop()
+            geoPlace = ""
+            geoZone = ""
+            return
+        }
+        val country = seenCountry
+        geoJob = scope.launch {
+            val place = try {
+                org.json.JSONObject(Relay.placeLiveJSON(country, 8000L))
+            } catch (e: Exception) {
+                null
+            }
+            if (place == null || !place.has("lat") || exitAddress.isEmpty()) return@launch
+            geo.start(scope, place.getDouble("lat"), place.getDouble("lon"))
+            geoPlace = if (geo.allowed()) listOf(place.optString("city"),
+                place.optString("country").uppercase()).filter { it.isNotEmpty() }.joinToString(", ")
+            else ""
+            // Whether or not the position could be set: the zone is the one
+            // part only the person can change, and Settings says which.
+            geoZone = place.optString("zone")
+            sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName))
         }
     }
 
@@ -534,7 +631,7 @@ class RelayVpnService : VpnService() {
             "${s.uids.split(',').count { it.isNotBlank() }} apps by uid, " +
             "line DNS ${dns.ifEmpty { "unknown" }}")
         return try {
-            c.setSplit(s.mode.key, s.iran, s.entries, s.uids, dns)
+            c.setSplit(s.mode.key, s.iran, s.entries, s.uids, s.guarded, dns)
             true
         } catch (e: Exception) {
             fail("the split tunnel settings were not taken: " + (e.message ?: e.toString()).take(140))
@@ -730,6 +827,7 @@ class RelayVpnService : VpnService() {
 
     private fun connect(
         user: String, password: String, wsUser: String, wsPassword: String,
+        nordUser: String, nordPassword: String,
         configDir: String, country: String, only: String,
     ) {
         try {
@@ -752,6 +850,9 @@ class RelayVpnService : VpnService() {
             // than refusing outright - core.Logins.Keep decides that, and it
             // needs to have been told.
             c.setCredentials("windscribe", wsUser, wsPassword)
+            // NordVPN's too, the third of three. The core dials its proxy on
+            // 89 by provider; here it only needs the credential to ask with.
+            c.setCredentials("nordvpn", nordUser, nordPassword)
             client = c
             live = c
 
@@ -1022,6 +1123,9 @@ class RelayVpnService : VpnService() {
     private fun stopTunnel() {
         watcher?.cancel()
         watcher = null
+        speedJob?.cancel()
+        speedJob = null
+        speedLine = ""
         stalled = false
         // A race in flight - the first one, or one replacing a stalled exit -
         // ends here rather than finishing on its own and opening something
@@ -1032,6 +1136,10 @@ class RelayVpnService : VpnService() {
             Log.w(TAG, "stopping the race", e)
         }
         seenCountry = ""
+        geoJob?.cancel()
+        geo.stop()
+        geoPlace = ""
+        geoZone = ""
         try {
             client?.stopTunnel()
         } catch (e: Exception) {
@@ -1101,8 +1209,53 @@ class RelayVpnService : VpnService() {
             lastProgressAt = now
         }
         Log.i(TAG, text)
+        if (text.startsWith("connected")) startSpeed()
         notificationManager().notify(NOTIFICATION, notification(text))
         sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName))
+    }
+
+    // -- speed in the notification ----------------------------------------------
+    //
+    // Android's own count of this app's bytes, every two seconds. The core
+    // keeps no counter of its own, and does not need one: every socket the
+    // tunnel opens to its exit is this app's, so the app's traffic is the
+    // tunnel's (with the Wi-Fi share and multi connection ports in it too,
+    // which are carried the same way). TLS adds a few percent; nobody reads a
+    // speed to the percent.
+
+    @Volatile private var speedLine = ""
+    private var speedJob: Job? = null
+
+    private fun startSpeed() {
+        if (speedJob?.isActive == true) return
+        val uid = android.os.Process.myUid()
+        speedJob = scope.launch {
+            var rx = android.net.TrafficStats.getUidRxBytes(uid)
+            var tx = android.net.TrafficStats.getUidTxBytes(uid)
+            // UNSUPPORTED (-1) on a phone that does not count per app: no line.
+            if (rx < 0 || tx < 0) return@launch
+            var at = android.os.SystemClock.elapsedRealtime()
+            while (isActive) {
+                delay(2000)
+                val r = android.net.TrafficStats.getUidRxBytes(uid)
+                val t = android.net.TrafficStats.getUidTxBytes(uid)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val secs = ((now - at).coerceAtLeast(1)) / 1000.0
+                val line = "↓ ${rate((r - rx) / secs)}   ↑ ${rate((t - tx) / secs)}"
+                rx = r; tx = t; at = now
+                if (line != speedLine && status.startsWith("connected")) {
+                    speedLine = line
+                    notificationManager().notify(NOTIFICATION, notification(status))
+                }
+            }
+        }
+    }
+
+    /** Bytes a second, said the way a speed is: 0 B/s, 840 KB/s, 4.2 MB/s. */
+    private fun rate(bps: Double): String = when {
+        bps < 1024 -> "${bps.toInt().coerceAtLeast(0)} B/s"
+        bps < 1024 * 1024 -> "${(bps / 1024).toInt()} KB/s"
+        else -> String.format(java.util.Locale.US, "%.1f MB/s", bps / (1024 * 1024))
     }
 
     /**
@@ -1164,6 +1317,7 @@ class RelayVpnService : VpnService() {
         }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_HOME, true)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -1184,6 +1338,10 @@ class RelayVpnService : VpnService() {
             .setContentText(body)
             .setShowWhen(up)
             .setUsesChronometer(up)
+            // The speed beside the app's name in the header, where it does
+            // not push the place off the line under it.
+            .setSubText(if (up && speedLine.isNotEmpty()) speedLine else null)
+            .setOnlyAlertOnce(true)
             .setWhen(if (up) since * 1000 else System.currentTimeMillis())
             .setSmallIcon(R.drawable.ic_relay)
             .setContentIntent(open)

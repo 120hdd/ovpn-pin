@@ -58,7 +58,7 @@ import kotlin.math.abs
 
 private class Slide(val icon: ImageVector?, val tint: Color, val title: String, val say: String)
 
-private val SLIDES = listOf(
+private val SLIDES = listOfNotNull(
     Slide(null, Color(0xFF8C82FF), "Relay",
         "A private way out from a line that forges DNS answers and filters VPNs - one tap " +
             "to connect, and it tells you exactly where your traffic comes out."),
@@ -68,7 +68,7 @@ private val SLIDES = listOf(
     Slide(Glyph.pin, Color(0xFF61EFBF), "Pinned to real addresses",
         "This line's resolver answers with forged addresses. Relay looks every server up " +
             "over DNS-over-HTTPS and keeps the address that is really it."),
-    Slide(Glyph.tower, Color(0xFF3DD4EE), "Or your own server",
+    if (!com.erelay.relay.data.OWN_SERVER) null else Slide(Glyph.tower, Color(0xFF3DD4EE), "Or your own server",
         "Have a server of your own behind Cloudflare? Relay speaks its tunnel directly - " +
             "quicker and steadier, with uploads that do not stall."),
     Slide(Glyph.sparkle, Color(0xFFFF8FB8), "One tap, anywhere",

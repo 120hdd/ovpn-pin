@@ -32,7 +32,11 @@ import (
 const (
 	windscribeHost = "api.windscribe.com"
 	windscribeAPI  = "https://api.windscribe.com/"
-	serverListURL  = "https://assets.windscribe.com/serverlist/firefox/1/1"
+	// The number after the platform is whether the asker is Pro, and the two
+	// lists share no host: 61 free, 358 Pro, none in common (2026-12-05). A
+	// free account given the Pro list dials machines that answer it 407 -
+	// "no proxy for this account" on every exit. wsnet builds the same path.
+	serverListURL = "https://assets.windscribe.com/serverlist/firefox/%d/1"
 
 	// Two constants the extension carries. They are not secrets - they are in
 	// a file anybody can read - and they are what the API checks a client by.
@@ -48,9 +52,33 @@ const (
 	windscribeAgent  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
 		"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+	// Their own client's meanings (Desktop-App, sessionstatus.cpp).
+	sessionInvalid  = 701
+	badLogin        = 702
 	rateLimited     = 707
 	captchaRequired = 708
+	Need2FA         = 1340 // two-factor is on and no code was sent
+	Bad2FA          = 1341 // a code was sent and it was not the current one
+
+	// /Session's `status`: 1 in good standing, 2 out of data (free) or
+	// expired (Pro), 3 banned. The proxy refuses 2 and 3 with the same 407
+	// a wrong password gets, so only the API can say which.
+	StatusOK     = 1
+	StatusOut    = 2
+	StatusBanned = 3
 )
+
+// saidFor is what to tell a person about the codes that have something to
+// do about them. Their own wording is written for their own app's screens.
+var saidFor = map[int]string{
+	badLogin: "Windscribe did not accept that username and password.",
+	Need2FA: "This account has two-factor sign-in on. Enter the code from " +
+		"your authenticator app to finish.",
+	Bad2FA: "Windscribe did not accept that two-factor code. Codes change " +
+		"every 30 seconds - enter the one showing now.",
+	sessionInvalid: "The saved Windscribe sign-in is no longer valid - it was " +
+		"signed out on their side. Sign in again.",
+}
 
 // ApiError is Windscribe saying no, with the code it said it by.
 type ApiError struct {
@@ -124,6 +152,11 @@ func ask(ctx context.Context, path string, query map[string]string,
 		description, _ := out["errorDescription"].(string)
 		if message == "" {
 			message = fmt.Sprintf("Windscribe refused this (%d)", code)
+		}
+		if said, ok := saidFor[code]; ok {
+			message = said
+		} else if code == 703 || code == 706 {
+			message = "Windscribe has disabled this account: " + message
 		}
 		return nil, &ApiError{Message: message, Code: code, Description: description}
 	}
@@ -205,11 +238,155 @@ func BeginLogin(ctx context.Context, username, password string, timeout time.Dur
 	}, nil
 }
 
+// emailHint is added to a "wrong username or password" for a login typed
+// as an address. Windscribe's desktop app and extension refuse an address
+// before asking; its Android app sends one. Whether the API takes it is not
+// known here, so nothing is refused for it - but when it is turned away,
+// the username is the first thing worth trying.
+const emailHint = " That was an email address - try your Windscribe " +
+	"username instead; it is at the top of your account page on windscribe.com."
+
 // Session is what a login is worth keeping: the long-lived half.
 type Session struct {
 	Hash     string
 	Username string
 	Premium  bool
+	Plan     Plan
+}
+
+// Plan is what Windscribe says an account is allowed: free or Pro, and for a
+// free one how much of the month is gone. Bytes; Max -1 is unlimited.
+type Plan struct {
+	Premium bool   `json:"premium"`
+	Status  int    `json:"status"`
+	Used    int64  `json:"used"`
+	Max     int64  `json:"max"`
+	Reset   string `json:"reset"`
+	Expires string `json:"expires"`
+	At      int64  `json:"at"`
+}
+
+func planOf(data map[string]any) Plan {
+	num := func(key string, fallback float64) float64 {
+		switch v := data[key].(type) {
+		case float64:
+			return v
+		case string:
+			if n, err := strconv.ParseFloat(v, 64); err == nil {
+				return n
+			}
+		}
+		return fallback
+	}
+	status := int(num("status", StatusOK))
+	if status == 0 {
+		status = StatusOK
+	}
+	return Plan{
+		Premium: num("is_premium", 0) == 1,
+		Status:  status,
+		Used:    int64(num("traffic_used", 0)),
+		Max:     int64(num("traffic_max", -1)),
+		Reset:   str(data, "last_reset"),
+		Expires: str(data, "premium_expiry_date"),
+		At:      time.Now().Unix(),
+	}
+}
+
+// AccountStatus asks what this session's account is allowed right now. One
+// GET, no puzzle - the call their own client makes on a timer, and the only
+// way to tell a used-up month from the other reasons for a 407.
+func AccountStatus(ctx context.Context, session string, timeout time.Duration) (Plan, error) {
+	body, err := ask(ctx, "Session",
+		map[string]string{"session_auth_hash": session}, nil, timeout)
+	if err != nil {
+		return Plan{}, err
+	}
+	data := dataOf(body)
+	if len(data) == 0 {
+		return Plan{}, &ApiError{Message: "Windscribe said nothing about this account."}
+	}
+	return planOf(data), nil
+}
+
+func gbOf(n int64) string {
+	gb := float64(n) / (1 << 30)
+	if gb >= 10 {
+		return strconv.FormatFloat(gb, 'f', 0, 64)
+	}
+	return strings.TrimSuffix(strings.TrimRight(strconv.FormatFloat(gb, 'f', 1, 64), "0"), ".")
+}
+
+// ResetDay is when a free allowance comes back - a month after the last
+// reset, the last day of the month when that one is shorter - or the zero
+// time when the date is missing.
+func (p Plan) ResetDay() time.Time {
+	last, err := time.Parse("2006-01-02", p.Reset)
+	if err != nil {
+		return time.Time{}
+	}
+	y, m := last.Year(), last.Month()+1
+	if m > 12 {
+		y, m = y+1, 1
+	}
+	end := time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	d := last.Day()
+	if d > end {
+		d = end
+	}
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// Usage is the allowance as a phrase: "Free · 3.2 of 10 GB used", "Pro".
+func (p Plan) Usage() string {
+	if p.Premium {
+		return "Pro"
+	}
+	if p.Max <= 0 {
+		return "Free"
+	}
+	return "Free · " + gbOf(p.Used) + " of " + gbOf(p.Max) + " GB used"
+}
+
+// Limit is a sentence when the account is past what it is allowed, else "".
+func (p Plan) Limit() string {
+	switch {
+	case p.Status == StatusBanned:
+		return "Windscribe has disabled this account, so every server turns " +
+			"it away. Their support can say why."
+	case p.Status != StatusOut:
+		return ""
+	case p.Premium:
+		when := ""
+		if p.Expires != "" {
+			when = " (it ended " + p.Expires + ")"
+		}
+		return "This Windscribe Pro plan has run out" + when + ", so every " +
+			"server turns it away. Renew it, or use another account."
+	}
+	used := ""
+	if p.Max > 0 {
+		used = " - " + gbOf(p.Used) + " of " + gbOf(p.Max) + " GB"
+	}
+	back := ""
+	if day := p.ResetDay(); !day.IsZero() {
+		back = " on " + day.Format("2 Jan 2006")
+	}
+	return "This Windscribe account has used up its free data for the month" +
+		used + ", so every server turns it away until it resets" + back +
+		". Use another account, or upgrade it to Pro."
+}
+
+// LimitUntil is when a kept Limit stops being true on its own: the reset day
+// for a used-up free month, 0 for what lasts until somebody acts.
+func (p Plan) LimitUntil() int64 {
+	if p.Status == StatusOut && !p.Premium {
+		if day := p.ResetDay(); !day.IsZero() {
+			return day.Unix()
+		}
+		return p.At + 24*3600
+	}
+	return 0
 }
 
 // FinishLogin is the login itself, with the solved puzzle attached.
@@ -229,7 +406,13 @@ func FinishLogin(
 		"session_type_id":  sessionTypeExtension,
 		"secure_token":     token,
 		"secure_token_sig": hex.EncodeToString(sig[:]),
-		"captcha_solution": solution,
+	}
+	// No puzzle asked, no puzzle fields - left out, the way the extension
+	// leaves them out. An empty captcha_solution is not "no answer" to the
+	// API: it is answered 502, "1 arguments had validation errors", which
+	// was the whole of the sign-in failing for accounts given no puzzle.
+	if solution != "" {
+		payload["captcha_solution"] = solution
 		// One object with two integer arrays, not a set of flattened
 		// captcha_trail[x][0] form fields - that is the desktop client's
 		// shape, and it belongs to the desktop's form encoding rather than to
@@ -237,9 +420,9 @@ func FinishLogin(
 		//
 		// This is the half of the puzzle actually about being human: where
 		// the piece stopped is easy, how a hand got there is not.
-		"captcha_trail": map[string][]int{
+		payload["captcha_trail"] = map[string][]int{
 			"x": ints(trailX), "y": ints(trailY),
-		},
+		}
 	}
 	if code2fa != "" {
 		payload["2fa_code"] = code2fa
@@ -247,6 +430,10 @@ func FinishLogin(
 
 	body, err := ask(ctx, "Session", nil, payload, timeout)
 	if err != nil {
+		var api *ApiError
+		if errors.As(err, &api) && api.Code == badLogin && strings.Contains(username, "@") {
+			api.Message += emailHint
+		}
 		return Session{}, err
 	}
 	data := dataOf(body)
@@ -259,11 +446,8 @@ func FinishLogin(
 	if name == "" {
 		name = username
 	}
-	premium := false
-	if n, ok := data["is_premium"].(float64); ok {
-		premium = n != 0
-	}
-	return Session{Hash: hash, Username: name, Premium: premium}, nil
+	plan := planOf(data)
+	return Session{Hash: hash, Username: name, Premium: plan.Premium, Plan: plan}, nil
 }
 
 func ints(v []int) []int {
@@ -377,8 +561,16 @@ func cityCodes(pairs [][2]string) map[[2]string]string {
 // The list carries hostnames and no addresses, which is exactly the shape
 // this repo is built for: resolving them honestly and pinning the result is
 // machinery that already exists.
-func WindscribeServers(ctx context.Context, timeout time.Duration) ([]WindscribeServer, error) {
-	status, body, err := Fetch(ctx, "assets.windscribe.com", serverListURL, "GET",
+//
+// premium picks the list, and it is not a filter over one list: see
+// serverListURL. In the free one only the groups marked pro=0 have hosts.
+func WindscribeServers(ctx context.Context, timeout time.Duration, premium bool) ([]WindscribeServer, error) {
+	pro := 0
+	if premium {
+		pro = 1
+	}
+	status, body, err := Fetch(ctx, "assets.windscribe.com",
+		fmt.Sprintf(serverListURL, pro), "GET",
 		map[string]string{"Accept": "application/json"}, nil, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("could not fetch the Windscribe server list: %w", err)
@@ -397,6 +589,7 @@ func WindscribeServers(ctx context.Context, timeout time.Duration) ([]Windscribe
 			Groups      []struct {
 				City      string `json:"city"`
 				Nick      string `json:"nick"`
+				Pro       int    `json:"pro"`
 				Health    *int   `json:"health"`
 				LinkSpeed any    `json:"link_speed"`
 				Hosts     []struct {
@@ -423,6 +616,11 @@ func WindscribeServers(ctx context.Context, timeout time.Duration) ([]Windscribe
 			continue
 		}
 		for g := range country.Groups {
+			// A free account is let into pro=0 groups only; the free list
+			// leaves the others' hosts out already, and this says so.
+			if !premium && country.Groups[g].Pro == 1 {
+				continue
+			}
 			city := country.Groups[g].City
 			if city == "" {
 				city = country.Groups[g].Nick
@@ -453,12 +651,10 @@ func WindscribeServers(ctx context.Context, timeout time.Duration) ([]Windscribe
 				Hostname: host.Hostname, Nick: group.Nick, Load: group.Health,
 				Gbps: gbps,
 				P2P:  country.P2P != 0,
-				// The country's flag and not the group's. Every group in the
-				// list carries pro=1, including the ones in the thirteen
-				// countries a free account can reach, so reading the group
-				// would mark the whole fleet premium and leave free_only with
-				// nothing at all.
-				Premium: country.PremiumOnly != 0,
+				// Off the free list nothing is premium. On the Pro list every
+				// group says pro=1 - it is the Pro list - so the country's
+				// flag is the only hint left of where a free one goes too.
+				Premium: premium && country.PremiumOnly != 0,
 			})
 		}
 	}
@@ -476,25 +672,81 @@ proto tcp
 remote %s 443
 `
 
+// The two lists, as the record of which one is on disk names them.
+const (
+	TierFree = "free"
+	TierPro  = "pro"
+)
+
+func windscribeFleetPath() string { return filepath.Join(StateDir(), "windscribe-fleet.json") }
+
+// FleetTier is which list the configs on disk came from. Pro when nothing
+// was recorded, because before there was a record every fetch was of the Pro
+// list - a free account on an older install is holding Pro exits.
+func FleetTier() string {
+	var got struct {
+		Tier string `json:"tier"`
+	}
+	if b, err := os.ReadFile(windscribeFleetPath()); err == nil &&
+		json.Unmarshal(b, &got) == nil && got.Tier == TierFree {
+		return TierFree
+	}
+	return TierPro
+}
+
+// pruneWindscribe takes away the Windscribe exits whose stem is not in keep,
+// from these folders only and never anybody else's files - Surfshark's share
+// the pinned folder.
+func pruneWindscribe(keep map[string]WsNote, folders ...string) int {
+	gone := 0
+	for _, folder := range folders {
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if !strings.HasSuffix(name, ".ovpn") || !IsWindscribe(name) {
+				continue
+			}
+			if _, kept := keep[ConfigStem(name)]; kept {
+				continue
+			}
+			if os.Remove(filepath.Join(folder, name)) == nil {
+				gone++
+			}
+		}
+	}
+	return gone
+}
+
 // WriteWindscribeConfigs turns the published list into unpinned configs.
+//
+// freeOnly asks for the free list rather than the Pro one: the account's own
+// list, which the phone knows from what Windscribe said at sign-in. When the
+// list is not the one already on disk, the other list's exits are taken out
+// of dest and of the pinned folder, because every one of them turns this
+// account away.
 func WriteWindscribeConfigs(
 	ctx context.Context, dest string, freeOnly bool, timeout time.Duration,
-) (folder string, written, countries, total int, err error) {
+) (folder string, written, countries, total, pruned int, err error) {
 
-	servers, err := WindscribeServers(ctx, timeout)
+	servers, err := WindscribeServers(ctx, timeout, !freeOnly)
 	if err != nil {
-		return "", 0, 0, 0, err
+		return "", 0, 0, 0, 0, err
 	}
 	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return "", 0, 0, 0, err
+		return "", 0, 0, 0, 0, err
 	}
+	tier := TierPro
+	if freeOnly {
+		tier = TierFree
+	}
+	was := FleetTier()
 
 	notes := map[string]WsNote{}
 	seen := map[string]bool{}
 	for _, s := range servers {
-		if freeOnly && s.Premium {
-			continue
-		}
 		total++
 		seen[s.Country] = true
 
@@ -519,5 +771,10 @@ func WriteWindscribeConfigs(
 	}
 
 	_ = writeJSON(WindscribeMetaPath(), notes)
-	return dest, written, len(seen), total, nil
+	if tier != was {
+		pruned = pruneWindscribe(notes, dest, PinnedDir())
+	}
+	_ = writeJSON(windscribeFleetPath(), map[string]any{
+		"tier": tier, "at": time.Now().Unix()})
+	return dest, written, len(seen), total, pruned, nil
 }

@@ -62,6 +62,12 @@ type Split struct {
 	names map[string]struct{}
 	nets  []span
 	uids  map[int]struct{}
+	// Apps whose UDP is never let out around the exit (Settings, WebRTC
+	// leak protection): browsers, whose STUN would otherwise answer with
+	// this line's address from wherever the split sends them straight.
+	guard map[int]struct{}
+	// guardAll: every app's straight-out UDP is held back, not only guard's.
+	guardAll bool
 
 	// The resolver of the line underneath, for names that go straight out.
 	// Asked directly rather than through the exit, because a name that is
@@ -202,6 +208,49 @@ func (s *Split) AddrListed(ip netip.Addr) bool {
 	// that can hold v, since the ranges are sorted and do not overlap.
 	i := sort.Search(len(s.nets), func(i int) bool { return s.nets[i].lo > v })
 	return i > 0 && s.nets[i-1].hi >= v
+}
+
+// Guard sets the apps whose straight-out UDP is dropped. Called once, right
+// after NewSplit and before the Split is handed to a tunnel.
+func (s *Split) Guard(uids []int) {
+	if s == nil {
+		return
+	}
+	s.guard = map[int]struct{}{}
+	for _, u := range uids {
+		if u >= 0 {
+			s.guard[u] = struct{}{}
+		}
+	}
+}
+
+// GuardAll holds back every app's straight-out UDP - leak protection in
+// "except these", where an app whose web traffic leaves from the exit could
+// otherwise still reach a STUN server on a listed (Iranian) address and be
+// told this line's own address.
+func (s *Split) GuardAll() {
+	if s != nil {
+		s.guardAll = true
+	}
+}
+
+// GuardsAll is whether every app is held back, so no owner need be asked.
+func (s *Split) GuardsAll() bool { return s != nil && s.guardAll }
+
+// Guards is whether any app's UDP is held back - so an owner is asked only
+// when the answer can change something.
+func (s *Split) Guards() bool { return s != nil && (s.guardAll || len(s.guard) > 0) }
+
+// Guarded is whether this app's UDP may not go around the exit.
+func (s *Split) Guarded(uid int) bool {
+	if s != nil && s.guardAll {
+		return true
+	}
+	if s == nil || uid < 0 {
+		return false
+	}
+	_, ok := s.guard[uid]
+	return ok
 }
 
 // UidListed is whether an app is listed (in "only", the one place apps are).

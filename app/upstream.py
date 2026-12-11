@@ -22,6 +22,30 @@ _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 _choice = {'route': 'system', 'port': None}
 
+# This app's own proxy, while it is connected: a callable that answers the
+# local port the worker listens on, or None. Set by main.py.
+_relay = {'port_of': None}
+
+
+def relay_through(port_of):
+    """While Relay is connected, its own requests go through itself first.
+
+    Not left to the system proxy. That one points at Relay only in proxy
+    mode; connected as a tunnel it is not set, and a sign-in went straight
+    out onto the line - which answered api.nordvpn.com with
+    WRONG_VERSION_NUMBER, something in the middle speaking for it. The
+    worker listens on its port in every mode, and lets the loopback in
+    without the share password, so asking it directly works whichever way
+    Relay is connected."""
+    _relay['port_of'] = port_of
+
+
+def _relay_port():
+    try:
+        return _relay['port_of']() if _relay['port_of'] else None
+    except Exception:
+        return None
+
 
 def choose(route, port=None):
     """What Settings says, kept for the next request."""
@@ -45,14 +69,27 @@ def openers():
     system = [('via the system proxy', urllib.request.urlopen)] \
         if found else []
     direct = [('direct', _DIRECT.open)]
+
+    def same_as(port):
+        return any(str(v).rstrip('/').endswith(f':{port}')
+                   for v in found.values())
+
+    # Relay itself, first, whenever it is connected - see relay_through.
+    relay = []
+    port = _relay_port()
+    if port:
+        relay = [(f'through Relay (127.0.0.1:{port})', _through(port))]
+        # The same proxy twice is the same failure twice.
+        if same_as(port):
+            system = []
+
     chosen = []
-    if _choice['route'] == 'proxy' and _choice['port']:
+    if _choice['route'] == 'proxy' and _choice['port'] \
+            and _choice['port'] != port:
         chosen = [(f"via 127.0.0.1:{_choice['port']}",
                    _through(_choice['port']))]
-        # The same proxy twice is the same failure twice.
-        if any(str(v).rstrip('/').endswith(f":{_choice['port']}")
-               for v in found.values()):
+        if same_as(_choice['port']):
             system = []
     elif _choice['route'] == 'direct':
-        return direct + system
-    return chosen + system + direct
+        return relay + direct + system
+    return relay + chosen + system + direct

@@ -46,13 +46,18 @@ func SurfsharkServersJSON(timeoutMs int) (out string) {
 }
 
 // WindscribeServersJSON does the same for Windscribe, into its own inbox.
+//
+// freeOnly is the account's list: true for a free account, which is given
+// Windscribe's free fleet - a different set of machines from the Pro one,
+// none of which take a free account. Moving between them takes the other
+// list's exits away, pinned copies included; Pruned says how many.
 func WindscribeServersJSON(freeOnly bool, timeoutMs int) (out string) {
 	defer said(&out)
 
 	ctx, cancel := context.WithTimeout(context.Background(), ms(timeoutMs))
 	defer cancel()
 
-	folder, written, countries, total, err := core.WriteWindscribeConfigs(
+	folder, written, countries, total, pruned, err := core.WriteWindscribeConfigs(
 		ctx, core.WindscribeDir(), freeOnly, ms(timeoutMs))
 	if err != nil {
 		return refused(err.Error())
@@ -63,7 +68,54 @@ func WindscribeServersJSON(freeOnly bool, timeoutMs int) (out string) {
 		Written   int    `json:"written"`
 		Countries int    `json:"countries"`
 		Total     int    `json:"total"`
-	}{true, folder, written, countries, total})
+		Pruned    int    `json:"pruned"`
+		Tier      string `json:"tier"`
+	}{true, folder, written, countries, total, pruned, core.FleetTier()})
+}
+
+// WindscribeFleetTier is which list the Windscribe configs on disk came
+// from: "free" or "pro".
+func WindscribeFleetTier() string { return core.FleetTier() }
+
+// planJSON is a plan in the shape the phone keeps on the account: the
+// numbers, and the two sentences already worded so that the phone and the
+// desktop say one thing. LimitUntil is when a kept limit stops being true
+// on its own (0: until somebody acts).
+type planJSON struct {
+	Premium    bool   `json:"premium"`
+	Status     int    `json:"status"`
+	Used       int64  `json:"used"`
+	Max        int64  `json:"max"`
+	Reset      string `json:"reset"`
+	Expires    string `json:"expires"`
+	At         int64  `json:"at"`
+	Usage      string `json:"usage"`
+	Limit      string `json:"limit"`
+	LimitUntil int64  `json:"limitUntil"`
+}
+
+func planOut(p core.Plan) planJSON {
+	return planJSON{p.Premium, p.Status, p.Used, p.Max, p.Reset, p.Expires,
+		p.At, p.Usage(), p.Limit(), p.LimitUntil()}
+}
+
+// WindscribeStatusJSON asks what a session's account is allowed right now:
+// free or Pro, how much of a free month is gone, and whether it is past its
+// allowance - which every exit answers with the same 407 as a bad password.
+func WindscribeStatusJSON(session string, timeoutMs int) (out string) {
+	defer said(&out)
+
+	ctx, cancel := context.WithTimeout(context.Background(), ms(timeoutMs))
+	defer cancel()
+
+	plan, err := core.AccountStatus(ctx, session, ms(timeoutMs))
+	if err != nil {
+		return apiRefusal(err)
+	}
+	return encode(struct {
+		OK   bool     `json:"ok"`
+		Plan planJSON `json:"plan"`
+	}{true, planOut(plan)})
 }
 
 // WindscribeBeginJSON asks for a login token and whatever puzzle comes with
@@ -105,11 +157,12 @@ func WindscribeFinishJSON(
 		return apiRefusal(err)
 	}
 	return encode(struct {
-		OK       bool   `json:"ok"`
-		Session  string `json:"session"`
-		Username string `json:"username"`
-		Premium  bool   `json:"premium"`
-	}{true, session.Hash, session.Username, session.Premium})
+		OK       bool     `json:"ok"`
+		Session  string   `json:"session"`
+		Username string   `json:"username"`
+		Premium  bool     `json:"premium"`
+		Plan     planJSON `json:"plan"`
+	}{true, session.Hash, session.Username, session.Premium, planOut(session.Plan)})
 }
 
 // WindscribeCredentialsJSON turns a session into the credential the proxy
@@ -134,8 +187,8 @@ func WindscribeCredentialsJSON(session string, timeoutMs int) (out string) {
 }
 
 // apiRefusal keeps the provider's own code, which the page reads: 707 is a
-// rate limit worth waiting out and 708 is a puzzle that has to be solved
-// again, and neither is a wrong password.
+// rate limit worth waiting out, 708 is a puzzle that has to be solved again,
+// and 1340/1341 ask for a two-factor code - none of them a wrong password.
 func apiRefusal(err error) string {
 	var api *core.ApiError
 	if errors.As(err, &api) {

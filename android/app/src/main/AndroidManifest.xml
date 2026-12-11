@@ -17,6 +17,18 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!--
+        Geo spoof: while connected, the phone's position becomes the exit's.
+        Only takes effect once Relay is picked in Developer options as the
+        mock location app (GeoMock.kt); until then it grants nothing.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_MOCK_LOCATION"
+        tools:ignore="MockLocation,ProtectedPermissions" />
+
+    <!-- The home screen's Update button hands the downloaded release to
+         Android's installer (Updates.kt). Android asks the person once. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- OpenGL ES 3.0 for the orb. Every phone this app runs on has it. -->
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 
@@ -43,6 +55,29 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
         </activity>
+
+        <!-- Multi connection: holds the process up while its ports are open.
+             The ports are the core's; this only keeps them from being killed. -->
+        <service
+            android:name=".PortsService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="local proxy ports for other apps on this device" />
+        </service>
+
+        <!-- Hands an exported profile to another app through the share
+             sheet. Only the cache's exports/ folder (res/xml/file_paths). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- The quick-settings tile: one press to connect, one to stop. -->
         <service

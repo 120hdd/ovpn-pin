@@ -95,6 +95,16 @@ func SeenAsJSON(addr, name, user, password string, timeout time.Duration) string
 	return out
 }
 
+// SeenAsForJSON is SeenAsJSON for a named provider, so the proxy is dialled on
+// the port that provider answers on - 89 for NordVPN, 443 for the others. The
+// default port would make a NordVPN exit's check knock on a door it never opens.
+func SeenAsForJSON(provider, addr, name, user, password string, timeout time.Duration) string {
+	e := NewExit(addr, name, user, password)
+	e.Port = ProxyPortFor(provider)
+	out, _ := SeenAsThrough(e, timeout)
+	return out
+}
+
 // SeenAsThrough is SeenAsJSON for any way out, which is what the server modes
 // need: the question is the same one, and only the thing carrying it differs.
 //

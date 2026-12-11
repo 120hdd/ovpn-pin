@@ -25,6 +25,7 @@ the pages.
 """
 
 import hashlib
+import math
 import os
 import random
 import re
@@ -279,17 +280,23 @@ def _install_providers(surfshark, windscribe):
         time.sleep(0.6)
         name = (username or 'demo').strip().lower()
         return {'session_auth_hash': f'demo-session-{name}', 'username': name,
-                'premium': True}
+                'premium': True, 'plan': account_status(None)}
 
     def proxy_credentials(session_auth_hash):
         name = str(session_auth_hash or '').replace('demo-session-', '') or 'demo'
         return (f'{name}-proxy', 'demo-password')
+
+    def account_status(session_auth_hash):
+        # Pro, so the demo's fleet is the one it already seeds.
+        return {'premium': True, 'status': 1, 'used': 0, 'max': -1,
+                'reset': '', 'expires': '', 'at': int(time.time())}
 
     surfshark.servers = ss_servers
     windscribe.servers = ws_servers
     windscribe.begin_login = begin_login
     windscribe.finish_login = finish_login
     windscribe.proxy_credentials = proxy_credentials
+    windscribe.account_status = account_status
 
 
 # ---------------------------------------------------------------- pinning
@@ -394,8 +401,47 @@ def install():
     _install_engine(engine, px)
     _install_providers(surfshark, windscribe)
     _install_pin(pin, sweep)
+    _install_multi()
     os.makedirs(paths.STATE_DIR, exist_ok=True)
     _seed(surfshark, windscribe, pin, sweep)
+
+
+def _install_multi():
+    """Multi connection's workers, as records in memory with made-up
+    traffic. Nothing listens: the demo shows the list, not a proxy."""
+    import multi
+    live = {}
+
+    def _launch(self, ip, host, port, auth):
+        time.sleep(0.4)
+        child = FakeChild()
+        live[int(port)] = {'pid': -int(port), 'host': paths.LOOPBACK_HOST,
+                           'port': str(port), 'ip': ip, 'name': host,
+                           'since': time.strftime('%Y-%m-%d %H:%M:%S'),
+                           'at': time.time()}
+        child.pid = -int(port)
+        return child, None
+
+    def _record(self, port):
+        return live.get(int(port))
+
+    def _kill(self, rec):
+        live.pop(int(rec['port']), None)
+
+    def _traffic(self, port):
+        rec = live.get(int(port))
+        if not rec:
+            return None
+        age = time.time() - rec['at']
+        down = 180000 + 90000 * math.sin(age / 3 + int(port))
+        up = 22000 + 9000 * math.cos(age / 4 + int(port))
+        return {'at': time.time(), 'up': int(age * 21000),
+                'down': int(age * 170000), 'up_bps': up, 'down_bps': down}
+
+    multi.Multi._launch = _launch
+    multi.Multi._record = _record
+    multi.Multi._kill = _kill
+    multi.Multi._traffic = _traffic
 
 
 def _seed(surfshark, windscribe, pin, sweep):

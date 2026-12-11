@@ -336,6 +336,10 @@ usage() {
 
   ${C_CYAN}When the tunnel connects but crawls${C_OFF}
 
+    ovpn diagnose patt [--dry-run|--verify-upload]
+        Isolated Xray/Cloudflare path check. Compares vanilla TLS and the
+        replaceable Patt profile without changing the running tunnel.
+
     ovpn proxy
         What is running, and through which exit. Starts nothing. It has
         commands of its own - connect, status, stop, sweep, env - and
@@ -716,6 +720,10 @@ case $cmd in
     status|st)            con --status "$@" ;;
     dns-check|dnscheck)   con --dns-check "$@" ;;
     proxy|px)             prx "$@" ;;
+    diagnose)             [ "${1:-}" = patt ] || die 'usage: ovpn diagnose patt [--dry-run|--verify-upload]'
+                          shift
+                          py=$(find_python) || die 'ovpn diagnose needs Python 3'
+                          exec "$py" "$ROOT/core/ovpn-diagnose.py" patt "$@" ;;
     unlock)               con --kill-switch-off "$@" ;;
     service)              con --install-service "$@" ;;
 
@@ -735,6 +743,7 @@ case $cmd in
             connect|sweep|stop|status|switch|dns-check|c|s) exec bash "$CON" --help ;;
             pin|sync|who|check|p)          exec bash "$PIN" --help ;;
             proxy|px)                      shift; prx help "$@" ;;
+            diagnose)                      exec "$(find_python)" "$ROOT/core/ovpn-diagnose.py" --help ;;
             '')                            usage ;;
             *) die "no help for '$1'. Try one of:
          ovpn help            every command, and what it does

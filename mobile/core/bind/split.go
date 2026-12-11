@@ -30,6 +30,21 @@ type Owner interface {
 	Uid(protocol int, source, destination string) int
 }
 
+func uidList(text string) ([]int, error) {
+	var ids []int
+	for _, f := range strings.Split(text, ",") {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, n)
+	}
+	return ids, nil
+}
+
 // SetOwner hands that lookup over. Package-level, like SetNamer.
 func SetOwner(o Owner) {
 	if o == nil {
@@ -48,22 +63,30 @@ func SetOwner(o Owner) {
 //	entries    the person's own domains, addresses and prefixes, one a line
 //	uids       the listed apps' uids, comma-separated - only where apps have
 //	           to be told apart inside the tun ("only", with sites listed too)
+//	guarded    uids whose UDP never goes around the exit, comma-separated:
+//	           the browsers, while leak protection is on - or "*" for
+//	           every app
 //	directDns  the line's own resolver, "" when the phone could not find it
-func (c *Client) SetSplit(mode string, iran bool, entries string, uids string, directDns string) error {
-	var ids []int
-	for _, f := range strings.Split(uids, ",") {
-		if f = strings.TrimSpace(f); f == "" {
-			continue
-		}
-		n, err := strconv.Atoi(f)
-		if err != nil {
-			return err
-		}
-		ids = append(ids, n)
+func (c *Client) SetSplit(mode string, iran bool, entries string, uids string, guarded string, directDns string) error {
+	ids, err := uidList(uids)
+	if err != nil {
+		return err
+	}
+	all := strings.TrimSpace(guarded) == "*"
+	if all {
+		guarded = ""
+	}
+	held, err := uidList(guarded)
+	if err != nil {
+		return err
 	}
 	s, err := core.NewSplit(mode, iran, strings.Split(entries, "\n"), ids, directDns)
 	if err != nil {
 		return err
+	}
+	s.Guard(held)
+	if all {
+		s.GuardAll()
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

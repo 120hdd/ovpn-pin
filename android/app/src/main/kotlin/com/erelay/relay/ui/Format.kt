@@ -105,6 +105,7 @@ fun serverNumber(host: String): String? =
 fun providerName(key: String) = when (key) {
     "surfshark" -> "Surfshark"
     "windscribe" -> "Windscribe"
+    "nordvpn" -> "NordVPN"
     else -> key.replaceFirstChar { it.uppercase() }
 }
 

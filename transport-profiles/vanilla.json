@@ -1,0 +1,7 @@
+{
+  "id": "vanilla",
+  "fingerprint": "chrome",
+  "cipherSuites": [],
+  "finalMask": {},
+  "notes": "Control: Xray VLESS/WebSocket/TLS without Patt fragmentation."
+}

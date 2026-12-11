@@ -87,21 +87,27 @@ function icon(href, className, title) {
 function initConnectionCore() {
   const canvas = $('orbCanvas');
   if (!canvas) return;
-  canvas.dataset.motion = state.orbMotion || 'still';
   canvas.dataset.reach = '1.35';
-  // Which orb: the mockup's (orbimg.js), or the old twisted sphere
-  // (sphere.js) while the two are being compared.
-  // The old orb unless the new one was chosen, while they are compared.
-  const old = state.orbStyle !== 'new';
-  $('hero').dataset.orb = old ? 'old' : 'new';
-  const engine = old ? window.OrbSphere : window.OrbCore;
+  // The orb is the twisted sphere (sphere.js); data-orb='old' gives it
+  // its colours and turning bead rings in app.css.
+  $('hero').dataset.orb = 'old';
+  const engine = window.OrbCore;
+  /* No WebGL2 (blocked GPU, remote session): no orb rather than a picture
+     of a different one. */
+  const still = () => {
+    if (!canvas.isConnected) return;
+    const gap = document.createElement('div');
+    gap.className = 'orb-none';
+    gap.setAttribute('aria-hidden', 'true');
+    canvas.replaceWith(gap);   // and both engines' loops end on isConnected
+  };
+  /* WebGL2 that started and then went: the GPU process crashed, a driver
+     reset, Windows reclaimed the adapter. Chromium paints a lost canvas as a
+     white box with a sad face in its corner, and nothing gave it back - one
+     person's window opened onto exactly that. The still orb in its place. */
+  canvas.addEventListener('webglcontextlost', still, { once: true });
   if (engine && engine.init(canvas)) return;
-  /* No WebGL2 (blocked GPU, remote session): the orb as drawn, still. */
-  const img = document.createElement('img');
-  img.src = canvas.dataset.src || 'orb.png';
-  img.alt = '';
-  img.setAttribute('aria-hidden', 'true');
-  canvas.replaceWith(img);
+  still();
 }
 
 /* ------------------------------------------------------------- rendering */
@@ -281,6 +287,7 @@ function countryName(code) {
 }
 
 function nameOf(code) {
+  if (code === 'auto') return 'Whichever answers first';
   // A named exit says the country and the host it was pinned from. The
   // filename carries both - "at-vie.ws.at-007.totallyacdn.com_1.2.3.4.ovpn" -
   // which is why it can be read back without the exits list to hand.
@@ -310,7 +317,8 @@ function render() {
   const act = $('act');
   const visualState = state.mode === 'fail' ? 'fail'
     : (state.mode === 'off' && state.ended ? 'ended' : state.mode);
-  act.dataset.mode = state.mode === 'fail' ? 'off' : state.mode;
+  act.dataset.mode = state.blocked && state.mode !== 'busy' && state.mode !== 'on'
+    ? 'held' : state.mode === 'fail' ? 'off' : state.mode;
   // Owned here rather than switched off once in boot(). Adding an account is
   // a repaint and not a restart, so a button disabled at boot stayed disabled
   // for the rest of the session no matter what was signed in afterwards.
@@ -357,9 +365,14 @@ function render() {
     ? state.countries.find((x) => x.code === state.live.code) : null;
   // Nothing chosen yet: the card says so, and Connect opens the list.
   // Its flag even when the place is not in the list on offer right now.
-  const named = state.picked ? (c || (where ? { code: where } : null)) : live;
-  $('pickLabel').textContent = state.picked ? nameOf(state.picked)
-    : (live ? live.name : 'Choose a location');
+  // "Whichever answers first" has no place of its own until it connects;
+  // then the card names, and flies the flag of, the country that answered.
+  const auto = state.picked === 'auto';
+  const named = auto ? live
+    : state.picked ? (c || (where ? { code: where } : null)) : live;
+  $('pickLabel').textContent = auto ? (live ? live.name : nameOf('auto'))
+    : state.picked ? nameOf(state.picked)
+      : (live ? live.name : 'Choose a location');
   $('pickFlag').style.backgroundImage = named ? flagUrl(named.code) : '';
   freshen($('pickFlag'), named ? named.code : '');
   freshen($('pickLabel'), $('pickLabel').textContent);
@@ -368,7 +381,12 @@ function render() {
   const shown = state.mode === 'on' && state.live && state.live.code
     ? state.live.code : (c ? c.code : '');
   $('wash').style.backgroundImage = shown ? flagUrl(shown) : '';
+  // The route globe round the orb: from where this PC is to where it goes.
+  if (window.netRing) {
+    window.netRing.route(state.realCc || 'ir', shown, state.countries.map((x) => x.code));
+  }
   freshen($('wash'), shown);
+  relayPaintChip();
 }
 
 /* --------------------------------------------------------------- picker */
@@ -417,6 +435,23 @@ function openPicker() {
   requestAnimationFrame(sample);
 }
 
+/* The way back out of the favourites, at the foot of that list. The line
+   above the list does switch it, but it reads as a heading: a list of two
+   with nothing saying the rest is only hidden looks like a list of two. */
+function favouritesFoot() {
+  const foot = document.createElement('div');
+  foot.className = 'favfoot';
+  const say = document.createElement('span');
+  say.textContent = 'Only your favorites are shown.';
+  const all = document.createElement('button');
+  all.type = 'button';
+  all.className = 'favfoot__all';
+  all.textContent = 'Show all locations';
+  all.addEventListener('click', () => useSource('all'));
+  foot.append(say, all);
+  return foot;
+}
+
 function drawList(query) {
   const list = $('list');
   const q = (query || '').trim();
@@ -445,15 +480,8 @@ function drawList(query) {
   const wasAt = list.scrollTop;
   list.replaceChildren();
 
-  // What the list is and how many, as the first line of it - the phone's
-  // "FASTEST FIRST 72". The count keeps its id: it is what the drive reads.
-  const head = document.createElement('p');
-  head.className = 'listsplit listsplit--top' + (q ? ' is-search' : '');
-  head.textContent = q ? 'Matches ' : (state.sortBy === 'load' ? 'Emptiest first ' : 'A–Z ');
-  const tally = document.createElement('b');
-  tally.id = 'listCount';
-  head.append(tally);
-  list.append(head);
+  // How many is on the line above the list (#listCount, beside the pool's
+  // name), as it was before the redesign.
   paintTotals();
 
   let found = sortCountries(
@@ -467,6 +495,11 @@ function drawList(query) {
     found = found.slice().sort((a, b) => pos(a) - pos(b));
   }
   const untimedAt = -1;
+  /* The sign columns, worked out once for the whole list and from every
+     country in it rather than from the ones a search left on screen - a
+     column that appears and disappears as you type is worse than one that
+     is sometimes empty. */
+  const tagCols = tagColumns();
   if (!found.length) {
     $('listCount').textContent = '0';
     const e = document.createElement('p');
@@ -475,6 +508,7 @@ function drawList(query) {
       : inFavourites() ? 'No favorites yet. Tap the heart on a place in All.'
         : 'No servers here yet.';
     list.append(e);
+    if (inFavourites()) list.append(favouritesFoot());
     return;
   }
 
@@ -561,6 +595,7 @@ function drawList(query) {
 
   const build = (c, via, heads) => {
     const code = via ? `${c.code}:${via}` : c.code;
+    let tagsFor = null;
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'row' + (state.picked === code ? ' is-picked' : '')
@@ -571,9 +606,10 @@ function drawList(query) {
     // quarter of the row tinted the colour of a flag is a decoration that
     // reads as a state - and with a time, a load and a verdict now on the
     // same line, the line needs the room more than it needs the picture.
-    // The flag as cloth on the card's left edge, fading out to the right.
+    // A round flag at the start of the row (the look from before the
+    // redesign, which drew it as cloth across the card's left edge).
     const chip = document.createElement('span');
-    chip.className = via ? 'flag flag--dot' : 'cloth';
+    chip.className = via ? 'flag flag--dot' : 'flag';
     if (!via) chip.style.setProperty('--flag', flagUrl(c.code));
     row.append(chip);
 
@@ -648,31 +684,41 @@ function drawList(query) {
         lead.textContent = turned ? 'Account refused' : 'Blocked here';
         meta.append(lead);
       }
-      // "11 servers" breaks before the number, never inside it.
-      const rest = [places, `${c.count} server${c.count === 1 ? '' : 's'}`]
-        .filter(Boolean).map((s) => s.replace(/ /g, '\u00a0')).join(' \u00b7 ');
-      // Blocked, the line says that and nothing more: beside two provider
-      // marks there was no room for the counts, which ended up as "\u00b7 \u2026".
-      // They are still the row's tooltip.
+      // The line as it was before the redesign: the country's code, how many
+      // relays, then what the last test found - a time when it answered,
+      // nothing at all before it has been asked. "11 relays" breaks before
+      // the number, never inside it. A blocked or refused country says that
+      // instead, in front, with the rest kept as the line's tooltip.
+      const rest = [c.code.toUpperCase(), places,
+                    `${c.count} relay${c.count === 1 ? '' : 's'}`]
+        .filter(Boolean).map((s) => s.replace(/ /g, '\u00a0')).join(' \u00b7 ')
+        + reachSaid(c);
       const blocked = meta.firstChild && meta.firstChild.dataset
         && ['high', 'acct'].includes(meta.firstChild.dataset.level);
       if (blocked) meta.title = rest.replace(/\u00a0/g, ' ');
       else meta.append((meta.childNodes.length ? ' \u00b7 ' : '') + rest);
-      // Who runs these exits and what they offer, on a line of their own:
-      // the provider's mark, then 10G and P2P in their colours.
-      const badges = document.createElement('span');
-      badges.className = 'row__badges';
+      copy.append(name, meta);
+      // Who backs the place, as signs in fixed columns at the end of the
+      // row: one slot per provider, always in the same order, and an empty
+      // slot where a country has nobody - so the S is always under the S
+      // and the star and plus never shift by the width of a missing sign.
+      const tags = document.createElement('span');
+      tags.className = 'row__tags';
       const by = c.by || {};
-      for (const k of Object.keys(by).filter((k) => by[k] > 0).sort()) {
-        badges.append(providerTag(k, by[k], (c.byTested || {})[k] || 0,
-                                  (c.byOk || {})[k] || 0, (c.byPing || {})[k]));
+      for (const k of tagCols) {
+        tags.append((by[k] || 0) > 0
+          ? providerTag(k, by[k], (c.byTested || {})[k] || 0,
+                        (c.byOk || {})[k] || 0, (c.byPing || {})[k])
+          : tagGap());
       }
-      copy.append(name, meta, badges);
+      row.dataset.tags = '1';
+      tagsFor = tags;
     }
     // A provider or group row: its name and its line, nothing more.
     if (!copy.childNodes.length) copy.append(name, meta);
-    // No tick. The chosen row's card is outlined instead - see .group.is-in.
+    // No tick. The chosen row is outlined instead - see .row.is-picked.
     row.append(copy);
+    if (tagsFor) row.append(tagsFor);
     // The phone's chevron, inside the row at its right-hand end.
     if (!via) {
       const many = (c.cityList || []).length > (inFavourites() ? 0 : 1);
@@ -710,8 +756,14 @@ function drawList(query) {
   // and then froze for a fifth of a second while they landed. No single
   // batch is now big enough to miss a frame.
   const rest = found.slice(AT_ONCE);
-  if (!rest.length) return;
-  const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 16));
+  const foot = inFavourites() ? favouritesFoot() : null;
+  if (!rest.length) { if (foot) list.append(foot); return; }
+  // Idle time, but never waiting longer than a few frames for it: anything
+  // animating without a pause leaves no idle time at all, and the list then
+  // stopped at fourteen countries until it did.
+  const later = window.requestIdleCallback
+    ? (fn) => window.requestIdleCallback(fn, { timeout: 60 })
+    : (fn) => setTimeout(fn, 16);
   let at = 0;
   const more = () => {
     // Only while this is still the list on screen. A search typed while the
@@ -724,6 +776,7 @@ function drawList(query) {
     if (wasAt && list.scrollTop !== wasAt) list.scrollTop = wasAt;
     at += AT_ONCE;
     if (at < rest.length) later(more);
+    else if (foot) list.append(foot);
   };
   later(more);
 }
@@ -841,20 +894,21 @@ async function choose(code) {
      place, press Connect. Choosing is the answer to the question the button
      asked.
 
-     Already connected, it moves rather than stopping: disconnect first, then
-     connect to the new one, so that picking somewhere else while a tunnel is
-     up does the obvious thing instead of nothing. */
+     Already connected, it moves rather than stopping - by asking to connect
+     while connected, which the engine treats as a switch (Engine.connect):
+     the old worker goes, Windows stays pointed at the port, and in Tunnel
+     mode the adapter stays up for the new exit. It used to call Disconnect
+     first, which took the adapter down - a UAC prompt to bring it back on
+     every switch, and seconds on the bare line in between with the kill
+     switch on (2026-12-10). */
   if (state.mode === 'busy') return;
-  if (state.mode === 'on') {
-    setStatus('SWITCHING', 'busy', 'Leaving the old one', '');
-    try {
-      await window.pywebview.api.disconnect();
-    } catch (_) { /* going anyway */ }
-  }
+  const switching = state.mode === 'on';
   state.mode = 'busy';
   render();
-  setStatus('CONNECTING', 'busy', 'Looking for a server', '');
+  setStatus(switching ? 'SWITCHING' : 'CONNECTING', 'busy',
+    switching ? 'Moving to the new one' : 'Looking for a server', '');
   setHint('');
+  proxyAskGone();
   const r = await window.pywebview.api.connect(code);
   if (!r.ok) { state.mode = 'off'; render(); }
 }
@@ -869,6 +923,7 @@ const STAGES = {
   account: 'Trying the next account',
   checking: 'Asking other servers whether the account works',
   refreshing: 'Getting a fresh Windscribe credential',
+  relay: 'Reaching your relay',
 };
 
 window.onProgress = (p) => {
@@ -882,6 +937,10 @@ window.onProgress = (p) => {
 window.onConnected = (status) => {
   if (state.acctMoved) { state.acctMoved = false; acctRefresh(); }
   state.mode = 'on';
+  state.blocked = false;
+  // Came up over a block the kill switch left and could not lift: what uses
+  // the Windows proxy works, and nothing else does until it is lifted.
+  if (status.exitWarning) setHint(status.exitWarning, true);
   // The status carries the port it is really on, and after a move that is
   // the newer of the two answers - this one comes from the engine, while
   // state.port is whatever the last painted sheet was told.
@@ -945,7 +1004,11 @@ function paintClock() {
 setInterval(paintClock, 1000);
 
 window.onFailed = (err) => {
-  if (state.acctMoved) { state.acctMoved = false; acctRefresh(); }
+  // A limit found is written onto the account too, and the roster shows it.
+  if (state.acctMoved || err.kind === 'windscribe-limit') {
+    state.acctMoved = false;
+    acctRefresh();
+  }
   state.mode = 'fail';
   setIp($('exitIp'), '—', false);
   $('exitPlace').textContent = 'not connected';
@@ -957,10 +1020,16 @@ window.onFailed = (err) => {
       // less than another location does.
       const why = (err.detail || '').replace(/^all-refused:?\s*/, '');
       const line = /timed out|filtered/.test(why) && !/refused|other/.test(why);
+      if (state.picked === 'auto') {
+        return 'No server accepted just now'
+          + (why ? ` (${why})` : '') + '. '
+          + (line ? 'This line may be blocking them: try again later.'
+                  : 'Try again in a moment.');
+      }
       return `No ${nameOf(state.picked)} server accepted just now`
         + (why ? ` (${why})` : '') + '. '
         + (line ? 'This line may be blocking them: choose another location, or try again later.'
-                : 'Try again, or choose another location.');
+                : 'Try again, or let it take whichever answers first.');
     })(),
     // Not the same failure as the one above, and the wrong advice for it.
     // A 407 is the account being turned away, and it is the same account at
@@ -977,6 +1046,12 @@ window.onFailed = (err) => {
       + 'username and password on the provider\'s manual-setup page — they '
       + 'are not the email you log in with, and they change when you reset '
       + 'them there.',
+    // Windscribe's API said why every server refused: the account is past
+    // its allowance - a used-up free month, a lapsed Pro plan, a ban. The
+    // sentence is the backend's, with the numbers and the reset date in it.
+    'windscribe-limit':
+      (err.detail || '').replace(/^windscribe-limit:\s*/, '')
+      || 'This Windscribe account has used up what it is allowed.',
     'no-servers': 'No servers in that folder for that country.',
     // Every server here said 407, but servers elsewhere took the same
     // account a moment later: so it is this place, and the password is fine.
@@ -1003,6 +1078,9 @@ window.onFailed = (err) => {
     'no-windscribe-credentials':
       'These are Windscribe servers, and there is no Windscribe credential on '
       + 'file. Sign in to Windscribe in Settings.',
+    'no-nordvpn-credentials':
+      'These are NordVPN servers, and there is no NordVPN credential on '
+      + 'file. Sign in to NordVPN in Settings.',
     'cancelled': 'Cancelled.',
     'did-not-start': 'The connection opened but did not come up. Try once more.',
     // Not "try once more", because trying again is the one thing that cannot
@@ -1021,12 +1099,35 @@ window.onFailed = (err) => {
     'upstream-proxy': `Could not connect: ${(err.detail || '')
       .replace(/^upstream-proxy:\s*/, '')}. Start it, or set the proxy to `
       + 'lookups only in Proxy & sharing.',
+    // The upstream relay: the server itself, or its API choosing the exit.
+    'relay-down': `Your relay did not answer: ${(err.detail || '')
+      .replace(/^relay-down:\s*/, '')}. Turn the relay off to connect `
+      + 'without it, or test it in Settings → Upstream relay server.',
+    // Not the server at all: antivirus would not let the client program on
+    // this PC start. Saying "did not answer" here sent people to check a
+    // server that was fine.
+    'relay-blocked': `Windows security blocked ${(err.detail || '')
+      .replace(/^relay-blocked:\s*/, '') || 'the relay client'} from running, `
+      + 'so the relay could not start. Your server is not the problem. Allow '
+      + 'it in Windows Security → Protection history, or turn the relay off '
+      + 'to connect without it.',
+    // The server answering and refusing is one thing; the request never
+    // getting there is another, and "would not take" blamed the server for
+    // a connection this PC or the line had cut.
+    'relay-api': (() => {
+      const why = (err.detail || '').replace(/^relay-api:\s*/, '');
+      return /^the server (answered|refused)/.test(why)
+        ? `Your relay is up, but it would not take the exit: ${why}.`
+        : `Your relay is up, but setting the exit on it failed: ${why}.`;
+    })(),
   };
   // A failure without its own sentence says what it was, rather than
   // "try once more" over a reason nobody gets to read.
   const why = (err.detail || '').trim();
-  const msg = say[err.kind]
-    || (why ? `Could not connect: ${why.slice(0, 160)}` : 'Could not connect. Try once more.');
+  const reset = wantsReset(err);
+  const msg = (say[err.kind]
+    || (why ? `Could not connect: ${why.slice(0, 160)}` : 'Could not connect. Try once more.'))
+    + (reset ? ' If it keeps happening, try Settings → Reset network.' : '');
   // The reason under the word, where the eye already is after pressing
   // Connect - it used to go only behind the bell, and the screen said
   // "Could not connect" over a sentence that said why. Its first sentence
@@ -1037,6 +1138,20 @@ window.onFailed = (err) => {
   where.title = msg;
   where.dataset.why = '1';
   setHint(msg, err.kind !== 'cancelled');
+  if (err.kind === 'upstream-proxy' && !err.blocked) {
+    const where = ((err.detail || '').match(/\(([^()]+:\d+)\)\s*$/) || [])[1] || '';
+    proxyAsk($('act'), where, 'Connect', connectDirectOnce, onAct);
+  } else if (reset) {
+    resetAsk($('act'), onAct);
+  }
+  state.blocked = !!err.blocked;
+  if (err.blocked) {
+    setStatus('BLOCKED', 'fail', first, '');
+    $('statusWhere').title = msg;
+    $('statusWhere').dataset.why = '1';
+    setHint('The kill switch is still holding the line from the last connection. '
+      + 'Pick another location, or press Disconnect to let the internet back.');
+  }
   render();
 };
 
@@ -1044,18 +1159,56 @@ $('statusWhere').addEventListener('click', () => {
   if ($('statusWhere').dataset.why) notesPanel(true);
 });
 
-window.onDisconnected = (info) => {
+/* Something the backend noticed on its own, with nowhere else to say it -
+   how much of a free Windscribe month is gone, say. Into the messages. */
+window.onNotice = (n) => setHint((n && n.text) || '', !!(n && n.bad));
+
+window.onDisconnected = (info, locked) => {
   state.mode = 'off';
   state.ended = true;
   state.live = null;
+  state.blocked = false;
   setIp($('exitIp'), '—', false);
   $('exitPlace').textContent = 'not connected';
-  setStatus(idleWord(), 'off', '', '');
-  setHint(info && info.minutes
-    ? `Windows is back to normal. Routed for ${info.minutes} minute${info.minutes === 1 ? '' : 's'}.`
-    : 'Windows is back to normal.');
+  setStatus(idleWord(), 'off', locked ? 'Offline until you connect' : '', '');
+  const routed = info && info.minutes
+    ? ` Routed for ${info.minutes} minute${info.minutes === 1 ? '' : 's'}.` : '';
+  setHint(locked
+    ? `Disconnected. The lock is on, so this PC stays offline until you connect or turn it off.${routed}`
+    : `Windows is back to normal.${routed}`);
   render();
   lanPane.refresh();
+};
+
+/* The kill switch at work: the connection went, and Windows is left pointed
+   at Relay on purpose so nothing leaves on the bare line. The button reads
+   Disconnect - the one way to let the internet back - and picking a place
+   reconnects. */
+function showBlocked(why) {
+  state.mode = 'off';
+  state.blocked = true;
+  state.live = null;
+  setIp($('exitIp'), '—', false);
+  $('exitPlace').textContent = 'blocked';
+  setStatus('BLOCKED', 'fail', why || 'The connection dropped. Nothing goes out until you reconnect', '');
+  render();
+}
+
+window.onBlocked = (b) => {
+  const how = b && b.reason === 'adapter'
+    ? 'The tunnel stopped, and Windows Firewall is holding everything but Relay.'
+    : 'The connection dropped.';
+  showBlocked(how.replace(/\.$/, '') + ' — nothing leaves until you reconnect');
+  setHint(`${how} The kill switch is keeping your own address hidden: pick a location to reconnect, or press Disconnect to let the internet back.`, true);
+};
+
+/* It went by itself and the kill switch is off: Windows is back as
+   Disconnect would leave it, and the page says the connection is gone. */
+window.onDropped = () => {
+  state.blocked = false;
+  window.onDisconnected(null);
+  setStatus('DROPPED', 'fail', 'The connection went by itself', '');
+  setHint('The connection dropped, and Windows went back to your own line (the kill switch is off).', true);
 };
 
 /* The Window screen: the tray menu's switches, plus keeping the connection
@@ -1166,6 +1319,7 @@ window.onTray = (ask) => {
 
 window.onRealIp = (info) => {
   state.realIp = info && info.ip;
+  if (info && info.country) { state.realCc = String(info.country).toLowerCase(); render(); }
   setIp($('realIp'), (info && info.ip) || 'unknown', true);
   $('realPlace').textContent = (info && info.country)
     ? nameOf(info.country) : 'could not check';
@@ -1590,6 +1744,7 @@ function setFlow(v) {
 const slowMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 window.onTraffic = (t) => {
+  if (window.netRing) window.netRing.feed(t && t.live && state.mode === 'on' ? t : null);
   if (!t || !t.live || state.mode !== 'on') {
     flux.stop();
     $('logOpen').dataset.live = 'false';
@@ -1823,14 +1978,22 @@ async function onAct() {
     await window.pywebview.api.cancel();
     return;
   }
-  if (state.mode === 'on') {
+  if (state.mode === 'on' || state.blocked) {
     setStatus('DISCONNECTING', 'off', 'Putting Windows back', '');
     const r = await window.pywebview.api.disconnect();
-    window.onDisconnected(r && r.session);
+    if (r && r.held) {
+      // The firewall's part would not lift (a refused UAC prompt): still
+      // blocked, and said as that rather than "back to normal".
+      showBlocked(r.error);
+      return;
+    }
+    state.blocked = false;
+    window.onDisconnected(r && r.session, r && r.locked);
     return;
   }
   // Nowhere chosen: choosing is the first step, and picking connects.
   if (!state.picked) { openPicker(); return; }
+  proxyAskGone();
   state.mode = 'busy';
   render();
   setStatus('CONNECTING', 'busy', 'Looking for a server', '');
@@ -1871,6 +2034,9 @@ const WAY_SAID = {
     + 'they crawl or stall outright.',
 };
 
+
+/* Every provider the app knows, in the order they are shown. */
+const PROVIDER_KEYS = ['surfshark', 'windscribe', 'nordvpn'];
 
 /* Which ways out can work right now: a provider needs an account and its
    servers. */
@@ -2470,6 +2636,643 @@ const splitPane = (() => {
 /* Off, the proxy listens on this machine only. On, it listens on the LAN
    too, which needs a Windows Firewall rule - the backend asks for it with a
    UAC prompt, so the page says so before the click. */
+/* Export for phones. The list is every server on offer, quickest first;
+   up to twelve can be ticked, and the rest stop taking ticks at twelve. */
+/* Multi connection: more exits, each on a port of its own, with Windows
+   pointed at none of them. The list of ports on top - each a server, a port
+   you can change while it is stopped, a switch, and what it is moving - and
+   the servers to add from underneath, the same rows as the export screen. */
+const multiPane = (() => {
+  const api = () => window.pywebview.api;
+  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
+  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv' };
+  let rows = [];                 // the servers, from multiList
+  let byFile = new Map();
+  let slots = [];                // from the backend, as they stand
+  let max = 12;
+  let provider = 'all';
+  let open = false;
+  let timer = null;
+  let relay = null;              // multiList's word on the relay: hasKey, host, on
+  const busy = new Set();        // ports with a start or stop in flight
+  const editing = new Set();     // ports whose field has focus: not repainted
+
+  const countryName = (cc) => {
+    const c = state.countries.find((x) => x.code === cc);
+    return c ? c.name : nameOf(cc);
+  };
+  const shortHost = (h) => String(h || '').split('.')[0];
+  const whoOf = (r) => (r && MARKS[r.provider] ? r.provider : 'surfshark');
+
+  function mark(who, cls = 'xp__logo') {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', `${cls} xp__logo--${who}`);
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', MARKS[who]);
+    svg.append(use);
+    return svg;
+  }
+
+  function icon(id) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ico');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', `#${id}`);
+    svg.append(use);
+    return svg;
+  }
+
+  function take(r) {
+    if (r && Array.isArray(r.slots)) slots = r.slots;
+    paintTag();
+  }
+
+  function paintTag() {
+    const on = slots.filter((s) => s.state === 'on').length;
+    $('mcTag').hidden = !on;
+    $('mcTag').textContent = on ? `${on} on` : '';
+  }
+
+  /* ---------------------------------------------------------- the ports */
+
+  function slotRow(s) {
+    const r = byFile.get(s.file);
+    const who = whoOf(r);
+    const el = document.createElement('div');
+    el.className = 'mc__row';
+    el.setAttribute('role', 'listitem');
+    el.dataset.state = s.state;
+    el.dataset.port = s.port;
+
+    const flag = document.createElement('i');
+    flag.className = 'xp__flag';
+    if (r) flag.style.backgroundImage = flagUrl(r.country);
+
+    const copy = document.createElement('span');
+    copy.className = 'xp__copy';
+    const b = document.createElement('b');
+    b.textContent = r ? (r.cityName ? `${countryName(r.country)} · ${r.cityName}` : countryName(r.country))
+      : 'No longer in the list';
+    const small = document.createElement('small');
+    small.className = 'mono';
+    small.textContent = r ? `${shortHost(r.host)}  ${r.ip}` : s.file;
+    const name = document.createElement('span');
+    name.className = 'mc__name';
+    name.title = NAMES[who];
+    name.append(b, mark(who));
+    // The exit's line: where it is, and whether the way there is the relay.
+    const sub = document.createElement('span');
+    sub.className = 'mc__sub';
+    sub.append(small);
+    copy.append(name, sub);
+
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'toggle';
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-label', `Port ${s.port}`);
+    sw.setAttribute('aria-checked', String(s.state === 'on' || s.state === 'starting'));
+    sw.disabled = busy.has(s.port) || s.state === 'starting' || !s.known;
+    sw.append(document.createElement('span'));
+    sw.addEventListener('click', () => flip(s.port, s.state === 'on' || s.state === 'starting'));
+
+    const line = document.createElement('div');
+    line.className = 'mc__line';
+    const dot = document.createElement('i');
+    dot.className = 'mc__dot';
+    const addr = document.createElement('span');
+    addr.className = 'mc__addr mono';
+    addr.textContent = '127.0.0.1:';
+    const port = document.createElement('input');
+    port.className = 'mc__port mono';
+    port.type = 'text';
+    port.inputMode = 'numeric';
+    port.maxLength = 5;
+    port.spellcheck = false;
+    port.value = String(s.port);
+    port.setAttribute('aria-label', 'Port');
+    const locked = s.state === 'on' || s.state === 'starting';
+    port.readOnly = locked;
+    port.title = locked ? 'Stop it to change the port' : 'Change the port';
+    port.addEventListener('focus', () => editing.add(s.port));
+    port.addEventListener('blur', () => editing.delete(s.port));
+    port.addEventListener('change', () => { editing.delete(s.port); setPort(s.port, port); });
+    port.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') port.blur();
+      if (e.key === 'Escape') { port.value = String(s.port); port.blur(); }
+    });
+    const cp = document.createElement('button');
+    cp.type = 'button';
+    cp.className = 'mc__icon';
+    cp.title = 'Copy the address';
+    cp.setAttribute('aria-label', `Copy 127.0.0.1:${s.port}`);
+    cp.append(icon('i-copy'));
+    cp.addEventListener('click', () => copyText(cp, `127.0.0.1:${s.port}`));
+
+    const meta = document.createElement('span');
+    meta.className = 'mc__meta mono';
+    if (s.state === 'on' && s.traffic) {
+      meta.textContent = `↓${rateWords(s.traffic.downRate)} ↑${rateWords(s.traffic.upRate)}`;
+    } else if (s.state === 'starting') {
+      meta.textContent = 'starting…';
+    } else if (s.state === 'failed') {
+      meta.textContent = 'did not start';
+    } else {
+      meta.textContent = '';
+    }
+
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'mc__icon mc__rm';
+    rm.title = 'Remove';
+    rm.setAttribute('aria-label', `Remove port ${s.port}`);
+    rm.append(icon('i-x'));
+    rm.disabled = busy.has(s.port);
+    rm.addEventListener('click', () => remove(s.port));
+
+    if ((relay && relay.hasKey) || s.relay) {
+      const via = document.createElement('button');
+      via.type = 'button';
+      via.className = 'mc__via';
+      via.textContent = 'relay';
+      via.setAttribute('aria-pressed', String(!!s.relay));
+      via.setAttribute('aria-label', `Port ${s.port} through your relay`);
+      via.disabled = locked || busy.has(s.port) || !(relay && relay.hasKey);
+      const where = relay && relay.host ? ` (${relay.host})` : '';
+      via.title = locked ? 'Stop it to change the route'
+        : s.relay ? `Goes through your relay${where}. Click to go straight to the exit.`
+          : `Goes straight to the exit. Click to go through your relay${where}.`;
+      via.addEventListener('click', () => setVia(s.port, !s.relay));
+      sub.append(via);
+    }
+    line.append(dot, addr, port, cp, meta, rm);
+    el.append(flag, copy, sw, line);
+    if (s.state === 'failed' && s.error) {
+      const why = document.createElement('p');
+      why.className = 'mc__why';
+      why.textContent = s.error;
+      el.append(why);
+    }
+    return el;
+  }
+
+  function paintSlots() {
+    // A field being typed into is left alone: repainting it every second
+    // and a half would take the number out from under the cursor.
+    if (editing.size) return paintMeters();
+    const list = $('mcSlots');
+    list.textContent = '';
+    for (const s of slots) list.append(slotRow(s));
+    $('mcNone').hidden = slots.length > 0;
+    $('mcActs').hidden = !slots.length;
+    const on = slots.filter((s) => s.state === 'on').length;
+    $('mcSum').textContent = `${on} of ${slots.length} on`;
+    $('mcStartAll').disabled = slots.every((s) => s.state === 'on' || s.state === 'starting' || !s.known);
+    $('mcStopAll').disabled = !slots.some((s) => s.state === 'on');
+    $('mcCount').textContent = `${slots.length} / ${max}`;
+    $('mcCount').dataset.full = String(slots.length >= max);
+    $('mcViaWhy').hidden = !(relay && relay.hasKey);
+    paintTag();
+  }
+
+  function paintMeters() {
+    for (const s of slots) {
+      const el = document.querySelector(`#mcSlots .mc__row[data-port="${s.port}"] .mc__meta`);
+      if (el && s.state === 'on' && s.traffic) {
+        el.textContent = `↓${rateWords(s.traffic.downRate)} ↑${rateWords(s.traffic.upRate)}`;
+      }
+    }
+  }
+
+  /* ------------------------------------------------------ the servers */
+
+  function build() {
+    const list = $('mcList');
+    list.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (const r of rows) {
+      const who = whoOf(r);
+      const row = document.createElement('div');
+      row.className = 'xp__row mc__pick';
+      row.setAttribute('role', 'listitem');
+      if (r.ok === false) row.dataset.dead = 'true';
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'mc__add';
+      add.setAttribute('aria-label', `Add ${r.host}`);
+      add.append(icon('i-plus'));
+      add.addEventListener('click', () => addServer(r.file));
+      const flag = document.createElement('i');
+      flag.className = 'xp__flag';
+      flag.style.backgroundImage = flagUrl(r.country);
+      const copy = document.createElement('span');
+      copy.className = 'xp__copy';
+      const b = document.createElement('b');
+      b.textContent = r.cityName ? `${countryName(r.country)} · ${r.cityName}` : countryName(r.country);
+      const small = document.createElement('small');
+      small.className = 'mono';
+      small.textContent = `${shortHost(r.host)}  ${r.ip}`;
+      copy.append(b, small);
+      const meta = document.createElement('span');
+      meta.className = 'xp__meta';
+      const t = document.createElement('span');
+      t.className = 'mono';
+      t.textContent = r.ok && r.ms != null ? `${Math.round(r.ms)} ms` : r.ok === false ? 'no answer' : '';
+      const by = document.createElement('span');
+      by.className = 'xp__by';
+      by.title = NAMES[who];
+      by.append(mark(who));
+      meta.append(t, by);
+      row.append(add, flag, copy, meta);
+      r.el = row; r.add = add; r.who = who;
+      r.hay = `${countryName(r.country)} ${r.country} ${r.cityName || ''} ${r.host} ${r.ip} ${NAMES[who]}`.toLowerCase();
+      frag.append(row);
+    }
+    list.append(frag);
+  }
+
+  function paintPick() {
+    const q = $('mcSearch').value.trim().toLowerCase();
+    const inList = new Set(slots.map((s) => s.file));
+    const full = slots.length >= max;
+    const per = { surfshark: 0, windscribe: 0, nordvpn: 0 };
+    let shown = 0;
+    for (const r of rows) {
+      if (!r.el) continue;
+      per[r.who] += 1;
+      const visible = (provider === 'all' || r.who === provider) && (!q || r.hay.includes(q));
+      r.el.hidden = !visible;
+      if (visible) shown += 1;
+      const added = inList.has(r.file);
+      r.el.dataset.on = String(added);
+      r.add.disabled = full && !added;
+      r.add.title = added ? 'Already in the list - add it again on another port'
+        : full ? `At most ${max}` : 'Add on the next free port';
+    }
+    for (const b of document.querySelectorAll('#mcWho [data-who]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.who === provider));
+      const n = b.querySelector('.xp__n');
+      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn : per[b.dataset.who];
+    }
+    $('mcEmpty').hidden = shown > 0;
+  }
+
+  function paint() { paintSlots(); paintPick(); }
+
+  /* ------------------------------------------------------- the actions */
+
+  async function addServer(file) {
+    // Through the relay when the relay is what the card is using: whoever
+    // turned it on did so because the exits are slow to reach without it.
+    const viaRelay = !!(relay && relay.hasKey && relay.on);
+    const r = await api().multiAdd(file, null, viaRelay);
+    if (!r || !r.ok) { said($('mcSaid'), (r && r.error) || 'Could not add it.', 'bad'); return; }
+    said($('mcSaid'), `Added on port ${r.slot.port}${r.slot.relay ? ', through your relay' : ''}. Turn it on when you need it.`, 'good');
+    take(r); paint();
+  }
+
+  async function setVia(port, on) {
+    busy.add(port);
+    paint();
+    let r;
+    try { r = await api().multiRelay(port, on); } catch (e) { r = { ok: false, error: String(e) }; }
+    busy.delete(port);
+    take(r);
+    if (r && r.ok) said($('mcSaid'), on ? `${port} goes through your relay.` : `${port} goes straight to its exit.`, 'good');
+    else said($('mcSaid'), (r && r.error) || 'Could not change it.', 'bad');
+    paint();
+  }
+
+  async function setPort(old, input) {
+    const want = input.value.trim();
+    if (want === String(old)) return;
+    const r = await api().multiPort(old, want);
+    if (!r || !r.ok) {
+      said($('mcSaid'), (r && r.error) || 'Could not change the port.', 'bad');
+      input.value = String(old);
+      return;
+    }
+    said($('mcSaid'), `Now on ${r.port}.`, 'good');
+    take(r); paint();
+  }
+
+  async function flip(port, isOn) {
+    busy.add(port);
+    if (!isOn) {
+      slots = slots.map((s) => (s.port === port ? { ...s, state: 'starting' } : s));
+      said($('mcSaid'), `Starting ${port}…`, 'work');
+    }
+    paint();
+    let r;
+    try { r = isOn ? await api().multiStop(port) : await api().multiStart(port); } catch (e) { r = { ok: false, error: String(e) }; }
+    busy.delete(port);
+    take(r);
+    if (r && r.ok) said($('mcSaid'), isOn ? `Stopped ${port}.` : `127.0.0.1:${port} is on.`, 'good');
+    else said($('mcSaid'), (r && r.error) || 'It did not start.', 'bad');
+    paint();
+  }
+
+  async function remove(port) {
+    busy.add(port);
+    const r = await api().multiRemove(port);
+    busy.delete(port);
+    take(r);
+    said($('mcSaid'), r && r.ok ? `Removed ${port}.` : (r && r.error) || '', r && r.ok ? '' : 'bad');
+    paint();
+  }
+
+  async function startAll() {
+    $('mcStartAll').disabled = true;
+    // One at a time: each signs in to the account, and a burst of sign-ins
+    // is exactly what a provider reads as abuse.
+    for (const s of slots.slice()) {
+      if (s.state === 'on' || s.state === 'starting' || !s.known) continue;
+      // eslint-disable-next-line no-await-in-loop
+      await flip(s.port, false);
+    }
+  }
+
+  async function stopAll() {
+    const r = await api().multiStopAll();
+    take(r);
+    said($('mcSaid'), 'All stopped.', '');
+    paint();
+  }
+
+  async function poll() {
+    if (!open) return;
+    let r;
+    try { r = await api().multiStatus(); } catch (e) { r = null; }
+    if (r && r.ok && open) {
+      // A row mid-start or mid-stop keeps what the click made it.
+      const mine = new Map(slots.filter((s) => busy.has(s.port)).map((s) => [s.port, s]));
+      slots = r.slots.map((s) => mine.get(s.port) || s);
+      paintSlots();
+    }
+    timer = setTimeout(poll, 1500);
+  }
+
+  async function load() {
+    let r;
+    try { r = await api().multiList(); } catch (e) { r = null; }
+    if (!r || !r.ok) { said($('mcSaid'), 'Could not read the server list.', 'bad'); return; }
+    max = r.max || 12;
+    relay = r.relay || null;
+    const rank = (x) => (x.ok ? 0 : x.ok === false ? 2 : 1);
+    rows = r.rows.slice().sort((a, b) => rank(a) - rank(b)
+      || (a.ms ?? 1e9) - (b.ms ?? 1e9)
+      || countryName(a.country).localeCompare(countryName(b.country)));
+    byFile = new Map(rows.map((x) => [x.file, x]));
+    take(r);
+    build();
+    paint();
+  }
+
+  $('mcSearch').addEventListener('input', paintPick);
+  for (const b of document.querySelectorAll('#mcWho [data-who]')) {
+    b.addEventListener('click', () => { provider = b.dataset.who; paintPick(); });
+  }
+  $('mcStartAll').addEventListener('click', startAll);
+  $('mcStopAll').addEventListener('click', stopAll);
+
+  // The menu says how many are on, from the start.
+  setTimeout(async () => {
+    try { take(await api().multiStatus()); } catch (e) { /* not ready yet */ }
+  }, 1500);
+
+  return {
+    screen(slug) {
+      const was = open;
+      open = slug === 'multi';
+      if (open && !was) { said($('mcSaid'), ''); load().then(() => { clearTimeout(timer); timer = setTimeout(poll, 1500); }); }
+      if (!open) { clearTimeout(timer); timer = null; }
+    },
+  };
+})();
+
+const exportPane = (() => {
+  const api = () => window.pywebview.api;
+  let rows = [];                  // each with .el and .box once built
+  let max = 12;
+  const chosen = new Set();       // by file name, kept across searches
+  let onlyChosen = false;
+  let provider = 'all';
+  let loaded = false;
+  let relay = null;               // exportList's word on the relay
+  let via = 'straight';           // or 'relay'
+  let viaChosen = false;          // once picked, a reload does not undo it
+  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
+  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv' };
+
+  const countryName = (cc) => {
+    const c = state.countries.find((x) => x.code === cc);
+    return c ? c.name : nameOf(cc);
+  };
+  const shortHost = (h) => String(h || '').split('.')[0];
+  const timeOf = (r) => (r.ok && r.ms != null ? `${Math.round(r.ms)} ms`
+    : r.ok === false ? 'no answer' : '');
+
+  function defaultName() {
+    const codes = [...new Set(rows.filter((r) => chosen.has(r.file)).map((r) => r.country))];
+    const d = new Date();
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return `relay-${codes.slice(0, 4).join('-') || 'phone'}-${day}`;
+  }
+
+  function mark(who) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', `xp__logo xp__logo--${who}`);
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', MARKS[who] || MARKS.surfshark);
+    svg.append(use);
+    return svg;
+  }
+
+  /* Built once per load. Ticking and searching only change what is shown
+     and what can be ticked - fifteen hundred rows rebuilt on every tick
+     made the box lag behind the click. */
+  function build() {
+    const list = $('xpList');
+    list.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (const r of rows) {
+      const who = MARKS[r.provider] ? r.provider : 'surfshark';
+      const row = document.createElement('label');
+      row.className = 'xp__row';
+      if (r.ok === false) row.dataset.dead = 'true';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.addEventListener('change', () => {
+        if (box.checked) { if (chosen.size < max) chosen.add(r.file); } else chosen.delete(r.file);
+        if ($('xpName').dataset.auto !== 'false') $('xpName').value = defaultName();
+        if (onlyChosen && !chosen.size) onlyChosen = false;
+        paint();
+      });
+      const flag = document.createElement('i');
+      flag.className = 'xp__flag';
+      flag.style.backgroundImage = flagUrl(r.country);
+      const copy = document.createElement('span');
+      copy.className = 'xp__copy';
+      const b = document.createElement('b');
+      b.textContent = r.cityName ? `${countryName(r.country)} · ${r.cityName}` : countryName(r.country);
+      const small = document.createElement('small');
+      small.className = 'mono';
+      small.textContent = `${shortHost(r.host)}  ${r.ip}`;
+      copy.append(b, small);
+      const meta = document.createElement('span');
+      meta.className = 'xp__meta';
+      const t = document.createElement('span');
+      t.className = 'mono';
+      t.textContent = timeOf(r);
+      const logo = mark(who);
+      const by = document.createElement('span');
+      by.className = 'xp__by';
+      by.title = NAMES[who];
+      by.append(logo);
+      meta.append(t, by);
+      row.append(box, flag, copy, meta);
+      r.el = row; r.box = box; r.who = who;
+      r.hay = `${countryName(r.country)} ${r.country} ${r.cityName || ''} ${r.host} ${r.ip} ${NAMES[who]}`.toLowerCase();
+      frag.append(row);
+    }
+    list.append(frag);
+  }
+
+  function paint() {
+    const q = $('xpSearch').value.trim().toLowerCase();
+    const full = chosen.size >= max;
+    let shown = 0;
+    const per = { surfshark: 0, windscribe: 0, nordvpn: 0 };
+    for (const r of rows) {
+      if (!r.el) continue;
+      per[r.who] += 1;
+      const on = chosen.has(r.file);
+      const visible = (!onlyChosen || on) && (provider === 'all' || r.who === provider)
+        && (!q || r.hay.includes(q));
+      r.el.hidden = !visible;
+      if (visible) shown += 1;
+      r.el.dataset.on = String(on);
+      r.box.checked = on;
+      r.box.disabled = !on && full;
+    }
+    for (const b of document.querySelectorAll('#xpWho [data-who]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.who === provider));
+      const n = b.querySelector('.xp__n');
+      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn : per[b.dataset.who];
+    }
+    $('xpEmpty').hidden = shown > 0 || !loaded;
+    $('xpCount').textContent = `${chosen.size} / ${max}`;
+    $('xpCount').dataset.full = String(full);
+    $('xpOnly').hidden = !chosen.size;
+    $('xpOnly').setAttribute('aria-pressed', String(onlyChosen));
+    $('xpGo').disabled = !chosen.size;
+    $('xpGo').textContent = chosen.size ? `Export ${chosen.size}` : 'Export';
+  }
+
+  async function load() {
+    let r;
+    try { r = await api().exportList(); } catch (e) { r = null; }
+    if (!r || !r.ok) {
+      said($('xpSaid'), 'Could not read the server list.', 'bad');
+      return;
+    }
+    max = r.max || 12;
+    relay = r.relay || null;
+    if (!(relay && relay.ss)) via = 'straight';
+    else if (!viaChosen) via = relay.on ? 'relay' : 'straight';
+    paintVia();
+    // Answering first, quickest first; then untested; then the ones that
+    // did not answer - the same order the picker uses.
+    const rank = (x) => (x.ok ? 0 : x.ok === false ? 2 : 1);
+    rows = r.rows.slice().sort((a, b) => rank(a) - rank(b)
+      || (a.ms ?? 1e9) - (b.ms ?? 1e9)
+      || countryName(a.country).localeCompare(countryName(b.country)));
+    const there = new Set(rows.map((x) => x.file));
+    for (const f of [...chosen]) if (!there.has(f)) chosen.delete(f);
+    build();
+    loaded = true;
+    if (!$('xpName').value) $('xpName').value = defaultName();
+    paint();
+  }
+
+  function paintVia() {
+    const has = !!(relay && relay.hasKey);
+    $('xpVia').hidden = !has;
+    if (!has) return;
+    const seg = $('xpViaSeg');
+    seg.dataset.via = via;
+    for (const b of seg.querySelectorAll('.seg__opt')) {
+      b.setAttribute('aria-pressed', String(b.dataset.via === via));
+      if (b.dataset.via === 'relay') b.disabled = !relay.ss;
+    }
+    $('xpViaNote').hidden = !!relay.ss;
+    const p = $('xpPath');
+    p.textContent = '';
+    const hop = (t) => { const x = document.createElement('span'); x.textContent = t; return x; };
+    const wire = () => document.createElement('i');
+    p.append(hop('phone'), wire());
+    if (via === 'relay') {
+      const b = document.createElement('b');
+      b.textContent = relay.host;
+      p.append(b, wire());
+    }
+    p.append(hop('exit'));
+    p.setAttribute('aria-label', via === 'relay' ? `Phone, then your relay ${relay.host}, then the exit` : 'Phone straight to the exit');
+  }
+
+  async function go() {
+    const name = $('xpName').value.trim();
+    $('xpGo').disabled = true;
+    $('xpShow').hidden = true;
+    said($('xpSaid'), 'Choose where to save it…', 'work');
+    let r;
+    try { r = await api().exportConfigs([...chosen], name, via === 'relay' ? 'relay' : null); } catch (e) { r = { ok: false, error: String(e) }; }
+    $('xpGo').disabled = !chosen.size;
+    if (r && r.ok) {
+      said($('xpSaid'), `Saved ${r.count} server${r.count === 1 ? '' : 's'}${r.relay ? ', through your relay,' : ''} to ${r.path}`, 'good');
+      $('xpShow').hidden = false;
+    } else if (r && r.cancelled) {
+      said($('xpSaid'), '');
+    } else {
+      said($('xpSaid'), (r && r.error) || 'Nothing was written.', 'bad');
+      if (r && r.field === 'name') $('xpName').focus();
+    }
+  }
+
+  $('xpSearch').addEventListener('input', paint);
+  $('xpOnly').addEventListener('click', () => { onlyChosen = !onlyChosen; paint(); });
+  for (const b of document.querySelectorAll('#xpWho [data-who]')) {
+    b.addEventListener('click', () => { provider = b.dataset.who; paint(); });
+  }
+  $('xpName').addEventListener('input', () => { $('xpName').dataset.auto = 'false'; });
+  $('xpClear').addEventListener('click', () => {
+    chosen.clear(); onlyChosen = false;
+    $('xpName').dataset.auto = 'true';
+    $('xpName').value = defaultName();
+    said($('xpSaid'), ''); $('xpShow').hidden = true;
+    paint();
+  });
+  $('xpGo').addEventListener('click', go);
+  for (const b of $('xpViaSeg').querySelectorAll('.seg__opt')) {
+    b.addEventListener('click', () => {
+      if (b.disabled || b.dataset.via === via) return;
+      via = b.dataset.via; viaChosen = true;
+      paintVia();
+    });
+  }
+  $('xpShow').addEventListener('click', async () => {
+    const r = await api().showExport();
+    if (r && !r.ok) said($('xpSaid'), r.error, 'bad');
+  });
+
+  return {
+    screen(slug) { if (slug === 'export') load(); },
+  };
+})();
+
 const lanPane = (() => {
   const api = () => window.pywebview.api;
   let on = false;
@@ -2479,6 +3282,10 @@ const lanPane = (() => {
   let snap = null;         // the last lanShareState answer
   let timer = null;
   let note = null;         // {text, kind} from the last press, until the next
+  let notice = '';         // why sharing was turned off at start, until it is on
+  let pwSet = false;       // whether a password is kept (never the password)
+  let pwShown = '';        // the password, while Show is pressed
+  let pwAsking = false;    // the password form is open
 
   const supported = () => typeof api().setLanShare === 'function'
     && typeof api().lanShareState === 'function';
@@ -2489,10 +3296,14 @@ const lanPane = (() => {
     sw.setAttribute('aria-checked', String(on));
     sw.dataset.busy = pressing ? '1' : '0';
     sw.disabled = pressing;
-    $('lanBody').hidden = !on;
+    $('lanBody').hidden = !on || pwAsking;
     $('lanUac').hidden = on;
-    said($('lanSaid'), note ? note.text : '', note && note.kind);
+    $('lanPwAsk').hidden = !pwAsking;
+    said($('lanSaid'), note ? note.text : (!on && notice ? notice : ''),
+         note ? note.kind : (notice ? 'bad' : ''));
     if (!on) return;
+    $('lanPw').textContent = pwShown || '\u2022'.repeat(8);
+    $('lanPwShow').textContent = pwShown ? 'Hide' : 'Show';
 
     const s = snap || {};
     const addrs = s.addrs || [];
@@ -2555,15 +3366,48 @@ const lanPane = (() => {
     }, 10000);
   }
 
-  async function set(want) {
+  /* A password a phone can be typed: 14 characters from letters and digits
+     that cannot be mistaken for each other (no 0/O, 1/l/I). */
+  function suggest() {
+    const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const n = new Uint32Array(14);
+    crypto.getRandomValues(n);
+    return Array.from(n, (x) => abc[x % abc.length]).join('');
+  }
+  const pwValid = (t) => t.length >= 8 && t.length <= 128 && /^[\x20-\x7e]+$/.test(t);
+
+  function askPassword() {
+    pwAsking = true;
+    note = null;
+    $('lanPwIn').value = '';
+    $('lanPwRule').classList.remove('is-bad');
+    paint();
+    $('lanPwIn').focus();
+  }
+
+  async function set(want, password) {
     if (pressing) return;
+    if (want && password === undefined && !pwSet) { askPassword(); return; }
     pressing = true;
     note = { text: want ? 'Waiting for Windows to ask permission…' : 'Turning off…', kind: 'work' };
     paint();
     let r;
-    try { r = await api().setLanShare(want); } catch (err) { r = { ok: false, error: String(err) }; }
+    try {
+      r = password === undefined ? await api().setLanShare(want)
+        : await api().setLanShare(want, password);
+    } catch (err) { r = { ok: false, error: String(err) }; }
     pressing = false;
+    if (r && r.needPassword) {
+      pwSet = false;
+      askPassword();
+      note = { text: r.error, kind: 'bad' };
+      paint();
+      return;
+    }
     if (r && r.ok) {
+      if (password !== undefined) { pwSet = true; pwShown = ''; }
+      pwAsking = false;
+      notice = '';
       on = !!r.lanShare;
       applied = r.applied || null;
       note = r.warning ? { text: r.warning, kind: 'bad' }
@@ -2592,7 +3436,42 @@ const lanPane = (() => {
     poll();
   }
 
-  $('lanSwitch').addEventListener('click', () => set(!on));
+  $('lanSwitch').addEventListener('click', () => {
+    if (pwAsking) { pwAsking = false; paint(); return; }
+    set(!on);
+  });
+  $('lanPwMake').addEventListener('click', () => {
+    $('lanPwIn').value = suggest();
+    $('lanPwRule').classList.remove('is-bad');
+  });
+  $('lanPwCancel').addEventListener('click', () => { pwAsking = false; note = null; paint(); });
+  $('lanPwAsk').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const pw = $('lanPwIn').value;
+    if (!pwValid(pw)) {
+      $('lanPwRule').classList.add('is-bad');
+      $('lanPwRule').textContent = pw.length < 8
+        ? 'At least 8 characters.'
+        : 'Only English letters, digits, spaces and punctuation: a phone has to be able to type it.';
+      return;
+    }
+    $('lanPwRule').textContent = 'English letters, digits, spaces and punctuation.';
+    set(true, pw);
+  });
+  $('lanPwChange').addEventListener('click', askPassword);
+  async function fetchPw() {
+    let r;
+    try { r = await api().lanSharePassword(); } catch (err) { r = null; }
+    return r && r.ok ? r.password : '';
+  }
+  $('lanPwShow').addEventListener('click', async () => {
+    pwShown = pwShown ? '' : await fetchPw();
+    paint();
+  });
+  $('lanCopyPw').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    copyText(btn, await fetchPw());
+  });
   $('lanFix').addEventListener('click', fix);
   $('lanCopyAddr').addEventListener('click', (e) => {
     copyText(e.currentTarget, (snap && snap.addrs && snap.addrs[0]) || '');
@@ -2607,6 +3486,8 @@ const lanPane = (() => {
       $('prefLan').hidden = !has;
       if (!has) return;
       if (!pressing) on = !!info.lanShare;
+      if ('lanSharePasswordSet' in info) pwSet = !!info.lanSharePasswordSet;
+      if ('lanShareNotice' in info) notice = info.lanShareNotice || '';
       paint();
       if (on && visible()) { poll(); schedule(); }
     },
@@ -2625,10 +3506,6 @@ function paintPrefs(info) {
   state.demo = !!info.demo;
   document.documentElement.dataset.demo = state.demo ? '1' : '0';
   $('sysProxy').setAttribute('aria-checked', String(state.systemProxy));
-  if (info.orbMotion) state.orbMotion = info.orbMotion;
-  paintOrbMotion();
-  state.orbStyle = info.orbStyle === 'new' ? 'new' : 'old';
-  paintOrbStyle();
   if (info.theme) applyTheme(info.theme);
   state.onClose = info.onClose || '';
   paintOnClose();
@@ -2643,6 +3520,9 @@ function paintPrefs(info) {
   if (info.reachPerProvider) state.reachPer = info.reachPerProvider;
   paintReachPer();
   paintAbout(info);
+  paintSafety(info);
+  paintPrivacy(info.privacy);
+  paintUpdate(info.update);
   paintFailover(info.failover);
 
   // Whether anything can connect at all. What is signed in as what is the
@@ -3548,7 +4428,7 @@ function ready() {
 async function bootSteps() {
   const info = await window.pywebview.api.boot();
   state.countries = info.countries || [];
-  state.picked = info.picked && info.picked !== 'auto' ? info.picked : 'de';
+  state.picked = info.picked || 'de';
   state.way = info.mode || 'surfshark';
   state.systemProxy = info.systemProxy !== false;
   state.port = info.port || state.port;
@@ -3665,56 +4545,6 @@ async function reconnect() {
   });
 })();
 
-/* Which orb is drawn. A WebGL context belongs to its canvas for good, so a
-   change is a fresh canvas in the same place; the renderer on the old one
-   stops when it finds its canvas gone. */
-function paintOrbStyle() {
-  const style = state.orbStyle === 'new' ? 'new' : 'old';
-  for (const b of $('orbStyle').querySelectorAll('.motions__opt')) {
-    b.setAttribute('aria-pressed', String(b.dataset.style === style));
-  }
-  if (($('hero').dataset.orb || 'new') === style) return;
-  const was = $('orbCanvas');
-  if (!was) return;
-  const fresh = document.createElement('canvas');
-  // Not its size or style: those are the last renderer's, and one that
-  // finds the size already right skips setting up its own projection.
-  for (const a of was.attributes) {
-    if (!['width', 'height', 'style'].includes(a.name)) fresh.setAttribute(a.name, a.value);
-  }
-  was.replaceWith(fresh);
-  // Whatever the last renderer left on the bead rings goes with it.
-  for (const o of document.querySelectorAll('#hero .orbit')) o.removeAttribute('style');
-  initConnectionCore();
-}
-
-$('orbStyle').addEventListener('click', async (e) => {
-  const b = e.target.closest('.motions__opt');
-  if (!b) return;
-  state.orbStyle = b.dataset.style;
-  paintOrbStyle();
-  await window.pywebview.api.setOrbStyle(b.dataset.style);
-});
-
-/* How the orb moves: one of six, saved, and handed to the renderer on its
-   canvas, where it is read every frame. */
-const ORB_MOTIONS = ['float', 'spin', 'pulse', 'liquid', 'sway', 'still'];
-function paintOrbMotion() {
-  const m = ORB_MOTIONS.includes(state.orbMotion) ? state.orbMotion : 'still';
-  const canvas = $('orbCanvas');
-  if (canvas) canvas.dataset.motion = m;
-  for (const b of $('orbMotion').querySelectorAll('.motions__opt')) {
-    b.setAttribute('aria-pressed', String(b.dataset.motion === m));
-  }
-}
-
-$('orbMotion').addEventListener('click', async (e) => {
-  const b = e.target.closest('.motions__opt');
-  if (!b) return;
-  state.orbMotion = b.dataset.motion;
-  paintOrbMotion();
-  await window.pywebview.api.setOrbMotion(b.dataset.motion);
-});
 /* Settings, Accounts: a provider's row opens its own page; the last
    row adds one. */
 for (const card of document.querySelectorAll('.prov')) {
@@ -3724,6 +4554,13 @@ for (const card of document.querySelectorAll('.prov')) {
   const go = () => {
     if (state.screen !== card.dataset.provider) showScreen(card.dataset.provider);
   };
+  // The whole card opens the page, as it is drawn in the list. The tick, the
+  // step button and the refresh are their own controls and do not.
+  card.addEventListener('click', (e) => {
+    if (state.screen !== 'accounts') return;
+    if (e.target.closest('.prov__use, button, a, input')) return;
+    go();
+  });
   // The switch on the row is its own control: pressing it does not open
   // the page.
   head.addEventListener('click', (e) => { if (!e.target.closest('.prov__use')) go(); });
@@ -3741,7 +4578,7 @@ for (const b of document.querySelectorAll('#addProv [data-pick]')) {
   });
 }
 // Try the next account when the one in use is turned away, per provider.
-for (const key of ['surfshark', 'windscribe']) {
+for (const key of PROVIDER_KEYS) {
   const sw = $('fail' + key[0].toUpperCase() + key.slice(1));
   sw.addEventListener('click', async () => {
     const on = sw.getAttribute('aria-checked') !== 'true';
@@ -3752,7 +4589,7 @@ for (const key of ['surfshark', 'windscribe']) {
 }
 function paintFailover(f) {
   if (!f) return;
-  for (const key of ['surfshark', 'windscribe']) {
+  for (const key of PROVIDER_KEYS) {
     $('fail' + key[0].toUpperCase() + key.slice(1))
       .setAttribute('aria-checked', String(f[key] !== false));
   }
@@ -3760,6 +4597,213 @@ function paintFailover(f) {
 $('acctDlgBack').addEventListener('click', () => acctShowForm(false));
 
 /* About: where this copy is, and the way to open each place. */
+/* The kill switch and the lock, from what the app read off the machine:
+   a lock that did not take is never shown as on. */
+function paintSafety(info) {
+  $('killSwitch').setAttribute('aria-checked', String(info.killSwitch !== false));
+  const lock = info.lock || {};
+  $('lockdown').setAttribute('aria-checked', String(!!lock.on));
+  // What the lock cannot hold, when it is on and that is not nothing.
+  const gaps = [].concat(lock.problems || []).filter(Boolean);
+  if (lock.on && lock.leaks) gaps.push(lock.leaks);
+  $('lockSub').textContent = lock.on && gaps.length
+    ? gaps.join(' ')
+    : 'offline whenever Relay is not connected';
+  $('lockSub').classList.toggle('is-bad', !!(lock.on && gaps.length));
+}
+
+/* Settings -> Connection: WebRTC leak protection and geo spoof (guard.py). */
+function paintPrivacy(p) {
+  if (!p) return;
+  $('webrtcGuard').setAttribute('aria-checked', String(!!p.webrtc));
+  $('geoSpoof').setAttribute('aria-checked', String(!!p.geo));
+  const place = p.place;
+  $('geoNote').textContent = p.geo && place
+    ? `now ${place.city || place.country.toUpperCase()} · ${place.zone}`
+    : p.geo ? 'applied when connected: time zone and location'
+      : 'time zone follows the exit, location off';
+}
+window.onPrivacy = paintPrivacy;
+
+$('webrtcGuard').addEventListener('click', async () => {
+  const sw = $('webrtcGuard');
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  sw.disabled = true;
+  said($('privacySaid'), 'Setting the browsers…', 'work');
+  let r;
+  try { r = await window.pywebview.api.setWebrtcGuard(on); } finally { sw.disabled = false; }
+  if (r && r.privacy) paintPrivacy(r.privacy);
+  if (!r || !r.ok) {
+    said($('privacySaid'), (r && r.error) || 'Nothing changed.', 'bad');
+    return;
+  }
+  const open = (r.restart || []).join(', ');
+  said($('privacySaid'), r.said || (on
+    ? 'On. DNS no longer touches your own line. ' +
+      (open ? `${open} ${r.restart.length > 1 ? 'are' : 'is'} open and still leaks WebRTC: quit it fully (also from the tray) and start it again. `
+            : 'Browsers you start from now on are covered. ') +
+      (r.reconnect ? 'Tunnel mode takes it on the next connect.' : '')
+    : 'Off. Iranian sites are looked up on your line again; browsers get their own WebRTC settings back after a restart.'),
+  r.said ? 'bad' : 'good');
+});
+
+$('geoSpoof').addEventListener('click', async () => {
+  const sw = $('geoSpoof');
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  sw.setAttribute('aria-checked', String(on));
+  const r = await window.pywebview.api.setGeoSpoof(on);
+  if (r && r.privacy) paintPrivacy(r.privacy);
+  said($('privacySaid'), on
+    ? 'On. While connected, Windows takes the exit’s time zone and keeps your location from programs.'
+    : 'Off. Time zone and location go back as they were.', 'good');
+});
+
+$('killSwitch').addEventListener('click', async () => {
+  const sw = $('killSwitch');
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  sw.setAttribute('aria-checked', String(on));
+  const r = await window.pywebview.api.setKillSwitch(on);
+  if (!r || !r.ok) { sw.setAttribute('aria-checked', String(!on)); return; }
+  sw.setAttribute('aria-checked', String(r.killSwitch));
+  if (r.held) {
+    said($('safetySaid'), r.held, 'bad');
+  } else if (r.released) {
+    state.blocked = false;
+    window.onDisconnected(null, r.locked);
+    said($('safetySaid'), 'Off, and the block it was holding is lifted.', 'good');
+  } else {
+    said($('safetySaid'), on ? 'A drop now blocks the internet until you reconnect or disconnect.'
+      : 'A drop now falls back to your own line.', 'good');
+  }
+});
+
+$('lockdown').addEventListener('click', async () => {
+  const sw = $('lockdown');
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  sw.setAttribute('aria-checked', String(on));
+  sw.disabled = true;
+  said($('safetySaid'), on ? 'Asking Windows for approval to hold everything but Relay…'
+    : 'Asking Windows for approval to put the firewall back…', 'work');
+  let r;
+  try { r = await window.pywebview.api.setLockdown(on); } finally { sw.disabled = false; }
+  paintSafety({ killSwitch: $('killSwitch').getAttribute('aria-checked') === 'true',
+                lock: (r && r.lock) || {} });
+  if (!r || !r.ok) {
+    said($('safetySaid'), (r && r.error) || 'Nothing changed.', 'bad');
+    return;
+  }
+  said($('safetySaid'), r.said || (r.lock && r.lock.on
+    ? 'On. Whenever Relay is not connected, this PC is offline.'
+    : 'Off. The firewall is back as it was.'), r.said ? 'bad' : 'good');
+  if (state.mode !== 'on' && !(r.lock && r.lock.on)) {
+    setStatus(idleWord(), 'off', '', '');
+  }
+});
+
+/* Settings → Reset network. Connected, the first click only asks: the
+   reset takes the connection down with the hold, and that is said on the
+   button before it happens. */
+$('netReset').addEventListener('click', async () => {
+  const b = $('netReset');
+  const wasOn = state.mode === 'on';
+  if (wasOn && b.dataset.ask !== 'true') {
+    b.dataset.ask = 'true';
+    b.textContent = 'Disconnect and reset';
+    said($('netResetSaid'), 'Relay is connected. This disconnects it first.', 'work');
+    return;
+  }
+  delete b.dataset.ask;
+  b.textContent = 'Reset';
+  busy(b, true);
+  said($('netResetSaid'), 'Windows will ask for administrator rights…', 'work');
+  let r;
+  try { r = await window.pywebview.api.resetNetwork(); } catch (e) { r = { ok: false, error: String(e) }; }
+  busy(b, false);
+  if (r && r.lock) paintSafety({ killSwitch: $('killSwitch').getAttribute('aria-checked') === 'true', lock: r.lock });
+  if (wasOn && r && !r.cancelled) window.onDisconnected(null, false);
+  if (r && r.ok) {
+    said($('netResetSaid'), 'Done. Relay holds nothing now, and every program can go out again.', 'good');
+    if (state.mode !== 'on') setStatus(idleWord(), 'off', '', '');
+  } else {
+    said($('netResetSaid'), (r && r.error) || 'Nothing changed.', r && r.cancelled ? '' : 'bad');
+  }
+});
+
+/* The title bar's Update button: only when GitHub has a newer release. */
+let barUpdate = {};
+function paintUpdate(u) {
+  barUpdate = u || {};
+  const b = $('barUpdate');
+  b.hidden = !barUpdate.newer;
+  if (!barUpdate.newer) return;
+  b.disabled = !!barUpdate.busy;
+  b.classList.remove('is-bad');
+  $('barUpdateText').textContent = barUpdate.busy ? 'Updating…' : `Update ${barUpdate.latest || ''}`.trim();
+  b.title = barUpdate.canInstall
+    ? `Relay ${barUpdate.latest} is out. Download it, restart Relay on it.`
+    : `Relay ${barUpdate.latest} is out. Opens the release page.`;
+}
+window.onUpdate = paintUpdate;
+window.onUpdateProgress = (p) => {
+  const b = $('barUpdate');
+  if (p.error) {
+    b.disabled = false;
+    b.classList.add('is-bad');
+    $('barUpdateText').textContent = 'Update failed';
+    b.title = p.error;
+    return;
+  }
+  b.disabled = true;
+  $('barUpdateText').textContent = p.phase === 'restarting' ? 'Restarting…'
+    : p.total ? `Downloading ${Math.floor((100 * p.done) / p.total)}%` : 'Downloading…';
+};
+$('barUpdate').addEventListener('click', async () => {
+  const b = $('barUpdate');
+  b.disabled = true;
+  b.classList.remove('is-bad');
+  $('barUpdateText').textContent = barUpdate.canInstall ? 'Downloading…' : 'Opening…';
+  const r = await window.pywebview.api.installUpdate();
+  if (!r || !r.ok) {
+    b.disabled = false;
+    b.classList.add('is-bad');
+    $('barUpdateText').textContent = 'Update failed';
+    b.title = (r && r.error) || 'Nothing happened.';
+  } else if (!barUpdate.canInstall) {
+    paintUpdate(barUpdate);
+  }
+});
+
+/* About: whether GitHub has a newer copy. Asked only when pressed. */
+let updateUrl = '';
+$('updateCheck').addEventListener('click', async () => {
+  const b = $('updateCheck');
+  b.disabled = true;
+  $('updateSay').textContent = 'asking GitHub…';
+  let r;
+  try { r = await window.pywebview.api.checkUpdate(); } catch (e) { r = null; }
+  b.disabled = false;
+  if (!r || r.ok === false) {
+    $('updateSay').textContent = (r && r.error) || 'GitHub did not answer. Try again later.';
+    $('updateOpen').hidden = true;
+    return;
+  }
+  if (r.newer) {
+    updateUrl = r.url || '';
+    $('updateTitle').textContent = `Version ${r.latest || r.tag} is out`;
+    $('updateSay').textContent = `this copy is ${r.current || 'older'}`;
+    $('updateTag').textContent = r.tag || '';
+    $('updateOpen').hidden = false;
+  } else {
+    $('updateTitle').textContent = 'Check for a newer version';
+    $('updateSay').textContent = `up to date${r.latest ? ` · newest is ${r.latest}` : ''}`;
+    $('updateOpen').hidden = true;
+  }
+});
+$('updateOpen').addEventListener('click', async () => {
+  const r = await window.pywebview.api.openReleases(updateUrl);
+  if (r && !r.ok) $('updateSay').textContent = r.error;
+});
+
 function paintAbout(info) {
   $('aboutVersion').textContent = `version ${info.version || 'dev'}`;
   $('aboutPort').textContent = `127.0.0.1:${info.port || state.port || ''}`;
@@ -4107,8 +5151,20 @@ $('pinGo').addEventListener('click', async () => {
     await window.pywebview.api.cancelPin();
     return;
   }
+  proxyAskGone();
   const r = await window.pywebview.api.startPin();
-  if (!r.ok) said($('pinSaid'), r.error, 'bad');
+  if (r.ok) return;
+  if (r.kind === 'no-proxy') {
+    said($('pinSaid'), '');
+    proxyAsk($('pinSaid'), r.where, 'Pin',
+      async () => {
+        const d = await window.pywebview.api.startPin('direct');
+        if (!d.ok) said($('pinSaid'), d.error, 'bad');
+      },
+      () => $('pinGo').click());
+    return;
+  }
+  said($('pinSaid'), r.error, 'bad');
 });
 
 $('sweepPick').addEventListener('click', async () => {
@@ -4388,6 +5444,14 @@ const ws = {
   trailY: [],
   solved: false,
   sending: false,     // one submit at a time; the gesture can fire twice
+  // Which puzzle is on screen: 'slider', 'ascii', or null when Windscribe
+  // asked for none - and then the answer sent is empty, as their own client
+  // sends it, rather than the 0 an untouched slider would read.
+  kind: null,
+  // Windscribe answered that this account has two-factor on. The name and
+  // password are still held on the Python side; the next sign-in is a new
+  // token with the code in it.
+  need2fa: false,
 };
 
 const WS_TRAIL_MAX = 50;
@@ -4398,12 +5462,25 @@ function wsHideCaptcha() {
   $('wsCapAnswerWrap').hidden = true;
   $('wsCapSend').hidden = true;
   $('wsCapAnswer').value = '';
+  $('wsCapTwoWrap').hidden = true;
   said($('wsCapErr'), '');
   ws.token = null;
+  ws.kind = null;
   ws.solved = false;
   ws.sending = false;
   ws.trailX = [];
   ws.trailY = [];
+}
+
+/* The two-factor code, from wherever it was typed last: the puzzle's own
+   field when it is showing - typed there it is seconds old when the piece is
+   let go, where one typed before the puzzle may have rolled over - else the
+   sign-in form's. Spaces out, because authenticator apps show "123 456". */
+function wsTwoCode() {
+  const raw = $('wsCapTwoWrap').hidden ? $('acctTwo').value : $('wsCapTwo').value;
+  const code = raw.replace(/\s+/g, '');
+  $('acctTwo').value = code;
+  return code;
 }
 
 function wsShowCaptcha(captcha) {
@@ -4417,7 +5494,13 @@ function wsShowCaptcha(captcha) {
   ws.span = 0;
   ws.solved = false;
   ws.sending = false;
+  ws.kind = captcha.kind === 'ascii' ? 'ascii' : 'slider';
   said($('wsCapErr'), '');
+  // The code rides on the same request as the puzzle's answer, so it is
+  // asked for here, beside the puzzle, whenever the account wants one.
+  const two = ws.need2fa || !!$('acctTwo').value.trim();
+  $('wsCapTwoWrap').hidden = !two;
+  $('wsCapTwo').value = $('acctTwo').value.trim();
 
   if (captcha.kind === 'ascii') {
     // No image to place, so no slider either - the answer is read off the
@@ -4441,7 +5524,9 @@ function wsShowCaptcha(captcha) {
   $('wsCapSend').hidden = true;
   stage.hidden = false;
   rail.hidden = false;
-  said($('wsCapSaid'), 'Drag the piece into the gap, then let go.');
+  said($('wsCapSaid'), two
+    ? 'Type the code showing in your authenticator app, then drag the piece into the gap and let go.'
+    : 'Drag the piece into the gap, then let go.');
 
   const bg = $('wsCapBg');
   const pc = $('wsCapPc');
@@ -4585,17 +5670,41 @@ function wsSolution() {
    side when the puzzle was fetched, so they cross the bridge once. */
 async function wsSubmit() {
   if (ws.sending || !ws.token) return;
+  const code = wsTwoCode();
+  if (ws.need2fa && !code) {
+    // Nothing has been sent, so the token is still good: say what is
+    // missing and put the piece back, rather than spend the token on a
+    // login Windscribe would refuse for the same reason again.
+    const where = $('wsCapDlg').open ? $('wsCapErr') : $('acctNewSaid');
+    said(where, 'Type the two-factor code first.', 'bad');
+    ws.left = 0;
+    $('wsCapPc').style.transform = 'translateX(0px)';
+    $('wsCapKnob').style.transform = 'translateX(0px)';
+    if ($('wsCapDlg').open) $('wsCapTwo').focus(); else $('acctTwo').focus();
+    acctBusy(false);
+    busy($('acctSave'), false);
+    return;
+  }
   ws.sending = true;
-  const ascii = !$('wsCapAscii').hidden;
   said($('wsCapSaid'), 'Checking...');
   said($('wsCapErr'), '');
 
   const r = await window.pywebview.api.windscribeFinish(
     ws.token,
-    // The drawn puzzle answers with where it was let go; the text one
-    // answers with what was typed.
-    ascii ? $('wsCapAnswer').value.trim() : wsSolution(),
-    ws.trailX, ws.trailY, $('acctTwo').value.trim());
+    // The drawn puzzle answers with where it was let go; the text one with
+    // what was typed; no puzzle at all with nothing.
+    ws.kind === 'ascii' ? $('wsCapAnswer').value.trim()
+      : ws.kind === 'slider' ? wsSolution() : '',
+    ws.trailX, ws.trailY, code);
+
+  if (!r.ok && r.need2fa) {
+    // The password was right; two-factor is what Windscribe wants. The
+    // sign-in stays open on the Python side, and Continue starts it again
+    // with the code - a new token, and a new puzzle if they ask for one.
+    wsHideCaptcha();
+    acctAsk2fa(r);
+    return;
+  }
 
   if (!r.ok) {
     // The token and the puzzle are both spent now, whatever went wrong -
@@ -4603,22 +5712,30 @@ async function wsSubmit() {
     // So the dialog closes and the pane says what happened, with the reason
     // where the rest of the sign-in's answers appear.
     wsHideCaptcha();
+    acctNo2fa();
     said($('acctNewSaid'), r.why ? r.error + ' (' + r.why + ')' : r.error, 'bad');
     // Deliberately not retried on its own. note.md records an account
     // blocked after about seventy security alerts, and the way to get there
     // is something that tries again without being asked.
     acctBusy(false);
+    busy($('acctSave'), false);
     await acctRefresh();
     return;
   }
 
   wsHideCaptcha();
+  ws.need2fa = false;
   acctBusy(false);
   acctShowForm(false);
   if (r.credentials) {
-    said($('acctSaid'), 'Signed in as ' + r.username + '. The proxy credential '
+    // Free or Pro decides which servers it is given, so it is said here:
+    // "Free · 1.2 of 10 GB used", and the whole sentence when the month is
+    // already used up - signed in is not the same as able to connect.
+    said($('acctSaid'), 'Signed in as ' + r.username
+      + (r.usage ? ' (' + r.usage + ')' : '') + '. The proxy credential '
       + 'is on file' + (r.remembered ? ' and the password is remembered' : '')
-      + '.', 'good');
+      + '.' + (r.limit ? ' ' + r.limit : ''), r.limit ? 'bad' : 'good');
+    if (r.limit) setHint(r.limit, true);
     prepareServers('windscribe');
   } else {
     said($('acctSaid'), 'Signed in as ' + r.username + ', but the proxy '
@@ -4895,7 +6012,7 @@ const acct = {
 function acctBusy(on) {
   for (const id of ['acctSave', 'acctCancel', 'acctUser',
                     'acctPass', 'acctTwo', 'acctLabel', 'wsRefresh',
-                    'useSurfsharkDo', 'useWindscribeDo']) {
+                    'useSurfsharkDo', 'useWindscribeDo', 'useNordvpnDo']) {
     const el = $(id);
     if (el) el.disabled = on;
   }
@@ -4938,18 +6055,37 @@ function acctPaint() {
     // use, then whether it can be used without typing anything again.
     sub.textContent = [
       row.active ? null : 'spare',
+      // "Free · 3.2 of 10 GB used" or "Pro": which server list the account
+      // gets, and for a free one how much of the month is gone. Ahead of the
+      // username, because a narrow row is cut from the end.
+      row.provider === 'windscribe' ? (row.usage || null) : null,
       row.username && row.username !== row.label ? row.username : null,
-      row.provider === 'windscribe' && row.signedIn ? 'signed in' : null,
+      row.provider === 'windscribe' && row.signedIn && !row.usage ? 'signed in' : null,
+      row.provider === 'nordvpn' && row.signedIn ? 'signed in' : null,
       row.hasPassword ? 'password remembered' : null,
     ].filter(Boolean).join(' · ') || 'not set up';
     who.append(name, sub);
+    // Past its allowance is the one thing about a Windscribe account worth
+    // a line of its own: every server turns it away, and nothing here says
+    // why except Windscribe.
+    if (row.limit) {
+      const out = document.createElement('span');
+      out.className = 'acct__health';
+      out.dataset.state = 'refused';
+      out.textContent = row.plan && row.plan.premium
+        ? 'Pro plan has run out' : row.plan && row.plan.status === 3
+          ? 'Disabled by Windscribe' : 'Free data used up for this month';
+      out.title = row.limit;
+      who.append(out);
+    }
     // What the servers last said about it, so a dead account shows here
     // rather than at the next Connect. Only a refusal is worth a line of its
     // own; "worked" goes in the tooltip.
     const health = row.health || {};
     if (health.state) {
       const when = health.at ? whenAgo(health.at) : '';
-      if (health.state === 'refused') {
+      // A limit line above already says why, and says it better.
+      if (health.state === 'refused' && !row.limit) {
         const bad = document.createElement('span');
         bad.className = 'acct__health';
         bad.dataset.state = 'refused';
@@ -4957,7 +6093,7 @@ function acctPaint() {
         bad.title = 'Check the service username and password on the '
           + 'provider’s site; they change when you reset them there.';
         who.append(bad);
-      } else {
+      } else if (health.state !== 'refused') {
         el.title = `Worked${when ? ` ${when}` : ''}`;
       }
     }
@@ -5028,6 +6164,7 @@ function acctPaint() {
   // never anything to refresh.
   const ws = acct.rows.find((r) => r.provider === 'windscribe' && r.active);
   $('wsRefresh').hidden = !ws;
+  $('wsRefreshCard').hidden = !ws;
 }
 
 /* The number across the top of Accounts: how many providers have both an
@@ -5036,7 +6173,7 @@ function acctPaint() {
    because either can change without the other. */
 function paintAcctHero() {
   const per = state.provState || {};
-  const keys = ['surfshark', 'windscribe'];
+  const keys = PROVIDER_KEYS;
   const ready = keys.filter((k) => (per[k] || {}).usable).length;
   $('acctReadyN').textContent = String(ready);
   $('acctReadyN').closest('.accthero').dataset.ready = ready ? '1' : '0';
@@ -5094,6 +6231,8 @@ async function paintDemoAccounts() {
 
 function acctShowForm(on) {
   const dlg = $('acctDlg');
+  // Opened fresh or put away, a sign-in left waiting for its code is over.
+  acctNo2fa();
   if (!on) {
     shut(dlg);
     return;
@@ -5118,8 +6257,12 @@ function provWho(key) {
   const who = row && (row.label || row.username || '');
   // A dead account in use says so first, on the row people actually see -
   // the per-account line is one page further in.
-  const dead = row && row.active && row.health && row.health.state === 'refused';
-  count.textContent = (dead ? 'Account turned away · ' : '')
+  const spent = row && row.active && row.limit;
+  const dead = spent || (row && row.active && row.health && row.health.state === 'refused');
+  const plan = (row && row.plan) || {};
+  count.textContent = (spent
+    ? (plan.status === 3 ? 'Account disabled · ' : plan.premium ? 'Pro plan ran out · ' : 'Out of free data · ')
+    : dead ? 'Account turned away · ' : '')
     + (who ? `${who} · ${says}` : says);
   if (dead) count.dataset.health = 'refused';
   else delete count.dataset.health;
@@ -5138,7 +6281,14 @@ const ACCT_HERO = {
   windscribe: {
     mark: '#i-ws',
     say: 'Your Windscribe login. A short puzzle comes next, asked once.',
-    user: 'Username or email', hint: 'your Windscribe login', go: 'Continue to the puzzle',
+    user: 'Username', hint: 'your Windscribe username', go: 'Continue to the puzzle',
+  },
+  // No fields of ours: the email and password go into NordVPN's own page,
+  // opened in a window, and only its service credential comes back.
+  nordvpn: {
+    mark: '#i-nv',
+    say: 'Sign in on NordVPN’s own page, in a window that opens next. Your password never passes through Relay.',
+    user: 'Link from NordVPN', hint: 'nordvpn://login?…exchange_token=…', go: 'Sign in with NordVPN',
   },
 };
 
@@ -5160,7 +6310,70 @@ function acctSetProvider(which) {
   $('acctUser').placeholder = spec.hint;
   // Two-factor is a login thing, and only one of these is a login.
   $('acctTwoWrap').hidden = which !== 'windscribe';
+  // NordVPN takes its login on its own page. The link field comes back only
+  // when the window could not be opened and the browser was used instead.
+  nv.paste = false;
+  $('acctUserWrap').hidden = which === 'nordvpn';
+  $('acctPassWrap').hidden = which === 'nordvpn';
+  $('acctSafeTo').closest('.addacct__safe').hidden = which === 'nordvpn';
   said($('acctNewSaid'), '');
+}
+
+/* -- NordVPN ------------------------------------------------------------ */
+
+const nv = { paste: false };
+
+/* The window does the sign-in; this waits for it. */
+async function nvSignIn() {
+  const label = $('acctLabel').value.trim();
+  if (nv.paste) {
+    const link = $('acctUser').value.trim();
+    if (!link) { said($('acctNewSaid'), 'Paste the link from NordVPN’s Continue button.', 'bad'); return; }
+    busy($('acctSave'), true);
+    acctBusy(true);
+    said($('acctNewSaid'), 'Finishing…', 'work');
+    const r = await window.pywebview.api.nordvpnFromLink(link);
+    acctBusy(false);
+    busy($('acctSave'), false);
+    await nvDone(r);
+    return;
+  }
+  busy($('acctSave'), true);
+  acctBusy(true);
+  said($('acctNewSaid'), 'Sign in in the NordVPN window. This waits for it.', 'work');
+  let r;
+  try {
+    r = await window.pywebview.api.nordvpnSignIn(label);
+  } catch (e) {
+    r = { ok: false, error: `${e?.message || e}` };
+  }
+  acctBusy(false);
+  busy($('acctSave'), false);
+  if (r && r.paste) {
+    // No window: NordVPN opened in the browser, and its Continue button's
+    // link is what finishes it.
+    nv.paste = true;
+    $('acctUserWrap').hidden = false;
+    $('acctUser').value = '';
+    $('acctUser').focus();
+    $('acctSave').textContent = 'Finish';
+    said($('acctNewSaid'), r.error, 'bad');
+    return;
+  }
+  await nvDone(r);
+}
+
+async function nvDone(r) {
+  if (!r || !r.ok) {
+    said($('acctNewSaid'), (r && r.error) || 'The sign-in did not finish.',
+      r && r.cancelled ? '' : 'bad');
+    return;
+  }
+  acctShowForm(false);
+  said($('acctSaid'), r.spare ? `Added as a spare: ${r.label}.` : `Signed in and in use: ${r.label}.`, 'good');
+  await acctRefresh();
+  await refreshPrefs();
+  prepareServers('nordvpn');
 }
 
 
@@ -5168,6 +6381,16 @@ $('acctCancel').addEventListener('click', () => acctShowForm(false));
 $('acctDlgClose').addEventListener('click', () => acctShowForm(false));
 
 $('acctSave').addEventListener('click', async () => {
+  if (acct.provider === 'nordvpn') {
+    await nvSignIn();
+    return;
+  }
+  // Waiting for a two-factor code: the password has already been sent and
+  // cleared, so this is the second half of the same sign-in, not a new one.
+  if (acct.provider === 'windscribe' && ws.need2fa) {
+    await wsContinue2fa();
+    return;
+  }
   const user = $('acctUser').value.trim();
   const pass = $('acctPass').value;
   const label = $('acctLabel').value.trim();
@@ -5211,6 +6434,11 @@ $('acctSave').addEventListener('click', async () => {
     return;
   }
   $('acctPass').value = '';
+  await wsBegun(r);
+});
+
+/* Half one has answered: a token, and a puzzle or none. */
+async function wsBegun(r) {
   ws.token = r.token;
   if (r.captcha) {
     // The puzzle is the wait now, and it is a picture on the screen in front
@@ -5220,11 +6448,57 @@ $('acctSave').addEventListener('click', async () => {
     wsShowCaptcha(r.captcha);
     said($('acctNewSaid'), 'Solve the puzzle to finish.');
   } else {
+    // Windscribe asked for no puzzle this time, which it is allowed to do -
+    // its own client goes straight on to the login then, and so does this.
     said($('acctNewSaid'), 'Signing in…', 'work');
     await wsSubmit();
     busy($('acctSave'), false);
   }
-});
+}
+
+/* Windscribe said this account has two-factor on, or that the code sent had
+   rolled over. The form asks for the code, and Save becomes the way on. */
+function acctAsk2fa(r) {
+  ws.need2fa = true;
+  acctBusy(false);
+  busy($('acctSave'), false);
+  $('acctTwoWrap').hidden = false;
+  $('acctTwo').value = '';
+  $('acctSave').textContent = 'Continue with the code';
+  said($('acctNewSaid'), r.error, r.bad2fa ? 'bad' : '');
+  $('acctTwo').focus();
+}
+
+/* Back to an ordinary sign-in, the held one forgotten on both sides. */
+function acctNo2fa() {
+  if (!ws.need2fa) return;
+  ws.need2fa = false;
+  $('acctSave').textContent = ACCT_HERO.windscribe.go;
+  try { window.pywebview.api.windscribeCancel(); } catch (_) { /* gone */ }
+}
+
+/* Continue, with the code typed: a fresh sign-in from the name and password
+   still held on the Python side - one press, one attempt. */
+async function wsContinue2fa() {
+  const code = $('acctTwo').value.replace(/\s+/g, '');
+  if (!code) {
+    said($('acctNewSaid'), 'Type the code from your authenticator app.', 'bad');
+    $('acctTwo').focus();
+    return;
+  }
+  busy($('acctSave'), true);
+  acctBusy(true);
+  said($('acctNewSaid'), 'Asking Windscribe…', 'work');
+  const r = await window.pywebview.api.windscribeRestart();
+  if (!r.ok) {
+    acctNo2fa();
+    acctBusy(false);
+    busy($('acctSave'), false);
+    said($('acctNewSaid'), r.error, 'bad');
+    return;
+  }
+  await wsBegun(r);
+}
 
 /* -- using and dropping ------------------------------------------------ */
 
@@ -5236,9 +6510,13 @@ async function acctUse(id, btn) {
   acctBusy(false);
   busy(btn, false);
   if (!r.ok) { said($('acctSaid'), r.error, 'bad'); return; }
-  said($('acctSaid'), `Now using ${r.label}.`, 'good');
+  said($('acctSaid'), `Now using ${r.label}.` + (r.limit ? ` ${r.limit}` : ''),
+    r.limit ? 'bad' : 'good');
   await acctRefresh();
   await refreshPrefs();
+  // A free account put in use over a Pro one's servers, or the other way
+  // round: those servers turn it away, so its own list is fetched and pinned.
+  if (r.refetch) prepareServers('windscribe');
 }
 
 async function acctRemove(id, label, btn) {
@@ -5276,6 +6554,22 @@ async function fetchSurfshark(btn) {
   await refreshPrefs();
 }
 
+async function fetchNordvpn(btn) {
+  busy(btn, true);
+  acctBusy(true);
+  said($('provSaid'), 'Asking NordVPN…', 'work');
+  const r = await window.pywebview.api.nordvpnServers();
+  acctBusy(false);
+  busy(btn, false);
+  if (!r.ok) { said($('provSaid'), r.error, 'bad'); return; }
+  // Written pinned: NordVPN's list carries the addresses, so there is no
+  // second step after this one.
+  said($('provSaid'), `${r.total} servers in ${r.cities} cities, ready to use`
+    + (r.removed ? `; ${r.removed} that NordVPN no longer lists were taken away` : '')
+    + '.', 'good');
+  await refreshPrefs();
+}
+
 async function fetchWindscribe(btn) {
   busy(btn, true);
   acctBusy(true);
@@ -5284,7 +6578,10 @@ async function fetchWindscribe(btn) {
   acctBusy(false);
   busy(btn, false);
   if (!r.ok) { said($('provSaid'), r.error, 'bad'); return; }
-  said($('provSaid'), `${r.written} fetched.`, 'good');
+  said($('provSaid'), `${r.written} fetched`
+    + (r.tier === 'free' ? ' — the free servers, for a free account' : '')
+    + (r.pruned ? `; ${r.pruned} that this account cannot use were taken away` : '')
+    + '.', 'good');
   // The card is what says what happens next, and it can only say it once it
   // has been told there are three hundred configs waiting to be pinned.
   await refreshPrefs();
@@ -5340,7 +6637,8 @@ async function provDo(key, step, btn) {
     return;
   }
   if (step === 'fetch' || step === 'update') {
-    await (key === 'windscribe' ? fetchWindscribe(btn) : fetchSurfshark(btn));
+    await (key === 'windscribe' ? fetchWindscribe(btn)
+      : key === 'nordvpn' ? fetchNordvpn(btn) : fetchSurfshark(btn));
     return;
   }
   // Pinned from here, with the way it looks names up taken from Settings ›
@@ -5355,8 +6653,24 @@ async function provDo(key, step, btn) {
   state.pinRow = key;
   state.pinDone = null;
   pinRowSays('Starting…');
+  proxyAskGone();
   const started = await window.pywebview.api.startPin();
   if (!started || !started.ok) {
+    if (started && started.kind === 'no-proxy') {
+      pinRowSays('Proxy not reached');
+      proxyAsk($('provSaid'), started.where, 'Pin',
+        async () => {
+          pinRowSays('Starting…');
+          const d = await window.pywebview.api.startPin('direct');
+          if (!d || !d.ok) {
+            state.pinRow = null;
+            said($('provSaid'), (d && d.error) || 'Pinning could not start.', 'bad');
+            refreshPrefs();
+          }
+        },
+        () => provDo(key, step, btn));
+      return;
+    }
     state.pinRow = null;
     said($('provSaid'), (started && started.error) || 'Pinning could not start.', 'bad');
     refreshPrefs();
@@ -5385,8 +6699,23 @@ $('wsRefresh').addEventListener('click', async (e) => {
     said($('provSaid'), r.error + ' — sign in again to get a new one.', 'bad');
     return;
   }
-  said($('provSaid'), 'Still good.', 'good');
+  // The credential being good is not the account being able to connect:
+  // a used-up free month refreshes perfectly and is refused everywhere.
+  if (r.limit) {
+    said($('provSaid'), r.limit, 'bad');
+    setHint(r.limit, true);
+  } else {
+    said($('provSaid'), 'Still good' + (r.usage ? ` — ${r.usage}` : '') + '.', 'good');
+  }
   await acctRefresh();
+  // Gone free or gone Pro since the servers were fetched: the other list's.
+  if (r.refetch) prepareServers('windscribe');
+});
+
+// The card's own refresh, in the list: the same ask as the one on the page.
+$('wsRefreshCard').addEventListener('click', (e) => {
+  e.stopPropagation();
+  $('wsRefresh').click();
 });
 
 $('acctPeek').addEventListener('click', () => {
@@ -5463,7 +6792,7 @@ function fillFloor() {
 }
 
 /* A provider's page is the accounts screen showing that one provider. */
-const PROV_PAGES = ['surfshark', 'windscribe'];
+const PROV_PAGES = PROVIDER_KEYS;
 function showScreen(slug) {
   const prov = PROV_PAGES.includes(slug) ? slug : null;
   const real = prov ? 'accounts' : slug;
@@ -5486,8 +6815,11 @@ function showScreen(slug) {
   state.screen = found ? slug : null;
   splitPane.hide();
   lanPane.screen(state.screen);
+  exportPane.screen(state.screen);
+  multiPane.screen(state.screen);
   if (state.screen === 'iran') iranPage.opened();
   if (state.screen === 'addprov') paintAddProv();
+  if (state.screen === 'relay') { relayPaintScreen(); relayRefresh(); }
   // The floor belongs to the top level and nowhere else. Behind a screen
   // full of panes it would be texture under furniture; behind four rows and
   // a lot of nothing it is the reason the nothing has a bottom to it.
@@ -5509,10 +6841,10 @@ function showSettingsMenu() {
 
 /* One level up. A screen reached from inside another goes back to that one
    rather than to the menu: Other devices is opened from Connection. */
-const SCREEN_PARENT = { surfshark: 'accounts', windscribe: 'accounts',
+const SCREEN_PARENT = { surfshark: 'accounts', windscribe: 'accounts', nordvpn: 'accounts',
   addprov: 'accounts', apps: 'routing', sites: 'routing', iran: 'routing' };
 function paintAddProv() {
-  for (const key of ['surfshark', 'windscribe']) {
+  for (const key of PROVIDER_KEYS) {
     const n = acct.rows.filter((r) => r.provider === key).length;
     const pill = $('addProv' + key[0].toUpperCase() + key.slice(1));
     pill.textContent = n ? `${n} account${n === 1 ? '' : 's'}` : 'none';
@@ -5564,7 +6896,7 @@ for (const dlg of document.querySelectorAll('dialog.sheet')) {
    them together would mean the only way to stop using a provider was to sign
    out of it - which throws away the session that took a captcha to get. */
 
-const PROVIDER_NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
+const PROVIDER_NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordvpn: 'NordVPN' };
 
 /* The mark that stands for each provider wherever one has to be named in the
    space of a character. An initial was doing this job, and an initial is a
@@ -5572,7 +6904,7 @@ const PROVIDER_NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
    name read as a column of letters, not as two companies. The marks are the
    ones already in the sprite, monochrome, so they take the colour the tag is
    already given for how that provider is doing there. */
-const PROVIDER_MARK = { surfshark: '#i-ss', windscribe: '#i-ws' };
+const PROVIDER_MARK = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv' };
 
 function providerMark(key, className) {
   const href = PROVIDER_MARK[key];
@@ -5591,7 +6923,7 @@ function paintUse(info) {
   state.providers = chosen;
   state.provState = per;
 
-  for (const key of ['surfshark', 'windscribe']) {
+  for (const key of PROVIDER_KEYS) {
     const cap = key[0].toUpperCase() + key.slice(1);
     const box = $('use' + cap);
     const count = $('use' + cap + 'N');
@@ -5650,6 +6982,10 @@ function paintUse(info) {
     if (state.pinRow !== key) {
       $('use' + cap + 'PinSay').textContent = state.pinDone && state.pinDone.key === key
         ? state.pinDone.text
+        // NordVPN's list carries each server's address, so its servers are
+        // written already pinned: the row stays, with nothing left for it.
+        : key === 'nordvpn' ? (has.servers ? `all ${has.servers} came pinned`
+          : 'they arrive pinned with Get servers')
         : has.waiting ? `${has.waiting} waiting to be pinned`
           : has.servers ? `${has.servers} pinned, none waiting` : 'nothing to pin yet';
     }
@@ -5676,7 +7012,7 @@ function paintUse(info) {
 }
 
 async function commitUse() {
-  const want = ['surfshark', 'windscribe']
+  const want = PROVIDER_KEYS
     .filter((k) => $('use' + k[0].toUpperCase() + k.slice(1)).checked);
   said($('useSaid'), 'Applying…');
   const r = await window.pywebview.api.setProviders(want);
@@ -5696,7 +7032,7 @@ async function commitUse() {
   // drops anything that turned out to be unusable between the click and the
   // call, and a card left showing the ask would be showing a choice nobody
   // is connecting through.
-  for (const key of ['surfshark', 'windscribe']) {
+  for (const key of PROVIDER_KEYS) {
     const b = $('use' + key[0].toUpperCase() + key.slice(1));
     b.checked = r.providers.includes(key);
     b.closest('.prov').dataset.on = b.checked ? '1' : '0';
@@ -6144,8 +7480,9 @@ async function toggleExits(code, after) {
 
     const said_ = exitCell(x.ok, x.ms, x.why);
 
-    void meta;   // the address is not shown in the quiet list
-    row.append(sign, name, said_);
+    // The address, as the list showed it before the redesign: with several
+    // servers in one city it is the one thing that tells them apart.
+    row.append(sign, name, meta, said_);
     if (!inFavourites()) row.append(starFor(`file:${x.file}`));
     box.append(row);
   }
@@ -6238,6 +7575,29 @@ function providerTag(key, count, tested, ok, ping) {
       : `none of ${tested} answered`;
   t.title = `${name} · ${count} relay${count === 1 ? '' : 's'} · ${said_}`;
   return t;
+}
+
+/* Which providers this list has signs for, in the order they are always
+   drawn in. Only the ones that actually back something: a column standing
+   empty down the whole list is 18px of nothing on every row. */
+function tagColumns() {
+  const seen = new Set();
+  for (const c of state.countries || []) {
+    const by = c.by || {};
+    for (const key of Object.keys(by)) if (by[key] > 0) seen.add(key);
+  }
+  const known = Object.keys(PROVIDER_NAMES).filter((k) => seen.has(k));
+  const rest = [...seen].filter((k) => !(k in PROVIDER_NAMES)).sort();
+  return known.concat(rest);
+}
+
+/* A provider's column, where this country has no such provider. It holds the
+   space and says nothing - the row__tag--none rule takes the box away and
+   leaves the width. */
+function tagGap() {
+  const el = document.createElement('span');
+  el.className = 'row__tag row__tag--none';
+  return el;
 }
 
 function isFavourite(code) {
@@ -6829,10 +8189,9 @@ function paintSourceHead() {
     tab.disabled = !r;
     tab.setAttribute('aria-selected', String(tab.dataset.source === here));
   }
-  // The three tabs are the whole choice now; the button that opened the
-  // other pools is gone from the head. A list left on one of those still
-  // leaves by any tab, none of which reads as selected.
-  $('sourcePick').hidden = true;
+  // The line above the list is the choice again (the look from before the
+  // redesign): it names the pool and opens the sheet with every one of them.
+  $('sourcePick').hidden = false;
 }
 $('srcTabs').addEventListener('click', (e) => {
   const tab = e.target.closest('[data-source]');
@@ -6978,34 +8337,73 @@ for (const b of $('welcomeDlg').querySelectorAll('[data-provider]')) {
 /* The setup: an account's servers fetched and then pinned, with each step
    shown as it happens. What the Android app does on its own after a sign-in
    - and what this app used to leave to two buttons in Settings. */
-const setup = { provider: null, finish: null };
+const setup = { provider: null, finish: null, retry: null };
 
 function setupAt(step, at) {
   const row = $('setupDlg').querySelector(`.steps__row[data-step="${step}"]`);
   row.dataset.at = at;
 }
 
-function setupFail(why) {
+// Which of the two endings the sheet is showing: a failure to try again
+// from, or a proxy that is not answering, where the way on is to pin
+// directly this once.
+function setupEnd(tone) {
+  const dlg = $('setupDlg');
+  dlg.querySelector('.logo-mark').classList.remove('logo-mark--spin');
   $('setupTitle').textContent = 'Setup did not finish';
-  $('setupError').textContent = why || 'Something went wrong.';
-  $('setupError').hidden = false;
+  $('setupWhy').dataset.tone = tone;
+  $('setupWhy').hidden = false;
   $('setupAgain').hidden = false;
-  $('setupDlg').querySelector('.logo-mark').classList.remove('logo-mark--spin');
+  $('setupAlt').hidden = tone !== 'warn';
+  $('setupProxy').hidden = tone !== 'warn';
   setup.finish = null;
+}
+
+function setupFail(why) {
+  try { window.pywebview.api.logSetup(setup.provider, why || 'no reason given'); } catch (e) { /* no backend */ }
+  setupAt('pinning', $('setupDlg').querySelector('[data-step="servers"]').dataset.at === 'done'
+    ? 'fail' : 'todo');
+  if ($('setupDlg').querySelector('[data-step="servers"]').dataset.at === 'now') setupAt('servers', 'fail');
+  $('setupWhyCap').textContent = 'WHAT WENT WRONG';
+  $('setupError').textContent = why || 'Something went wrong.';
+  $('setupWhyKeep').hidden = true;
+  $('setupRetry').textContent = 'Try again';
+  setup.retry = () => prepareServers(setup.provider);
+  setupEnd('bad');
+}
+
+// The proxy pinning is set to look names up through is not answering. Not a
+// failure to retry blindly: the question is whether to go round it.
+function setupProxyDown(where) {
+  setupAt('pinning', 'warn');
+  $('setupWhyCap').textContent = 'PROXY NOT REACHED';
+  $('setupError').replaceChildren(
+    'Nothing answered at ', Object.assign(document.createElement('span'),
+      { className: 'mono', textContent: where || 'your proxy' }),
+    '. Pin directly instead?');
+  $('setupWhyKeep').textContent = 'Just this once. Your proxy setting stays as it is.';
+  $('setupWhyKeep').hidden = false;
+  $('setupRetry').textContent = 'Pin directly';
+  setup.retry = () => setupPin('direct');
+  setupEnd('warn');
+}
+
+function setupWorking() {
+  $('setupTitle').textContent = 'Getting your servers ready';
+  $('setupWhy').hidden = true;
+  $('setupAgain').hidden = true;
+  $('setupDlg').querySelector('.logo-mark').classList.add('logo-mark--spin');
 }
 
 async function prepareServers(provider) {
   const dlg = $('setupDlg');
-  const name = provider === 'windscribe' ? 'Windscribe' : 'Surfshark';
+  const name = PROVIDER_NAMES[provider] || 'Surfshark';
   setup.provider = provider;
-  $('setupTitle').textContent = 'Getting your servers ready';
+  setupWorking();
   $('setupSigned').textContent = `Signed in to ${name}`;
   $('setupServers').textContent = `Getting ${name}'s server list`;
-  $('setupError').hidden = true;
-  $('setupAgain').hidden = true;
   $('setupDetail').textContent = '';
   $('setupBar').style.width = '2%';
-  dlg.querySelector('.logo-mark').classList.add('logo-mark--spin');
   setupAt('servers', 'now');
   setupAt('pinning', 'todo');
   shut($('welcomeDlg'));
@@ -7013,16 +8411,52 @@ async function prepareServers(provider) {
 
   const got = await (provider === 'windscribe'
     ? window.pywebview.api.windscribeServers()
-    : window.pywebview.api.surfsharkServers());
+    : provider === 'nordvpn' ? window.pywebview.api.nordvpnServers()
+      : window.pywebview.api.surfsharkServers());
   if (!got || !got.ok) { setupFail(got && got.error); return false; }
   setupAt('servers', 'done');
-  setupAt('pinning', 'now');
+
+  // NordVPN's arrive pinned - its list carries the addresses - so the
+  // pinning step is already done.
+  if (provider === 'nordvpn') {
+    setupAt('pinning', 'done');
+    await refreshPrefs();
+    $('setupTitle').textContent = 'Ready';
+    $('setupDetail').textContent = `${got.total} servers in ${got.cities} cities`;
+    $('setupBar').style.width = '100%';
+    dlg.querySelector('.logo-mark').classList.remove('logo-mark--spin');
+    if (state.mode === 'off') {
+      setStatus(idleWord(), 'off', '', '');
+      setHint(`${state.countries.length} countries ready.`);
+    }
+    render();
+    setTimeout(() => shut(dlg), 1200);
+    return true;
+  }
 
   const aimed = await window.pywebview.api.pinForProvider(provider);
-  if (!aimed || !aimed.ok) { setupFail(aimed && aimed.error); return false; }
+  if (!aimed || !aimed.ok) { setupAt('pinning', 'now'); setupFail(aimed && aimed.error); return false; }
+  return setupPin(null);
+}
+
+// The pinning step on its own, so "Pin directly" can run it again without
+// fetching the server list a second time.
+async function setupPin(route) {
+  const dlg = $('setupDlg');
+  setupWorking();
+  setupAt('pinning', 'now');
+  $('setupDetail').textContent = route === 'direct' ? 'directly, this once' : '';
+  $('setupBar').style.width = '2%';
   const finished = new Promise((resolve) => { setup.finish = resolve; });
-  const started = await window.pywebview.api.startPin();
-  if (!started || !started.ok) { setupFail(started && started.error); return false; }
+  const started = await window.pywebview.api.startPin(route);
+  if (!started || !started.ok) {
+    if (started && started.kind === 'no-proxy' && route !== 'direct') {
+      setupProxyDown(started.where);
+    } else {
+      setupFail(started && started.error);
+    }
+    return false;
+  }
   const p = await finished;
 
   await refreshPrefs();
@@ -7067,7 +8501,9 @@ window.onPin = (p) => {
   }
 };
 
-$('setupRetry').addEventListener('click', () => prepareServers(setup.provider));
+$('setupRetry').addEventListener('click', () => (setup.retry || (() => prepareServers(setup.provider)))());
+$('setupAlt').addEventListener('click', () => setupPin(null));
+$('setupProxy').addEventListener('click', () => { shut($('setupDlg')); openPrefsAt('proxy'); });
 $('setupClose').addEventListener('click', () => shut($('setupDlg')));
 
 /* Which signed-in providers have nothing to connect through yet. */
@@ -7181,4 +8617,318 @@ for (const b of $('onClose').querySelectorAll('.seg__opt')) {
     paintOnClose();
     await window.pywebview.api.setOnClose(state.onClose);
   });
+}
+
+
+/* ---------------------------------------------------- the upstream relay */
+
+/* Your own server between this line and the exit. The chip on the card
+   turns it on and off; with no key yet it asks for one in a sheet from the
+   bottom; Settings -> Upstream relay server holds the key and the way to
+   make one. The backend is relayInfo / setRelayKey / setRelay / testRelay
+   in main.py. */
+
+// var rather than const: render() can run before this part of the file has.
+var relay = { info: null };
+
+// Opens Settings straight on one of its screens.
+async function openPrefsAt(slug) {
+  await refreshPrefs();
+  showScreen(slug);
+  const prefs = $('prefs');
+  if (!prefs.open) prefs.showModal();
+  prefs.dataset.floor = '0';
+}
+
+// The four hairlines of the switch-on: from each rounded end along the top
+// and the bottom edge, meeting in the middle. Drawn to the chip's own size,
+// with pathLength 1 so each runs at the same pace round its curve.
+function relayTrace(chip) {
+  const svg = chip.querySelector('.relay__trace');
+  const w = chip.offsetWidth, h = chip.offsetHeight;
+  if (!svg || !w || svg.dataset.w === String(w)) return;
+  const r = h / 2, m = w / 2, e = 0.6;
+  const path = (d) => `<path pathLength="1" d="${d}"/>`;
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.innerHTML =
+    path(`M${e},${r} A${r - e},${r - e} 0 0 1 ${r},${e} L${m},${e}`)
+    + path(`M${e},${r} A${r - e},${r - e} 0 0 0 ${r},${h - e} L${m},${h - e}`)
+    + path(`M${w - e},${r} A${r - e},${r - e} 0 0 0 ${w - r},${e} L${m},${e}`)
+    + path(`M${w - e},${r} A${r - e},${r - e} 0 0 1 ${w - r},${h - e} L${m},${h - e}`);
+  svg.dataset.w = String(w);
+}
+
+function relayPaintChip() {
+  const chip = $('relayChip');
+  const i = relay && relay.info;
+  const st = !i || !i.hasKey ? 'nokey' : i.on ? 'on' : 'off';
+  chip.dataset.relay = st;
+  chip.setAttribute('aria-pressed', String(st === 'on'));
+  chip.setAttribute('aria-label', st === 'nokey' ? 'Upstream relay: add a key'
+    : `Upstream relay through ${i.host}: ${st}`);
+  chip.title = st === 'nokey' ? 'Connect through a server of your own'
+    : st === 'on' ? `Through your relay, ${i.host}` : `Relay off · ${i.host}`;
+  chip.disabled = state.mode === 'busy';
+  relayTrace(chip);
+  const tag = $('relayTag');
+  if (tag) tag.textContent = i && i.hasKey ? (i.on ? i.host : 'off') : '';
+}
+
+async function relayRefresh() {
+  try {
+    relay.info = await window.pywebview.api.relayInfo();
+  } catch (e) { return; }
+  relayPaintChip();
+  if ($('prefs').open && state.screen === 'relay') relayPaintScreen();
+}
+
+$('relayChip').addEventListener('click', async () => {
+  const chip = $('relayChip');
+  const i = relay.info;
+  if (!i || !i.hasKey) { relaySheet(true); return; }
+  const on = !i.on;
+  const r = await window.pywebview.api.setRelay(on);
+  if (!r) return;
+  if (!r.ok) {
+    if (r.error === 'relay-no-key') { relaySheet(true); return; }
+    setHint(r.error === 'relay-no-client'
+      ? 'gost.exe is missing from this copy of Relay, so the relay cannot be '
+        + 'reached. Download Relay again.' : r.error, true);
+    return;
+  }
+  relay.info = r;
+  // The switch-on plays once, when it is pressed - not on every repaint.
+  if (on && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    chip.classList.remove('is-switching');
+    void chip.offsetWidth;
+    chip.classList.add('is-switching');
+  }
+  relayPaintChip();
+  if (r.reconnect && state.picked) {
+    setHint(on ? `Moving the connection onto your relay, ${r.host}.`
+      : 'Moving the connection off the relay.');
+    choose(state.picked);
+  }
+});
+$('relayChip').addEventListener('animationend', (e) => {
+  if (e.target === $('relayChip') || e.animationName === 'relay-fill') {
+    $('relayChip').classList.remove('is-switching');
+  }
+});
+
+/* The sheet: a third of the window, from the bottom. */
+function relaySheet(open) {
+  const dlg = $('relayDlg');
+  if (!open) { shut(dlg); return; }
+  $('relayDlgIn').value = '';
+  $('relayDlgSave').disabled = true;
+  said($('relayDlgSaid'), '');
+  if (!dlg.open) dlg.showModal();
+  $('relayDlgIn').focus();
+}
+
+// One field, a Paste and a Save, in two places: the sheet and the screen.
+function relayKeyField(input, paste, save, note, done) {
+  const sync = () => { save.disabled = !input.value.trim(); };
+  input.addEventListener('input', () => { sync(); said(note, ''); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !save.disabled) save.click(); });
+  paste.addEventListener('click', async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch (e) {
+      try { text = (await window.pywebview.api.paste()) || ''; } catch (e2) { /* nothing */ }
+    }
+    if (text) { input.value = text.trim(); sync(); }
+    input.focus();
+  });
+  save.addEventListener('click', async () => {
+    busy(save, true);
+    const r = await window.pywebview.api.setRelayKey(input.value);
+    busy(save, false);
+    if (!r || !r.ok) { said(note, (r && r.error) || 'That key could not be saved.', 'bad'); return; }
+    relay.info = r;
+    input.value = '';
+    sync();
+    relayPaintChip();
+    done(r);
+  });
+}
+
+relayKeyField($('relayDlgIn'), $('relayDlgPaste'), $('relayDlgSave'), $('relayDlgSaid'), (r) => {
+  relaySheet(false);
+  const chip = $('relayChip');
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    chip.classList.remove('is-switching');
+    void chip.offsetWidth;
+    chip.classList.add('is-switching');
+  }
+  setHint(`Relay on: the next connection goes through ${r.host}.`);
+  if (state.mode === 'on' && state.picked) choose(state.picked);
+});
+$('relayDlgSetup').addEventListener('click', () => {
+  shut($('relayDlg'));
+  openPrefsAt('relay');
+});
+$('relayDlg').addEventListener('click', (e) => {
+  // A press on the dimmed window above the sheet puts it away.
+  if (e.target === $('relayDlg')) {
+    const b = $('relayDlg').getBoundingClientRect();
+    if (e.clientY < b.top) shut($('relayDlg'));
+  }
+});
+$('relayDlg').addEventListener('cancel', (e) => { e.preventDefault(); shut($('relayDlg')); });
+
+/* The settings screen. */
+function relayPaintScreen() {
+  const i = relay.info || {};
+  $('relayEmpty').hidden = !!i.hasKey;
+  $('relaySet').hidden = !i.hasKey;
+  if (!i.hasKey) return;
+  $('relayHost').textContent = i.host;
+  $('relaySub').textContent = (i.transport === 'ss'
+    ? `Shadowsocks · port ${i.port}` : `WebSocket · port ${i.port}`)
+    + (i.on ? ' · on' : ' · off');
+  $('relayKeyHead').textContent = `${i.keyHead || 'relay://'}…`;
+  $('relayDot').classList.toggle('is-off', !i.on);
+}
+
+relayKeyField($('relayKeyIn'), $('relayKeyPaste'), $('relayKeySave'), $('relayKeySaid'), () => {
+  relayPaintScreen();
+  $('relayTest').click();
+});
+
+$('relayTest').addEventListener('click', async () => {
+  const btn = $('relayTest');
+  busy(btn, true);
+  said($('relayTestSaid'), 'Reaching your server…');
+  $('relayMs').textContent = '';
+  const r = await window.pywebview.api.testRelay();
+  busy(btn, false);
+  $('relayDot').classList.toggle('is-bad', !(r && (r.ok || r.ip)));
+  if (r && r.ip) $('relayMs').textContent = `${r.ms} ms`;
+  if (r && r.ok) said($('relayTestSaid'), `Works. Sites see the server as ${r.ip}.`, 'good');
+  else said($('relayTestSaid'), (r && r.error) || 'The server did not answer.', 'bad');
+});
+$('relayReplace').addEventListener('click', () => {
+  $('relayEmpty').hidden = false;
+  $('relayKeyIn').focus();
+});
+$('relayForget').addEventListener('click', async () => {
+  const r = await window.pywebview.api.forgetRelayKey();
+  if (!r || !r.ok) { said($('relayTestSaid'), (r && r.error) || 'Could not remove it.', 'bad'); return; }
+  relay.info = r;
+  said($('relayTestSaid'), '');
+  $('relayMs').textContent = '';
+  relayPaintScreen();
+  relayPaintChip();
+});
+$('relayDownload').addEventListener('click', () => {
+  window.pywebview.api.openReleases((relay.info && relay.info.installUrl) || undefined);
+});
+$('relayCmdCopy').addEventListener('click', (e) => {
+  copyText(e.currentTarget, $('relayCmd').textContent.replace(/^\$\s*/, '').trim());
+});
+
+window.addEventListener('pywebviewready', relayRefresh);
+if (window.pywebview && window.pywebview.api) relayRefresh();
+
+
+/* ------------------------------------------- your own proxy, not answering */
+
+/* Said where it happened, with the way round it: "Proxy not reached -
+   connect (or pin) directly this time?". Once only; the setting stays. */
+function proxyAsk(anchor, where, verb, onDirect, onRetry) {
+  proxyAskGone();
+  const box = document.createElement('div');
+  box.className = 'proxyask';
+  box.id = 'proxyAsk';
+  box.setAttribute('role', 'alert');
+  const t = document.createElement('p');
+  t.className = 'proxyask__t';
+  t.append('Proxy not reached', where ? ' · ' : '');
+  if (where) t.append(Object.assign(document.createElement('span'), { className: 'mono', textContent: where }));
+  const say = document.createElement('p');
+  say.className = 'proxyask__s';
+  say.textContent = `${verb} directly this time? Your proxy setting stays as it is.`;
+  const row = document.createElement('div');
+  row.className = 'proxyask__row';
+  const go = Object.assign(document.createElement('button'),
+    { type: 'button', className: 'pillbtn', textContent: `${verb} directly` });
+  const again = Object.assign(document.createElement('button'),
+    { type: 'button', className: 'linkbtn', textContent: 'Retry' });
+  const set = Object.assign(document.createElement('button'),
+    { type: 'button', className: 'linkbtn', textContent: 'Proxy settings' });
+  go.addEventListener('click', () => { proxyAskGone(); onDirect(); });
+  again.addEventListener('click', () => { proxyAskGone(); onRetry(); });
+  set.addEventListener('click', () => { proxyAskGone(); openPrefsAt('proxy'); });
+  row.append(go, again, set);
+  box.append(t, say, row);
+  anchor.after(box);
+  return box;
+}
+
+/* A connection cut on this PC - Windows' own 10053 and 10013, a handshake
+   ended halfway - or the relay not reachable to set the exit. Most often
+   it is an antivirus and the kill switch's hold fighting over the line, and
+   Settings → Reset network is what clears it (it fixed 2026-12-10's). Asked
+   where the proxy's question is asked, in the same box, with Retry. */
+const LOCAL_CUT = /10053|10013|aborted by the software in your host|forbidden by its access permissions|cut during the secure handshake|UNEXPECTED_EOF|EOF occurred/i;
+
+function wantsReset(err) {
+  if (err.blocked || err.kind === 'cancelled' || err.kind === 'relay-blocked') return false;
+  return err.kind === 'relay-api' || err.kind === 'relay-down'
+    || LOCAL_CUT.test(err.detail || '');
+}
+
+function resetAsk(anchor, onRetry) {
+  proxyAskGone();
+  const box = document.createElement('div');
+  box.className = 'proxyask';
+  box.id = 'proxyAsk';
+  box.setAttribute('role', 'alert');
+  const t = document.createElement('p');
+  t.className = 'proxyask__t';
+  t.textContent = 'Tried resetting the network?';
+  const say = document.createElement('p');
+  say.className = 'proxyask__s';
+  say.textContent = 'An antivirus and the kill switch can leave Relay\'s '
+    + 'connections cut on this PC. Reset network clears that; then connect again.';
+  const row = document.createElement('div');
+  row.className = 'proxyask__row';
+  const go = Object.assign(document.createElement('button'),
+    { type: 'button', className: 'pillbtn', textContent: 'Reset network' });
+  const again = Object.assign(document.createElement('button'),
+    { type: 'button', className: 'linkbtn', textContent: 'Retry' });
+  go.addEventListener('click', () => { proxyAskGone(); openReset(); });
+  again.addEventListener('click', () => { proxyAskGone(); onRetry(); });
+  row.append(go, again);
+  box.append(t, say, row);
+  anchor.after(box);
+  return box;
+}
+
+/* Settings, at its last row, with the row called out for a moment. */
+async function openReset() {
+  await openPrefsAt(null);
+  setTimeout(() => {
+    const group = $('netReset').closest('.setgroup');
+    group.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    $('netReset').focus({ preventScroll: true });
+    group.classList.remove('is-called');
+    void group.offsetWidth;
+    group.classList.add('is-called');
+  }, 120);
+}
+
+function proxyAskGone() {
+  const old = $('proxyAsk');
+  if (old) old.remove();
+}
+
+async function connectDirectOnce() {
+  state.mode = 'busy';
+  render();
+  setStatus('CONNECTING', 'busy', 'Looking for a server', 'directly, this once');
+  setHint('');
+  const r = await window.pywebview.api.connect(state.picked, 'direct');
+  if (!r.ok) { state.mode = 'off'; render(); }
 }

@@ -3,6 +3,9 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,6 +45,71 @@ var (
 	ErrNoServers  = errors.New("no-servers")
 	ErrAllRefused = errors.New("all-refused")
 )
+
+// RefusedError is a race lost to the account rather than to the line: most
+// of the exits asked answered 407, "no proxy for this account". The same
+// verdict engine.py reaches - at least three, and more than half of those
+// asked, because a run also collects timeouts and a handful of them should
+// not turn a clear answer back into a vague one.
+//
+// Its text names the providers, which is how the phone learns whose account
+// to swap for the next one: "credentials-refused: 5 of 6 Windscribe exits
+// turned this account away".
+type RefusedError struct {
+	Refused, Asked int
+	By             map[string]int
+}
+
+func (e *RefusedError) Error() string {
+	names := make([]string, 0, len(e.By))
+	for p := range e.By {
+		names = append(names, providerTitle(p))
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("credentials-refused: %d of %d %s exits turned this account away",
+		e.Refused, e.Asked, strings.Join(names, " and "))
+}
+
+// Providers is who refused, most refusals first.
+func (e *RefusedError) Providers() []string {
+	out := make([]string, 0, len(e.By))
+	for p := range e.By {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if e.By[out[i]] != e.By[out[j]] {
+			return e.By[out[i]] > e.By[out[j]]
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
+func providerTitle(p string) string {
+	switch p {
+	case "windscribe":
+		return "Windscribe"
+	case "", "surfshark":
+		return "Surfshark"
+	}
+	return p
+}
+
+// refusedVerdict is the tally turned into an answer, or nil when it is not
+// one about the account.
+func refusedVerdict(asked int, by map[string]int) error {
+	refused := 0
+	for _, n := range by {
+		refused += n
+	}
+	if refused >= 3 && refused*2 > asked {
+		return &RefusedError{Refused: refused, Asked: asked, By: by}
+	}
+	return nil
+}
+
+// askExit is AskExit, held where a test can stand in for the network.
+var askExit = AskExit
 
 // Race asks the candidates and takes the first that says yes.
 //
@@ -87,6 +155,11 @@ func Race(ctx context.Context, servers []Server, logins Logins,
 	found := make(chan Winner, width)
 	feed := make(chan Server)
 
+	// Who said 407, per provider: the difference between "the line" and "the
+	// account", which an all-refused alone cannot tell apart.
+	var tally sync.Mutex
+	refusedBy := map[string]int{}
+
 	var wg sync.WaitGroup
 	for i := 0; i < width; i++ {
 		wg.Add(1)
@@ -100,7 +173,7 @@ func Race(ctx context.Context, servers []Server, logins Logins,
 				if !ok {
 					continue
 				}
-				took, err := AskExit(s, login, timeout)
+				took, err := askExit(s, login, timeout)
 
 				n := atomic.AddInt64(&done, 1)
 				// Every fourth, and the last. One call per probe would be
@@ -109,6 +182,15 @@ func Race(ctx context.Context, servers []Server, logins Logins,
 					progress(int(n), total)
 				}
 				if err != nil {
+					if strings.Contains(err.Error(), REFUSED) {
+						p := s.Provider
+						if p == "" {
+							p = "surfshark"
+						}
+						tally.Lock()
+						refusedBy[p]++
+						tally.Unlock()
+					}
 					continue
 				}
 				select {
@@ -149,6 +231,12 @@ func Race(ctx context.Context, servers []Server, logins Logins,
 		case w := <-found:
 			return w, nil
 		default:
+			tally.Lock()
+			verdict := refusedVerdict(int(atomic.LoadInt64(&done)), refusedBy)
+			tally.Unlock()
+			if verdict != nil {
+				return Winner{}, verdict
+			}
 			return Winner{}, ErrAllRefused
 		}
 	case <-ctx.Done():

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -129,30 +130,52 @@ func viaAddress(host, address string, timeout time.Duration) *http.Client {
 	}
 }
 
-// Routes is every way worth trying to reach one host, in order.
+// Routes is every way worth trying to reach one host, in order, handed out
+// one at a time.
 //
-// The DoH lookup that finds the last of them is itself pinned - see doh.go.
-// Asked for cloudflare-dns.com by name, this line answers 10.10.34.35, which
-// is the address the top-level README opens with, aimed at the resolver that
-// exists to escape it.
-func Routes(ctx context.Context, host string, timeout time.Duration) []Route {
-	var out []Route
-
-	if w := LiveWay(); w != nil {
-		out = append(out, Route{How: "tunnel", Client: through(w, timeout)})
+// One at a time is the point. The last routes need a DoH lookup, and on this
+// line the resolvers are a dead socket: asked up front, the lookup sat out the
+// whole deadline before the tunnel was tried, and the tunnel then failed at
+// once on a context that had already run out. Connected or not, a sign-in on
+// the phone looked exactly like the line with nothing in front of it. So the
+// lookup happens only when the tunnel and the direct line have both failed -
+// and when something is carrying, it goes through that too.
+//
+// The lookup is itself pinned - see doh.go. Asked for cloudflare-dns.com by
+// name, this line answers 10.10.34.35, which is the address the top-level
+// README opens with, aimed at the resolver that exists to escape it.
+func Routes(ctx context.Context, host string, timeout time.Duration) func() (Route, bool) {
+	var queue []Route
+	w := LiveWay()
+	if w != nil {
+		queue = append(queue, Route{How: "tunnel", Client: through(w, timeout)})
 	}
-	out = append(out, Route{How: "direct", Client: direct(timeout)})
+	queue = append(queue, Route{How: "direct", Client: direct(timeout)})
+	looked := false
 
-	addrs, err := Resolve(ctx, direct(timeout), "cloudflare", host)
-	if err == nil {
-		for _, a := range addrs {
-			out = append(out, Route{
-				How:    "pinned " + a.String(),
-				Client: viaAddress(host, a.String(), timeout),
-			})
+	return func() (Route, bool) {
+		if len(queue) == 0 && !looked {
+			looked = true
+			asker := direct(timeout)
+			if w != nil {
+				asker = through(w, timeout)
+			}
+			if addrs, err := Resolve(ctx, asker, "cloudflare", host); err == nil {
+				for _, a := range addrs {
+					queue = append(queue, Route{
+						How:    "pinned " + a.String(),
+						Client: viaAddress(host, a.String(), timeout),
+					})
+				}
+			}
 		}
+		if len(queue) == 0 {
+			return Route{}, false
+		}
+		r := queue[0]
+		queue = queue[1:]
+		return r, true
 	}
-	return out
 }
 
 // ErrNoRoute is every way tried and none of them answering.
@@ -170,8 +193,13 @@ func Fetch(
 	headers map[string]string, body []byte, timeout time.Duration,
 ) (status int, text []byte, err error) {
 
-	var last error
-	for _, route := range Routes(ctx, host, timeout) {
+	var last, viaTunnel error
+	next := Routes(ctx, host, timeout)
+	for {
+		route, ok := next()
+		if !ok {
+			break
+		}
 		var reader io.Reader
 		if body != nil {
 			reader = strings.NewReader(string(body))
@@ -184,29 +212,44 @@ func Fetch(
 			req.Header.Set(k, v)
 		}
 
-		resp, doErr := route.Client.Do(req)
-		if doErr != nil {
-			last = doErr
-			continue
+		status, got, tryErr := try(route.Client, req, host)
+		if tryErr == nil {
+			return status, got, nil
 		}
-		got, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		resp.Body.Close()
-		if readErr != nil {
-			last = readErr
-			continue
+		last = tryErr
+		if route.How == "tunnel" {
+			viaTunnel = tryErr
 		}
-		// A block page is HTML with a 200 on it, and it is not this site
-		// answering. Anything that parses as JSON is, whatever its status.
-		if !looksJSON(got) {
-			last = errors.New("a block page came back rather than " + host)
-			continue
-		}
-		return resp.StatusCode, got, nil
+	}
+	// When something was carrying, what it said is the answer worth showing:
+	// the direct line failing is what this line always does, and reporting
+	// that alone reads as though the connection was never asked.
+	if viaTunnel != nil {
+		return 0, nil, fmt.Errorf("through the connection that is up: %w", viaTunnel)
 	}
 	if last == nil {
 		last = ErrNoRoute
 	}
 	return 0, nil, last
+}
+
+// try is one route asked once: its answer, or why it is not one.
+func try(client *http.Client, req *http.Request, host string) (int, []byte, error) {
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	got, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	resp.Body.Close()
+	if err != nil {
+		return 0, nil, err
+	}
+	// A block page is HTML with a 200 on it, and it is not this site
+	// answering. Anything that parses as JSON is, whatever its status.
+	if !looksJSON(got) {
+		return 0, nil, errors.New("a block page came back rather than " + host)
+	}
+	return resp.StatusCode, got, nil
 }
 
 func looksJSON(body []byte) bool {
