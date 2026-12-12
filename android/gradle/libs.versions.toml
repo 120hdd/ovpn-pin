@@ -7,6 +7,7 @@ lifecycle = "2.10.0"
 coreKtx = "1.17.0"
 coroutines = "1.11.0"
 securityCrypto = "1.0.0"
+webkit = "1.18.0"
 junit = "4.13.2"
 json = "20250517"
 
@@ -23,6 +24,7 @@ lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-ru
 core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
+webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 json = { group = "org.json", name = "json", version.ref = "json" }
 

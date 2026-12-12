@@ -172,6 +172,79 @@ def main():
     check('other providers keep their own pace', time.monotonic() - started < 0.5)
 
     print()
+    print('the sign-in window goes out through Relay')
+    import json
+    import types
+    import nordwindow as nw
+    check('no Relay, no proxy switch', nw.proxy_argument(None) == '')
+    check('Relay\'s port becomes the browser\'s proxy',
+          nw.proxy_argument(8899) == '--proxy-server=http://127.0.0.1:8899')
+    argv = nw.command('https://nordaccount.com/x', 8899, 'out.json', 'prof')
+    check('the window is told page, port, answer file, profile',
+          argv[-4:] == ['https://nordaccount.com/x', '8899', 'out.json', 'prof']
+          and nw.FLAG in argv)
+
+    def drive(port, landing):
+        """nordwindow.run against a stand-in for pywebview whose page sits on
+        `landing`. Returns (the answer file's contents, the browser args the
+        window would have been started with)."""
+        key = 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'
+        before = os.environ.pop(key, None)
+        seen = {}
+
+        class Hook:
+            def __iadd__(self, fn):
+                return self
+
+        class Win:
+            events = types.SimpleNamespace(closed=Hook())
+            def get_current_url(self):
+                return landing
+            def destroy(self):
+                pass
+
+        def start(func, **kw):
+            seen['args'] = os.environ.get(key, '')
+            seen['private'] = kw.get('private_mode')
+            seen['profile'] = kw.get('storage_path')
+            func()
+
+        fake = types.SimpleNamespace(
+            create_window=lambda *a, **k: Win(), start=start)
+        saved = sys.modules.get('webview')
+        sys.modules['webview'] = fake
+        folder = tempfile.mkdtemp()
+        out = os.path.join(folder, 'answer.json')
+        try:
+            nw.run(['https://nordaccount.com/x', str(port or 0), out,
+                    os.path.join(folder, 'profile')])
+            with open(out, encoding='utf-8') as f:
+                return json.load(f), seen
+        finally:
+            if saved is None:
+                sys.modules.pop('webview', None)
+            else:
+                sys.modules['webview'] = saved
+            os.environ.pop(key, None)
+            if before is not None:
+                os.environ[key] = before
+
+    got, seen = drive(8899, 'https://nordaccount.com/login/success'
+                            '?exchange_token=ABCDEF123')
+    check('success page: the exchange token comes back', got == {'exchange': 'ABCDEF123'}, got)
+    check('the browser is started with Relay as its proxy',
+          '--proxy-server=http://127.0.0.1:8899' in seen['args'], seen)
+    check('in a profile of its own, not kept',
+          seen['private'] is True and bool(seen['profile']), seen)
+    got, seen = drive(8899, 'https://nordaccount.com/login/error?code=1234')
+    check('error page: said, with its code',
+          '1234' in got.get('failed', '') and 'exchange' not in got, got)
+    got, seen = drive(None, 'https://nordaccount.com/login/success'
+                            '?exchange_token=ZZZ')
+    check('Relay not connected: no proxy switch, still signs in',
+          got == {'exchange': 'ZZZ'} and '--proxy-server' not in seen['args'], (got, seen))
+
+    print()
     print(f'{len(PASS)} passed, {len(FAIL)} failed')
     print()
     print('The sign-in itself is not covered here - it is a person on Nord\'s page.')

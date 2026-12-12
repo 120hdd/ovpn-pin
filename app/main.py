@@ -132,6 +132,14 @@ if paths.WORKER_FLAG in sys.argv:
     run_as_worker()
     raise SystemExit(0)
 
+# NordVPN's sign-in page, in a process of its own so that its browser can be
+# pointed at Relay (app/nordwindow.py). Ahead of the single-instance claim and
+# everything else a window does: this is not the app, only a page.
+if '--nord-window' in sys.argv:
+    import nordwindow
+    nordwindow.run(sys.argv[sys.argv.index(nordwindow.FLAG) + 1:])
+    raise SystemExit(0)
+
 
 def _diagnostics_to_file(name):
     """A --noconsole build has no stdout at all, so a diagnostic that prints
@@ -548,6 +556,7 @@ if paths.DEMO:
     demo.install()
 import windscribe                                            # noqa: E402
 import nordvpn                                               # noqa: E402
+import nordwindow                                            # noqa: E402
 from engine import Engine                                    # noqa: E402
 
 
@@ -2413,44 +2422,21 @@ class Api:
         pending['label'] = (label or '').strip()
         self._nv_pending = pending
 
-        closed = threading.Event()
+        # The page goes out through Relay whenever Relay is connected - the
+        # same as the requests that began this sign-in did - so someone whose
+        # own line cannot reach NordVPN can sign in through a connection that
+        # can. Not connected: the page goes the way the line goes.
         try:
-            win = webview.create_window(
-                'Sign in to NordVPN', pending['url'],
-                width=520, height=760, resizable=True,
-                background_color='#111113')
-        except Exception as e:
-            # No window to be had: Nord's page in the browser instead, and
-            # the link its Continue button carries pasted back.
-            import webbrowser
-            webbrowser.open(pending['url'])
-            return {'ok': False, 'paste': True,
-                    'error': f'Could not open a window ({e}). NordVPN opened '
-                             'in your browser - sign in there, then copy the '
-                             'Continue button\'s link and paste it here.'}
-        win.events.closed += closed.set
+            win = nordwindow.Window(pending['url'], self._relay_port())
+        except OSError as e:
+            return self._nv_in_browser(pending, e)
         self._nv_window = win
-
-        exchange, failed = None, None
-        deadline = time.monotonic() + 15 * 60
-        while not closed.is_set() and time.monotonic() < deadline:
-            try:
-                url = win.get_current_url() or ''
-            except Exception:
-                url = ''
-            if '/login/error' in url:
-                code = re.search(r'[?&]code=(\d+)', url)
-                failed = ('NordVPN ended the sign-in with an error'
-                          + (f' ({code.group(1)})' if code else '')
-                          + '. Try again.')
-                break
-            exchange = nordvpn.exchange_from(url)
-            if exchange:
-                break
-            closed.wait(0.4)
+        answer = win.wait()
         self._nv_window = None
-        if not closed.is_set():
-            threading.Thread(target=win.destroy, daemon=True).start()
+
+        if answer.get('unavailable'):
+            return self._nv_in_browser(pending, answer['unavailable'])
+        exchange, failed = answer.get('exchange'), answer.get('failed')
 
         if failed:
             self._nv_pending = None
@@ -2461,6 +2447,18 @@ class Api:
                     'error': 'The NordVPN window was closed before the '
                              'sign-in finished.'}
         return self._nv_finish(exchange)
+
+    def _nv_in_browser(self, pending, why):
+        """No window to be had: Nord's page in the browser instead, and the
+        link its Continue button carries pasted back. The browser goes the
+        way this machine does - through Relay only where a system proxy or an
+        adapter already sends it."""
+        import webbrowser
+        webbrowser.open(pending['url'])
+        return {'ok': False, 'paste': True,
+                'error': f'Could not open a window ({why}). NordVPN opened '
+                         'in your browser - sign in there, then copy the '
+                         'Continue button\'s link and paste it here.'}
 
     def nordvpnFromLink(self, link):
         """The browser fallback: the Continue button's nordvpn:// link, or
@@ -2476,7 +2474,7 @@ class Api:
     def nordvpnCancel(self):
         win = self._nv_window
         if win is not None:
-            threading.Thread(target=win.destroy, daemon=True).start()
+            threading.Thread(target=win.close, daemon=True).start()
         self._nv_pending = None
         return {'ok': True}
 

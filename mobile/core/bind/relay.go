@@ -78,6 +78,10 @@ type Client struct {
 	// lanproxy.go; stopped with the tunnel it borrows from.
 	lan *core.LANProxy
 
+	// The proxy a sign-in window borrows while it is open: loopback only, on a
+	// port of its own, off again when the window closes. See StartPageProxy.
+	page *core.LANProxy
+
 	// Exits given up on while connected, by address. Kept out of the next
 	// race so that replacing an exit that stopped carrying does not pick the
 	// same one again because it still answers the race's quick question.
@@ -546,9 +550,13 @@ func (c *Client) StartServerTunnel(fd int, mtu int, cfg *ServerConfig) error {
 
 func (c *Client) StopTunnel() error {
 	c.mu.Lock()
-	t, srv, lan := c.tunnel, c.server, c.lan
-	c.tunnel, c.server, c.lan = nil, nil, nil
+	t, srv, lan, page := c.tunnel, c.server, c.lan, c.page
+	c.tunnel, c.server, c.lan, c.page = nil, nil, nil, nil
 	c.mu.Unlock()
+
+	if page != nil {
+		page.Close()
+	}
 
 	// First: a shared device's connections go through the way that is about
 	// to be closed, and would otherwise fail one by one.

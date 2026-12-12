@@ -33,8 +33,8 @@ android {
         minSdk = 24
         targetSdk = 36
         // Above the Flutter build's 1, or Android refuses the upgrade.
-        versionCode = 11
-        versionName = "0.3.62"
+        versionCode = 12
+        versionName = "0.3.63"
     }
 
     // Android identifies an app by the key that signed it, so a release has
@@ -130,6 +130,7 @@ dependencies {
     // Where account passwords live: a keystore-held key, so run-as on this
     // debuggable build cannot read them out of shared_prefs.
     implementation(libs.security.crypto)
+    implementation(libs.webkit)
 
     testImplementation(libs.junit)
     // Android's org.json is a stub on the JVM; the tests need the real one.

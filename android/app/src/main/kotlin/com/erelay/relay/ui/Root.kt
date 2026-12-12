@@ -383,6 +383,8 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
         NordLoginWindow(
             open = nordSheet,
             begin = { core.beginNord() },
+            lend = { core.lendPageProxy() },
+            giveBack = { core.returnPageProxy() },
             exchangeFrom = { core.nordExchange(it) },
             finish = { login, token -> core.finishNord(login, token) },
             onClose = { nordSheet = false },

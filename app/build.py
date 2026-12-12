@@ -608,6 +608,7 @@ def main():
         '--hidden-import', 'oneinstance',
         '--hidden-import', 'windscribe',
         '--hidden-import', 'nordvpn',
+        '--hidden-import', 'nordwindow',
         '--hidden-import', 'engine',
         '--hidden-import', 'countries',
         '--hidden-import', 'paths',

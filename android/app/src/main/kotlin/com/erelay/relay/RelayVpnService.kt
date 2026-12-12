@@ -223,6 +223,27 @@ class RelayVpnService : VpnService() {
             return c.startLANShare(port.toLong(), password)
         }
 
+        /**
+         * A loopback proxy on the live tunnel, for one of this app's own
+         * windows: a WebView here is outside the tunnel (this process is left
+         * out of it), so it has to be pointed at something that goes in.
+         * Returns the port, or 0 when there is no tunnel to borrow.
+         */
+        fun startPageProxy(): Int = try {
+            live?.startPageProxy()?.toInt() ?: 0
+        } catch (e: Exception) {
+            Log.w(TAG, "opening the page proxy", e)
+            0
+        }
+
+        fun stopPageProxy() {
+            try {
+                live?.stopPageProxy()
+            } catch (e: Exception) {
+                Log.w(TAG, "closing the page proxy", e)
+            }
+        }
+
         fun stopLanShare() {
             try {
                 live?.stopLANShare()

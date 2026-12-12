@@ -1543,6 +1543,21 @@ class RelayCore(private val app: Application) {
     }
 
     /**
+     * Points the sign-in page at the connection that is up, so someone who
+     * cannot reach NordVPN can sign in through the Relay they already have
+     * running. False when nothing is connected (or this WebView cannot be
+     * redirected): the page then loads on the line, as it always did.
+     */
+    suspend fun lendPageProxy(): Boolean = PageProxy.lend()
+
+    /**
+     * Ends [lendPageProxy]. Run on the core's own scope: it is called as the
+     * window leaves the screen, and a scope tied to the window would be
+     * cancelled before the proxy was taken back.
+     */
+    fun returnPageProxy() { scope.launch { PageProxy.giveBack() } }
+
+    /**
      * The exchange token out of wherever the window landed - its address, the
      * Continue button's nordvpn:// link, or the token alone. Empty when there
      * is none yet, which is how the window knows the sign-in is not done.

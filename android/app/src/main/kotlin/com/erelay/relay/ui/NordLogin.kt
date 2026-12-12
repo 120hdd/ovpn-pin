@@ -1,6 +1,7 @@
 package com.erelay.relay.ui
 
 import android.annotation.SuppressLint
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -23,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +65,8 @@ import kotlinx.coroutines.launch
 fun NordLoginWindow(
     open: Boolean,
     begin: suspend () -> Pair<Said, NordLogin?>,
+    lend: suspend () -> Boolean,
+    giveBack: () -> Unit,
     exchangeFrom: (String) -> String,
     finish: suspend (NordLogin, String) -> Said,
     onClose: () -> Unit,
@@ -78,6 +82,9 @@ fun NordLoginWindow(
     var phase by remember { mutableStateOf("starting") }
     var loading by remember { mutableStateOf(true) }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    // Whether the page goes out through the connection that is up (see
+    // PageProxy). Decides what to say when the page does not load.
+    var lent by remember { mutableStateOf(false) }
     // The client below is built once; this is how it sees the current login.
     val loginNow by rememberUpdatedState(login)
     val handled = remember { booleanArrayOf(false) }
@@ -107,8 +114,16 @@ fun NordLoginWindow(
         return true
     }
 
+    // The window is the only place this app shows a web page, and while it is
+    // open the page rides Relay if Relay is connected. Taken back on the way
+    // out, however it closes.
+    DisposableEffect(Unit) { onDispose { giveBack() } }
+
     LaunchedEffect(Unit) {
         phase = "starting"; loading = true; error = null; handled[0] = false
+        // Before the page exists: a WebView that has started loading on the
+        // bare line has already lost.
+        lent = lend()
         val (said, got) = begin()
         if (!said.ok || got == null) {
             error = said.text.ifEmpty { "NordVPN did not open a sign-in. Try again." }
@@ -170,6 +185,24 @@ fun NordLoginWindow(
                                     override fun onPageStarted(view: WebView?, u: String?, favicon: android.graphics.Bitmap?) {
                                         loading = true
                                         take(u)
+                                    }
+                                    override fun onReceivedError(
+                                        view: WebView?, request: WebResourceRequest?,
+                                        err: WebResourceError?,
+                                    ) {
+                                        if (request?.isForMainFrame != true) return
+                                        // The page itself, not a picture on it.
+                                        // A nordvpn:// address is not an error.
+                                        if (request.url?.scheme == "nordvpn") return
+                                        loading = false
+                                        error = if (lent) {
+                                            "NordVPN's page did not load through Relay. " +
+                                                "Check the connection, then reopen the sign-in."
+                                        } else {
+                                            "NordVPN's page did not load on this line. Connect " +
+                                                "Relay first (through any provider), then reopen " +
+                                                "the sign-in - the page will go through it."
+                                        }
                                     }
                                     override fun onPageFinished(view: WebView?, u: String?) {
                                         if (phase == "page") loading = false
