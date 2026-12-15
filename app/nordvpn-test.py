@@ -118,9 +118,9 @@ def main():
           [s['hostname'] for s in two if s['city'] == 'Berlin']
           == ['de1666.nordvpn.com', 'de1668.nordvpn.com'])
     check('untouched, ten a city', nv.PER_CITY == 10)
-    check('Settings can only ask for 3, 10 or all',
-          [nv.clean_per_city(x) for x in (3, '10', 0, 7, None, 'x', -1)]
-          == [3, 10, 0, 10, 10, 10, 10])
+    check('Settings takes any number, 0 for all, and mends the rest',
+          [nv.clean_per_city(x) for x in (3, '10', 0, 7, 25, 9999, None, 'x', -1)]
+          == [3, 10, 0, 7, 25, nv.MAX_PER_CITY, 10, 10, 10])
 
     print('configs, read back the way the engine reads them')
     with tempfile.TemporaryDirectory() as dest:

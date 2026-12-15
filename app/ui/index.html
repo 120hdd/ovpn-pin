@@ -909,17 +909,30 @@
               <p class="prov__cap">SERVERS</p>
               <div class="prov__group">
                 <!-- How many of each city's servers Get servers keeps. Nord lists
-                     about five thousand; the strip is the whole of the choice. -->
+                     about five thousand, so the number is the person's: a
+                     stepper for any count, and a switch for every one. -->
                 <div class="srow nordper">
                   <svg class="ico srow__ico" aria-hidden="true"><use href="#i-pin"/></svg>
                   <span class="srow__copy"><b id="nordPerName">Servers per city</b><small id="nordPerSay">how many Get servers keeps</small></span>
+                  <span class="stepper">
+                    <input class="field__in mono" id="nordPerNum" type="number"
+                           min="1" max="500" step="1" inputmode="numeric"
+                           aria-labelledby="nordPerName">
+                    <span class="stepper__keys">
+                      <button class="stepper__key" id="nordPerUp" type="button" aria-label="One more">
+                        <svg class="ico" aria-hidden="true"><use href="#i-chev-down"/></svg>
+                      </button>
+                      <button class="stepper__key" id="nordPerDown" type="button" aria-label="One fewer">
+                        <svg class="ico" aria-hidden="true"><use href="#i-chev-down"/></svg>
+                      </button>
+                    </span>
+                  </span>
                 </div>
-                <div class="seg seg--three" id="nordPer" data-per="10" role="group"
-                     aria-labelledby="nordPerName">
-                  <i class="seg__slide" aria-hidden="true"></i>
-                  <button class="seg__opt" type="button" data-per="3" aria-pressed="false">3</button>
-                  <button class="seg__opt" type="button" data-per="10" aria-pressed="true">10</button>
-                  <button class="seg__opt" type="button" data-per="0" aria-pressed="false">All</button>
+                <div class="srow">
+                  <svg class="ico srow__ico" aria-hidden="true"><use href="#i-layers"/></svg>
+                  <span class="srow__copy"><b id="nordPerAllName">Every server in each city</b><small>about five thousand in all</small></span>
+                  <button class="toggle" id="nordPerAll" type="button" role="switch" aria-checked="false"
+                          aria-labelledby="nordPerAllName"><span></span></button>
                 </div>
                 <button class="prov__act" type="button" data-step="fetch" id="useNordvpnGet">
                   <svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>

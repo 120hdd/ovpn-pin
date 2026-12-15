@@ -3984,9 +3984,9 @@ class Api:
         return {'ok': True, 'reachPerProvider': n}
 
     def setNordPerCity(self, n=None):
-        """How many of each city's NordVPN servers Get servers keeps: 3, 10
-        or 0 for all of them. Read by the next fetch; what is on disk now is
-        left as it is until then."""
+        """How many of each city's NordVPN servers Get servers keeps: any
+        number, or 0 for all of them. Read by the next fetch; what is on disk
+        now is left as it is until then."""
         n = nordvpn.clean_per_city(n)
         self._settings['nordPerCity'] = n
         save_settings(self._settings)

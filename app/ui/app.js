@@ -6692,36 +6692,74 @@ async function fetchSurfshark(btn) {
 
 /* How many of each city's NordVPN servers Get servers keeps. Nord lists about
    five thousand; the app used to keep three a city because timing signed in
-   to every one. It no longer does (a TLS handshake each), so the choice is
-   the person's: 3, 10, or all of them. */
+   to every one. It no longer does (a TLS handshake each), so the number is
+   the person's: any count, or every one. Saved on change; the folder follows
+   at the next Update servers, so a stepper pressed ten times is not ten
+   downloads. */
+const NORD_PER_MAX = 500;
+
 function paintNordPer() {
-  const seg = $('nordPer');
-  if (!seg) return;
+  const num = $('nordPerNum');
+  if (!num) return;
   const now = state.nordPer === undefined ? 10 : state.nordPer;
-  seg.dataset.per = String(now);
-  for (const b of seg.querySelectorAll('.seg__opt')) {
-    b.setAttribute('aria-pressed', String(Number(b.dataset.per) === now));
-  }
-  $('nordPerSay').textContent = now === 0
+  const all = now === 0;
+  if (document.activeElement !== num) num.value = all ? '' : String(now);
+  num.placeholder = all ? 'all' : '';
+  num.disabled = all;
+  $('nordPerUp').disabled = all;
+  $('nordPerDown').disabled = all;
+  $('nordPerAll').setAttribute('aria-checked', String(all));
+  $('nordPerSay').textContent = all
     ? 'every server NordVPN lists in each city'
     : `the ${now} least loaded in each city`;
 }
 
-for (const b of $('nordPer').querySelectorAll('.seg__opt')) {
-  b.addEventListener('click', async () => {
-    const want = Number(b.dataset.per);
-    if (want === state.nordPer) return;
-    const r = await window.pywebview.api.setNordPerCity(want);
-    if (!r || !r.ok) return;
-    state.nordPer = r.nordPerCity;
+async function saveNordPer(want) {
+  if (want === state.nordPer) { paintNordPer(); return; }
+  let r = null;
+  try {
+    r = await window.pywebview.api.setNordPerCity(want);
+  } catch (err) {
+    r = null;
+  }
+  if (!r || !r.ok) {
     paintNordPer();
-    // Servers already fetched are re-fetched to the new count, so the strip
-    // never says one thing while the folder holds another.
-    const got = $('useNordvpnGet');
-    if (got && !got.disabled && got.dataset.step === 'update') fetchNordvpn(got);
-    else said($('provSaid'), `Saved. Get servers will keep ${want === 0 ? 'all' : want} per city.`, 'good');
-  });
+    said($('provSaid'), 'That could not be saved.', 'bad');
+    return;
+  }
+  state.nordPer = r.nordPerCity;
+  paintNordPer();
+  const got = $('useNordvpnGet');
+  const have = got && got.dataset.step === 'update';
+  said($('provSaid'), `Saved: ${state.nordPer === 0 ? 'every server' : `${state.nordPer} per city`}.`
+    + (have ? ' Press Update servers to apply it.' : ''), 'good');
 }
+
+function commitNordPer() {
+  const n = parseInt($('nordPerNum').value, 10);
+  saveNordPer(Number.isFinite(n) && n > 0 ? Math.min(NORD_PER_MAX, n) : (state.nordPer || 10));
+}
+
+function stepNordPer(by) {
+  const now = parseInt($('nordPerNum').value, 10);
+  const from = Number.isFinite(now) ? now : (state.nordPer || 10);
+  const next = Math.min(NORD_PER_MAX, Math.max(1, from + by));
+  $('nordPerNum').value = String(next);
+  saveNordPer(next);
+}
+
+$('nordPerNum').addEventListener('change', commitNordPer);
+$('nordPerNum').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('nordPerNum').blur(); }
+});
+$('nordPerUp').addEventListener('click', () => stepNordPer(1));
+$('nordPerDown').addEventListener('click', () => stepNordPer(-1));
+$('nordPerAll').addEventListener('click', () => {
+  const all = $('nordPerAll').getAttribute('aria-checked') === 'true';
+  // Off again: back to the number it was, or ten.
+  saveNordPer(all ? (Number(state.nordPerWas) || 10) : 0);
+  if (!all && state.nordPer) state.nordPerWas = state.nordPer;
+});
 
 async function fetchNordvpn(btn) {
   busy(btn, true);
@@ -6734,7 +6772,7 @@ async function fetchNordvpn(btn) {
   // Written pinned: NordVPN's list carries the addresses, so there is no
   // second step after this one.
   said($('provSaid'), `${r.total} servers in ${r.cities} cities, ready to use`
-    + (r.removed ? `; ${r.removed} that NordVPN no longer lists were taken away` : '')
+    + (r.removed ? `; ${r.removed} that are not in this list were taken away` : '')
     + '.', 'good');
   await refreshPrefs();
 }

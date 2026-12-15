@@ -97,19 +97,23 @@ TIMEOUT = 30
 # about five thousand usable ones; ten a city is thirteen hundred configs,
 # which a timing run gets through now that timing is a TLS handshake and
 # signs in to nothing (Engine.tls_check). Every city still has spares when
-# some of its servers are filtered on this line. Settings offers 3, 10 and
-# all; 0 is all.
+# some of its servers are filtered on this line. Settings takes any number
+# from 1 to MAX_PER_CITY, or 0 for all.
 PER_CITY = 10
-PER_CITY_CHOICES = (3, 10, 0)
+MAX_PER_CITY = 500
 
 
 def clean_per_city(value):
-    """One of PER_CITY_CHOICES, whatever it was handed."""
+    """How many a city keeps, whatever it was handed: 0 for all, otherwise a
+    whole number up to MAX_PER_CITY (more than any city has). Anything that
+    is not a number, or is negative, is the default."""
     try:
         n = int(value)
     except (TypeError, ValueError):
         return PER_CITY
-    return n if n in PER_CITY_CHOICES else PER_CITY
+    if n < 0:
+        return PER_CITY
+    return min(n, MAX_PER_CITY)
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
 
