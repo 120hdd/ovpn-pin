@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hold                                                  # noqa: E402
@@ -98,7 +99,7 @@ def test_wrapper_quotes_what_it_is_given():
     text = tun.WRAPPER.format(
         exe=tun._ps_string(r"C:\Users\O'Brien\Relay\sing-box.exe"),
         ui=99, out="'o'", err="'e'", pidf="'p'", ready="'r'", failed="'f'",
-        stop="'s'", done="'d'", nic="'RelayTun'", watch=1234, startup=25,
+        stop="'s'", done="'d'", howf="'x'", nic="'RelayTun'", watch=1234, startup=25,
         holdf="'h'", held="'hd'", watchf="'w'",
         allow=tun._ps_list([r"C:\Users\O'Brien\Relay\Relay.exe"]),
         deep=tun._ps_string(tun.deep_plan(
@@ -122,6 +123,46 @@ def test_wrapper_quotes_what_it_is_given():
     assert '$watch  = 1234' in text
     # Every brace that PowerShell needs survived str.format.
     assert text.count('{') == text.count('}')
+
+
+def test_sing_box_is_asked_to_leave_before_it_is_ended():
+    # Stopped with a console break, which it answers by closing its adapter,
+    # routes and filters itself; ended by force only when it does not. The
+    # break is Ctrl-Break, not Ctrl-C: Ctrl-C was measured doing nothing for
+    # a process whose parent had it switched off.
+    s, w = tun.STOP_PS, tun.WRAPPER
+    assert 'GenerateConsoleCtrlEvent(1, 0)' in s and 'CTRL_BREAK' in s
+    assert 'GenerateConsoleCtrlEvent(0' not in s
+    # The sender must swallow the signal itself or it would end with sing-box.
+    assert 'SetConsoleCtrlHandler(swallow, true)' in s
+    assert "Stop-Process -Id $box.Id -Force" in s and "return 'forced'" in s
+    # It is the wrapper's way of stopping, and says how it went.
+    assert 'Stop-RelayBox $box 3000' in w and 'stopped-how' not in w
+    assert "Set-Content -LiteralPath $howf -Value $how" in w
+    # Compiled while sing-box is starting, not when somebody has pressed
+    # Disconnect.
+    assert w.index('Initialize-RelayCtrl') < w.index('$up = $false')
+    # The stop file is looked for five times a second, not once.
+    assert 'for ($i = 0; $i -lt 5 -and -not (Test-Path -LiteralPath $stop); $i++)' in w
+    assert 'Start-Sleep -Milliseconds 1000' not in w
+    # STOP_PS is raw text (C# braces): it must not be put through format.
+    assert '{0}' not in s
+
+
+def test_a_disconnect_leaves_a_line_in_stop_log():
+    with tempfile.TemporaryDirectory() as d:
+        t = tun.Tun(lambda pid: False)
+        t.dir = d
+        with open(os.path.join(d, 'stopped-how'), 'w') as f:
+            f.write('asked\n')
+        t._log_stop(0.4, False)
+        t._log_stop(8.2, True)
+        lines = open(os.path.join(d, 'stop.log'), encoding='utf-8').read().splitlines()
+        assert len(lines) == 2, lines
+        assert lines[0].endswith('0.4s  asked') and lines[1].endswith('8.2s  killed'), lines
+        for i in range(80):
+            t._log_stop(1.0, False)
+        assert len(open(os.path.join(d, 'stop.log'), encoding='utf-8').read().splitlines()) == 50
 
 
 def test_the_kill_switch_is_a_file_the_script_reads():
