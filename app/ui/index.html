@@ -435,6 +435,20 @@
       </button>
       <i class="pair__slide" aria-hidden="true"></i>
     </div>
+    <!-- Which servers are alive on this line, over the whole list: a TLS
+         handshake each, no account asked. The bolt on a country is its
+         second half - the real ping, signed in, and only to what this found
+         alive. -->
+    <button class="qpill" id="quickRun" type="button" aria-describedby="quickTip">
+      <span class="quick__ico" aria-hidden="true">
+        <svg class="ico quick__gauge"><use href="#i-gauge"/></svg>
+        <svg class="ico quick__tick"><use href="#i-check"/></svg>
+      </span>
+      <b id="quickRunName">Testing servers</b>
+    </button>
+    <span class="quick__tip" id="quickTip" role="tooltip">Shows which servers are alive
+      on your line. It signs in to nothing. For the real ping, press the bolt
+      icon on a country.</span>
     <i class="reach__bar" id="reachBar" aria-hidden="true"></i>
   </div>
   <!-- How a test is going, and what it found. Empty, and gone, until there
@@ -687,25 +701,6 @@
     </nav>
 
     <section class="screen" data-screen="accounts" hidden>
-
-    <p class="setcap">TESTING SERVERS</p>
-    <section class="pane scard sv" id="prefTesting">
-      <!-- Which servers are alive on this line, over the whole list: a TLS
-           handshake each, no account asked, so it can be pressed as often as
-           it is wanted. The bolt on a country is its second half - the real
-           ping, signed in, and only to what this found alive. -->
-      <button class="srow srow--go" id="quickRun" type="button" aria-describedby="quickTip">
-        <span class="quick__ico" aria-hidden="true">
-          <svg class="ico srow__ico quick__gauge"><use href="#i-gauge"/></svg>
-          <svg class="ico srow__ico quick__tick"><use href="#i-check"/></svg>
-        </span>
-        <span class="srow__copy"><b id="quickRunName">Testing servers</b><small id="quickSay">never tested</small></span>
-      </button>
-      <span class="quick__tip" id="quickTip" role="tooltip">Shows which servers are alive
-        on your line. It signs in to nothing. For the real ping, press the bolt
-        icon on a country.</span>
-      <p class="note snote" id="quickSaid"></p>
-    </section>
 
     <p class="setcap">YOUR ACCOUNTS</p>
 
@@ -1519,7 +1514,7 @@
       <p class="help" data-help-at="quickTitle">The bolt signs in to a country's exits
         with your account and times them, so what it shows is what connecting
         will get. Each sign-in counts against the account, so it only asks the
-        exits that Testing servers (Settings &rsaquo; Accounts) found alive, a
+        exits that Testing servers (in the country list) found alive, a
         few of each provider at a time. Run Testing servers first. The number
         below is how many exits of one provider the handshake stage asks at
         once; providers still run side by side.</p>
@@ -2071,7 +2066,7 @@
     <section class="intro__slide" data-tint="#7fd6ff">
       <div class="intro__art"><span class="intro__badge"><svg class="ico" aria-hidden="true"><use href="#i-gauge"/></svg></span></div>
       <h2 class="first__title">Test first, then ping</h2>
-      <p class="first__say">First press Testing servers, in Settings &rsaquo; Accounts: it
+      <p class="first__say">First press Testing servers, in the country list: it
         finds which servers are alive on your line and signs in to nothing. Then
         the bolt on a country gives the real ping, and asks only the live ones -
         so an account is never spent on servers that do not answer.</p>

@@ -7145,40 +7145,51 @@ canvas.blob__body {
 #prefs .srow--go { cursor: pointer; }
 /* Time every country: how far the run is, under its row. Nothing is drawn
    until it runs. */
-#prefs #prefTesting { position: relative; overflow: visible; }
-#prefs #quickRun { position: relative; overflow: hidden; border-radius: 12px; isolation: isolate; }
-#prefs #quickRun::before {
-  content: ''; position: absolute; inset: 0; z-index: -1;
-  width: var(--at, 0%); opacity: 0;
-  background: linear-gradient(90deg, rgb(79 220 188 / 0.10), rgb(79 220 188 / 0.26));
-  box-shadow: inset -2px 0 0 rgb(79 220 188 / 0.55);
-  transition: width .9s cubic-bezier(.22, 1, .36, 1), opacity .45s ease;
+/* Testing servers, in the country list: a pill beside the sort icons. At
+   rest it is a quiet chip; running, it is filled - a saturated teal that
+   leans green - with dark ink, so the state reads from across the room and
+   the numbers in it are the progress. Done is a tick for a moment. */
+#picker .qpill {
+  position: relative; flex: none; margin-left: auto;
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 30px; padding: 0 12px 0 10px; border: 0; border-radius: 999px;
+  background: rgb(var(--wash) / 0.07); color: var(--text);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.1);
+  font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  transition: background .35s ease, color .35s ease, box-shadow .35s ease;
 }
-#prefs #quickRun[data-busy='1']::before, #prefs #quickRun[data-phase='done']::before { opacity: 1; }
-#prefs #quickRun[data-phase='done']::before { box-shadow: none; }
-#prefs .quick__ico { position: relative; flex: none; width: 18px; height: 18px; }
-#prefs .quick__ico .srow__ico { position: absolute; inset: 0; transition: opacity .3s, transform .3s; }
-#prefs .quick__tick { opacity: 0; transform: scale(.6); }
-#prefs .quick__tick path { stroke-dasharray: 24; stroke-dashoffset: 24; }
-#prefs #quickRun[data-phase='done'] .quick__gauge { opacity: 0; transform: scale(.6); }
-#prefs #quickRun[data-phase='done'] .quick__tick { opacity: 1; transform: none; }
-#prefs #quickRun[data-phase='done'] .quick__tick path { stroke-dashoffset: 0; transition: stroke-dashoffset .5s .1s ease-out; }
-#prefs #quickRun[data-busy='1'] .quick__gauge { animation: quick-sweep 1.6s ease-in-out infinite; transform-origin: 50% 70%; }
+#picker .qpill:hover { background: rgb(var(--wash) / 0.12); }
+#picker .qpill:disabled { opacity: .45; cursor: default; }
+#picker .qpill:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#picker .qpill[data-busy='1'], #picker .qpill[data-phase='done'] {
+  background: linear-gradient(135deg, #1fcf8f, #22bfae); color: #04201a;
+  box-shadow: none;
+}
+#picker .qpill b { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#picker .quick__ico { position: relative; flex: none; width: 15px; height: 15px; color: var(--set-teal); }
+#picker .qpill[data-busy='1'] .quick__ico, #picker .qpill[data-phase='done'] .quick__ico { color: #04201a; }
+#picker .quick__ico .ico { position: absolute; inset: 0; width: 15px; height: 15px; transition: opacity .25s, transform .25s; }
+#picker .quick__tick { opacity: 0; transform: scale(.6); }
+#picker .quick__tick path { stroke-dasharray: 24; stroke-dashoffset: 24; }
+#picker .qpill[data-phase='done'] .quick__gauge { opacity: 0; transform: scale(.6); }
+#picker .qpill[data-phase='done'] .quick__tick { opacity: 1; transform: none; }
+#picker .qpill[data-phase='done'] .quick__tick path { stroke-dashoffset: 0; transition: stroke-dashoffset .45s .1s ease-out; }
+#picker .qpill[data-busy='1'] .quick__gauge { animation: quick-sweep 1.6s ease-in-out infinite; transform-origin: 50% 70%; }
 @keyframes quick-sweep { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(14deg); } }
-#prefs .quick__tip {
-  position: absolute; left: 12px; right: 12px; top: calc(100% - 4px); z-index: 5;
-  padding: 9px 11px; border-radius: 10px; font-size: 11.5px; line-height: 1.45;
+/* The note, after a beat of resting on the pill. */
+#picker .quick__tip {
+  position: absolute; right: 14px; top: 100%; z-index: 6; width: min(250px, calc(100% - 28px));
+  margin-top: -2px; padding: 9px 11px; border-radius: 10px; font-size: 11.5px; line-height: 1.45;
   color: var(--text); background: var(--surface); border: 1px solid var(--border);
   box-shadow: 0 8px 24px rgb(0 0 0 / .35);
   opacity: 0; transform: translateY(-3px); pointer-events: none;
   transition: opacity .18s ease, transform .18s ease;
 }
-#prefs #quickRun:hover ~ .quick__tip, #prefs #quickRun:focus-visible ~ .quick__tip {
+#picker .qpill:hover ~ .quick__tip, #picker .qpill:focus-visible ~ .quick__tip {
   opacity: 1; transform: none; transition-delay: .45s;
 }
 @media (prefers-reduced-motion: reduce) {
-  #prefs #quickRun::before { transition: opacity .2s; }
-  #prefs #quickRun[data-busy='1'] .quick__gauge { animation: none; }
+  #picker .qpill[data-busy='1'] .quick__gauge { animation: none; }
 }
 #prefs #quickSaid:empty { display: none; }
 #prefs .srow--go:hover { background: var(--set-card2); }

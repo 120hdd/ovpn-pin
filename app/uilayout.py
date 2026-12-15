@@ -498,35 +498,32 @@ def _accounts_plan(p):
 
 
 def _testing_running(p):
-    """Testing servers part way through: the button filled to the middle."""
-    p.click('#settings', 1.0)
-    p.click('.menu__row[data-goto="accounts"]', 0.6)
-    p.do("state.testing = 'quick'; state.quickAt01 = 0.55;"
-         "state.quickProgress = '1,204 of 2,190 checked…'; paintQuick();", 1.3)
+    """Testing servers part way through, on the pill in the country list."""
+    _picker(p)
+    p.do("state.testing = 'quick'; state.quickShort = '1,204/2,141'; paintQuick();"
+         "said(document.getElementById('reachSaid'), 'Handshake 1,204 of 2,141…');", 0.9)
 
 
 def _testing_done(p):
-    """The end of the run: filled, ticked, and the note under it."""
-    p.click('#settings', 1.0)
-    p.click('.menu__row[data-goto="accounts"]', 0.6)
-    p.do("state.quickAt = Date.now() / 1000; finishQuick(true);", 1.4)
+    """The end of the run: a tick and what it found, for a moment."""
+    _picker(p)
+    p.do("state.quickAt = Date.now() / 1000; finishQuick(true, '1,529 alive');", 1.0)
 
 
 def _testing_tip(p):
-    """The note under Testing servers. The real one shows after the pointer
-    rests on the button; a scene has no pointer, so it is shown the way the
-    stylesheet would."""
-    p.click('#settings', 1.0)
-    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    """The note on the pill. The real one shows after the pointer rests on
+    it; a scene has no pointer, so it is shown the way the stylesheet would."""
+    _picker(p)
     p.do("const t = document.getElementById('quickTip');"
          "t.style.opacity = '1'; t.style.transform = 'none';", 0.5)
 
 
 def _shut_testing(p):
-    p.do("clearTimeout(state.quickTick); state.testing = null; state.quickDone = false;"
-         "state.quickAt01 = 0; document.getElementById('quickRun').dataset.phase = '';"
-         "paintQuick(); showScreen(null);"
-         "document.getElementById('prefs').close()", 0.4)
+    p.do("clearTimeout(state.quickTick); state.testing = null; state.quickResult = '';"
+         "const t = document.getElementById('quickTip'); t.style.opacity = ''; t.style.transform = '';"
+         "document.getElementById('quickRun').dataset.phase = '';"
+         "said(document.getElementById('reachSaid'), ''); paintQuick();"
+         "document.getElementById('picker').close()", 0.4)
 
 
 def _shut_accounts_plan(p):
@@ -717,7 +714,7 @@ SCENES = [
     ('accounts-plan', _accounts_plan, _shut_accounts_plan),
     ('testing-running', _testing_running, _shut_testing),
     ('testing-done', _testing_done, _shut_testing),
-    ('testing-tip', _testing_tip, lambda p: (p.do("const t = document.getElementById('quickTip'); t.style.opacity = ''; t.style.transform = '';"), _shut_testing(p))),
+    ('testing-tip', _testing_tip, _shut_testing),
     ('accounts-nordvpn', _accounts_nordvpn, _shut_accounts_plan),
     ('add-picker', _add_picker, _shut_accounts_plan),
     ('add-nordvpn', _add_nordvpn, _shut_add_nordvpn),

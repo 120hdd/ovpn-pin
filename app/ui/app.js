@@ -7387,30 +7387,28 @@ function paintQuick() {
   const on = state.testing === 'quick';
   run.dataset.busy = on ? '1' : '0';
   run.disabled = !!state.testing && !on;
-  $('quickRunName').textContent = on ? 'Stop testing' : 'Testing servers';
-  $('quickSay').textContent = on ? (state.quickProgress || 'starting…')
-    : state.quickAt ? `last run ${quickAgo(state.quickAt)} - the list is ordered by it`
-      : 'never tested - run it once before using the bolt';
-  run.style.setProperty('--at', `${on ? (state.quickAt01 || 0) * 100 : state.quickDone ? 100 : 0}%`);
+  $('quickRunName').textContent = on ? `Testing ${state.quickShort || '…'}`
+    : state.quickResult || 'Testing servers';
+  run.title = on ? 'Press to stop'
+    : state.quickAt ? `Last run ${quickAgo(state.quickAt)}. The list is ordered by it.`
+      : 'Never run. Run it once before using the bolt.';
 }
 
-/* The end of a run, on the button: it fills to the edge, shows a tick, and
-   after a moment goes back to being a button. A stopped or failed run
-   just empties. */
-function finishQuick(done) {
+/* The end of a run, on the pill: a tick and what it found, for a moment,
+   and then it is a button again. A stopped or failed run just goes back. */
+function finishQuick(done, text) {
   const run = $('quickRun');
   clearTimeout(state.quickTick);
-  if (!done) { state.quickAt01 = 0; state.quickDone = false; paintQuick(); return; }
-  state.quickDone = true;
-  state.quickAt01 = 1;
+  state.quickResult = '';
+  run.dataset.phase = '';
+  if (!done) { paintQuick(); return; }
+  state.quickResult = text;
   run.dataset.phase = 'done';
   paintQuick();
   state.quickTick = setTimeout(() => {
-    run.dataset.phase = '';           // the fill fades out first
-    state.quickTick = setTimeout(() => {
-      state.quickDone = false; state.quickAt01 = 0; paintQuick();
-    }, 500);
-  }, 2200);
+    run.dataset.phase = '';
+    state.quickTick = setTimeout(() => { state.quickResult = ''; paintQuick(); }, 450);
+  }, 2400);
 }
 
 $('quickRun').addEventListener('click', async () => {
@@ -7419,14 +7417,15 @@ $('quickRun').addEventListener('click', async () => {
     return;
   }
   if (state.testing) return;
-  said($('quickSaid'), '');
+  said($('reachSaid'), '');
   const r = await window.pywebview.api.quickTest();
-  if (!r || !r.ok) { said($('quickSaid'), (r && r.error) || 'Could not start.', 'bad'); return; }
+  if (!r || !r.ok) { said($('reachSaid'), (r && r.error) || 'Could not start.', 'bad'); return; }
   state.testing = 'quick';
-  state.quickProgress = `asking ${r.total} servers…`;
-  state.quickAt01 = 0;
+  state.quickShort = '…';
   clearTimeout(state.quickTick);
+  state.quickResult = '';
   $('quickRun').dataset.phase = '';
+  said($('reachSaid'), `Pinging ${r.total.toLocaleString()} servers…`);
   paintTesting();
   paintQuick();
 });
@@ -7556,24 +7555,23 @@ window.onReach = (p) => {
   // still the only honest thing to show: a bar would have to guess at how
   // long the ones still in flight are going to take, and the slow ones are
   // exactly the ones that are about to time out.
-  const what = p.phase === 'pinging' ? 'timed' : 'checked';
+  const n = (x) => Number(x || 0).toLocaleString();
   // The second look at the ones that did not answer. Said, because it is
   // seconds of a run that otherwise looks finished, and because an exit that
   // was drawn as blocked a moment ago is about to turn back - which reads as
   // the app changing its mind unless it says it is asking again.
-  said($('reachSaid'), p.again
-    ? `Asking ${p.again} that did not answer once more…`
-    : `${p.done} of ${p.total} ${what}…`);
+  // Each stage says what it is, because a run of two thousand has three of
+  // them and a count that goes back to the start reads as being stuck.
+  const stage = p.again ? `Asking ${n(p.again)} that did not answer once more…`
+    : p.phase === 'pinging' ? `Pinging ${n(p.done)} of ${n(p.total)}…`
+    : p.phase === 'checking' ? `Checking ${n(p.done)} of ${n(p.total)}…`
+    : p.login ? `Signing in ${n(p.done)} of ${n(p.total)}…`
+    : `Handshake ${n(p.done)} of ${n(p.total)}…`;
+  said($('reachSaid'), stage);
   $('reachBar').style.setProperty('--at', `${(p.done / (p.total || 1)) * 100}%`);
   if (p.file && p.result) patchRow(p.file, p.result);
   if (state.testing === 'quick') {
-    state.quickProgress = p.again ? `asking ${p.again} that did not answer once more…`
-      : `${p.done} of ${p.total} ${what}…`;
-    // Two stages in one bar, and only ever forwards: the handshakes start
-    // their own count from nothing.
-    const part = (p.done / (p.total || 1));
-    const at = p.phase === 'checking' ? 0.6 + 0.4 * part : 0.6 * part;
-    state.quickAt01 = Math.max(state.quickAt01 || 0, at);
+    state.quickShort = p.again ? `${n(p.again)} left` : `${n(p.done)}/${n(p.total)}`;
     paintQuick();
   }
 };
@@ -7590,7 +7588,7 @@ window.onReachDone = (r) => {
     };
   }
   if (quick && r.quickAt) state.quickAt = r.quickAt;
-  if (quick) finishQuick(!!r.ok && !r.cancelled);
+  if (quick) finishQuick(!!r.ok && !r.cancelled, `${Number(r.answered || 0).toLocaleString()} alive`);
   state.testing = null;
   paintTesting();
   paintQuick();
@@ -7640,7 +7638,6 @@ window.onReachDone = (r) => {
             ? `${answered} of ${r.tested} servers alive. The bolt on a country gives the real ping.`
             : `${answered} of ${r.tested} answered${where}.`,
     answered ? 'good' : 'bad');
-  if (quick) said($('quickSaid'), $('reachSaid').textContent, answered ? 'good' : 'bad');
   // The list is rebuilt rather than patched: every row's order can change,
   // because answering ones sort above blocked ones.
   $('list').dataset.key = '';

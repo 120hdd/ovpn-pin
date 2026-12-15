@@ -278,6 +278,7 @@ def share_password(settings):
     """The share password the settings keep, or None when there is none or
     it does not meet the rule - a password no phone would accept is not one
     to share with."""
+    import engine          # --selftest asks before the module-level import
     pw = open_secret(settings.get('lanSharePassword'))
     return pw if engine.lan_password_ok(pw) else None
 

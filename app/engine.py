@@ -637,6 +637,12 @@ REACH_PER_PROVIDER = 12
 # handshake limit above is set.
 REACH_PER_PROVIDER_LOGIN = 4
 
+# The second look at the ones that did not answer: how many at once, how long
+# each is waited for, and how long the whole of it may take.
+SECOND_LOOK_WIDTH = 12
+SECOND_LOOK_WAIT = 2.5
+SECOND_LOOK_BUDGET = 25.0
+
 # How long a handshake that answered is believed, for deciding whether a bolt
 # must look again before it signs in.
 ALIVE_FOR = 6 * 3600
@@ -1589,7 +1595,7 @@ class Engine:
         # a login run skips the handshake for the ones just found alive.
         before = {k: dict(v) for k, v in found.items() if isinstance(v, dict)}
         done, total = 0, len(pool)
-        progress({'phase': 'testing', 'done': 0, 'total': total})
+        progress({'phase': 'testing', 'done': 0, 'total': total, 'login': login})
         held = provider_gate(pool, per_provider)
 
         """Two passes, because the two questions cost different amounts.
@@ -1694,7 +1700,7 @@ class Engine:
                     rec['why'] = str(e).strip()[:60] or 'no answer'
                 rec['at'] = int(time.time())
                 found[s.file] = rec
-                progress({'phase': 'testing', 'done': done,
+                progress({'phase': 'testing', 'done': done, 'login': login,
                           'total': len(answered), 'file': s.file,
                           'result': rec})
                 if self.cancelled.is_set():
@@ -1801,25 +1807,40 @@ class Engine:
                   'again': len(missed)})
         back = []
         held = held or provider_gate(missed, None)
+        # Bounded, because it was not: on a line that drops a few hundred of
+        # two thousand, six at a time with the full wait was minutes in which
+        # the screen said "2141 of 2141" and nothing moved. Twelve at a time,
+        # a shorter wait, and a budget - what has not been asked again by
+        # then stands as the first pass left it, which is what a run that
+        # was stopped there would have left too.
+        deadline = time.time() + SECOND_LOOK_BUDGET
+        wait = min(timeout, SECOND_LOOK_WAIT)
+        left = len(missed)
 
         def again(s):
+            if time.time() > deadline or self.cancelled.is_set():
+                raise OSError('skipped')
             with held(s):
-                return self.tcp_ping(px.read_config(s.path)[0], timeout=timeout)
+                return self.tcp_ping(px.read_config(s.path)[0], timeout=wait)
 
-        ex = cf.ThreadPoolExecutor(max_workers=6)
+        ex = cf.ThreadPoolExecutor(max_workers=SECOND_LOOK_WIDTH)
         try:
             futures = {ex.submit(again, s): s for s in missed}
             for fut in cf.as_completed(list(futures)):
                 s = futures[fut]
+                left -= 1
                 try:
                     ms = fut.result()
                 except Exception:
+                    progress({'phase': 'pinging', 'done': total,
+                              'total': total, 'again': left})
                     continue          # it stands as the first pass left it
                 found[s.file] = {'ok': None, 'ms': int(ms * 1000),
                                  'ip': px.read_config(s.path)[0],
                                  'at': int(time.time())}
                 back.append(s)
                 progress({'phase': 'pinging', 'done': total, 'total': total,
+                          'again': left,
                           'file': s.file, 'result': found[s.file]})
                 if self.cancelled.is_set():
                     break
