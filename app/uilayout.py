@@ -520,8 +520,25 @@ def _accounts_nordvpn(p):
     })()""", 0.8)
 
 
+def _accounts_firefox(p):
+    """Firefox VPN's own page with an account on it. Its servers arrive pinned
+    like NordVPN's, and there is no per-city choice: Mozilla lists one a
+    country. A stubbed row, as Nord's - a real one costs a sign-in."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("""(() => {
+      acct.rows = [
+        {id: 'f1', provider: 'firefox', providerName: 'Firefox VPN',
+         label: 'someone@example.com', username: 'someone@example.com',
+         active: true, hasPassword: false, signedIn: true, health: null},
+      ];
+      acctPaint();
+      showScreen('firefox');
+    })()""", 0.8)
+
+
 def _add_picker(p):
-    """Add account: one row per provider, three of them now."""
+    """Add account: one row per provider, four of them now."""
     p.click('#settings', 1.0)
     p.click('.menu__row[data-goto="accounts"]', 0.6)
     p.do("showScreen('addprov')", 0.6)
@@ -534,6 +551,15 @@ def _add_nordvpn(p):
     p.click('#settings', 1.0)
     p.click('.menu__row[data-goto="accounts"]', 0.6)
     p.do("acctSetProvider('nordvpn'); acctShowForm(true)", 0.8)
+
+
+def _add_firefox(p):
+    """The add sheet for Firefox VPN: no fields of ours, the login is
+    Mozilla's own page. Opened in its own call: showModal and a read in one
+    would deadlock."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("acctSetProvider('firefox'); acctShowForm(true)", 0.8)
 
 
 def _shut_add_nordvpn(p):
@@ -657,6 +683,8 @@ SCENES = [
     ('accounts-nordvpn', _accounts_nordvpn, _shut_accounts_plan),
     ('add-picker', _add_picker, _shut_accounts_plan),
     ('add-nordvpn', _add_nordvpn, _shut_add_nordvpn),
+    ('accounts-firefox', _accounts_firefox, _shut_accounts_plan),
+    ('add-firefox', _add_firefox, _shut_add_nordvpn),
     # The last thing in Settings, so below the fold: scrolled to, then
     # shown asking, as it does when a connection is up.
     ('prefs-reset', lambda p: (_prefs(p), p.do(

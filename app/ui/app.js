@@ -1081,6 +1081,9 @@ window.onFailed = (err) => {
     'no-nordvpn-credentials':
       'These are NordVPN servers, and there is no NordVPN credential on '
       + 'file. Sign in to NordVPN in Settings.',
+    'no-firefox-credentials':
+      'These are Firefox VPN servers, and nobody is signed in to Firefox VPN. '
+      + 'Sign in in Settings.',
     'cancelled': 'Cancelled.',
     'did-not-start': 'The connection opened but did not come up. Try once more.',
     // Not "try once more", because trying again is the one thing that cannot
@@ -2036,7 +2039,7 @@ const WAY_SAID = {
 
 
 /* Every provider the app knows, in the order they are shown. */
-const PROVIDER_KEYS = ['surfshark', 'windscribe', 'nordvpn'];
+const PROVIDER_KEYS = ['surfshark', 'windscribe', 'nordvpn', 'firefox'];
 
 /* Which ways out can work right now: a provider needs an account and its
    servers. */
@@ -2644,8 +2647,9 @@ const splitPane = (() => {
    the servers to add from underneath, the same rows as the export screen. */
 const multiPane = (() => {
   const api = () => window.pywebview.api;
-  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
-  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv' };
+  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordvpn: 'NordVPN',
+    firefox: 'Firefox VPN' };
+  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv', firefox: '#i-ff' };
   let rows = [];                 // the servers, from multiList
   let byFile = new Map();
   let slots = [];                // from the backend, as they stand
@@ -2897,7 +2901,7 @@ const multiPane = (() => {
     const q = $('mcSearch').value.trim().toLowerCase();
     const inList = new Set(slots.map((s) => s.file));
     const full = slots.length >= max;
-    const per = { surfshark: 0, windscribe: 0, nordvpn: 0 };
+    const per = { surfshark: 0, windscribe: 0, nordvpn: 0, firefox: 0 };
     let shown = 0;
     for (const r of rows) {
       if (!r.el) continue;
@@ -2914,7 +2918,7 @@ const multiPane = (() => {
     for (const b of document.querySelectorAll('#mcWho [data-who]')) {
       b.setAttribute('aria-pressed', String(b.dataset.who === provider));
       const n = b.querySelector('.xp__n');
-      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn : per[b.dataset.who];
+      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn + per.firefox : per[b.dataset.who];
     }
     $('mcEmpty').hidden = shown > 0;
   }
@@ -3063,8 +3067,9 @@ const exportPane = (() => {
   let relay = null;               // exportList's word on the relay
   let via = 'straight';           // or 'relay'
   let viaChosen = false;          // once picked, a reload does not undo it
-  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
-  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv' };
+  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordvpn: 'NordVPN',
+    firefox: 'Firefox VPN' };
+  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv', firefox: '#i-ff' };
 
   const countryName = (cc) => {
     const c = state.countries.find((x) => x.code === cc);
@@ -3145,7 +3150,7 @@ const exportPane = (() => {
     const q = $('xpSearch').value.trim().toLowerCase();
     const full = chosen.size >= max;
     let shown = 0;
-    const per = { surfshark: 0, windscribe: 0, nordvpn: 0 };
+    const per = { surfshark: 0, windscribe: 0, nordvpn: 0, firefox: 0 };
     for (const r of rows) {
       if (!r.el) continue;
       per[r.who] += 1;
@@ -3161,7 +3166,7 @@ const exportPane = (() => {
     for (const b of document.querySelectorAll('#xpWho [data-who]')) {
       b.setAttribute('aria-pressed', String(b.dataset.who === provider));
       const n = b.querySelector('.xp__n');
-      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn : per[b.dataset.who];
+      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn + per.firefox : per[b.dataset.who];
     }
     $('xpEmpty').hidden = shown > 0 || !loaded;
     $('xpCount').textContent = `${chosen.size} / ${max}`;
@@ -6096,7 +6101,7 @@ const acct = {
 function acctBusy(on) {
   for (const id of ['acctSave', 'acctCancel', 'acctUser',
                     'acctPass', 'acctTwo', 'acctLabel', 'wsRefresh',
-                    'useSurfsharkDo', 'useWindscribeDo', 'useNordvpnDo']) {
+                    'useSurfsharkDo', 'useWindscribeDo', 'useNordvpnDo', 'useFirefoxDo']) {
     const el = $(id);
     if (el) el.disabled = on;
   }
@@ -6146,6 +6151,7 @@ function acctPaint() {
       row.username && row.username !== row.label ? row.username : null,
       row.provider === 'windscribe' && row.signedIn && !row.usage ? 'signed in' : null,
       row.provider === 'nordvpn' && row.signedIn ? 'signed in' : null,
+      row.provider === 'firefox' && row.signedIn ? 'signed in' : null,
       row.hasPassword ? 'password remembered' : null,
     ].filter(Boolean).join(' · ') || 'not set up';
     who.append(name, sub);
@@ -6374,6 +6380,13 @@ const ACCT_HERO = {
     say: 'Sign in on NordVPN’s own page, in a window that opens next. Your password never passes through Relay.',
     user: 'Link from NordVPN', hint: 'nordvpn://login?…exchange_token=…', go: 'Sign in with NordVPN',
   },
+  // Mozilla's own page, in a window: the email, password, captcha and any
+  // code are typed there, and only a sign-in token comes back.
+  firefox: {
+    mark: '#i-ff',
+    say: 'Sign in on Mozilla’s own page, in a window that opens next. Your password never passes through Relay. Free accounts get 50 GB a month, on web ports.',
+    user: '', hint: '', go: 'Sign in with Firefox',
+  },
 };
 
 function acctSetProvider(which) {
@@ -6397,9 +6410,11 @@ function acctSetProvider(which) {
   // NordVPN takes its login on its own page. The link field comes back only
   // when the window could not be opened and the browser was used instead.
   nv.paste = false;
-  $('acctUserWrap').hidden = which === 'nordvpn';
-  $('acctPassWrap').hidden = which === 'nordvpn';
-  $('acctSafeTo').closest('.addacct__safe').hidden = which === 'nordvpn';
+  // Firefox's has no link to fall back to, so its fields never come back.
+  const onTheirPage = which === 'nordvpn' || which === 'firefox';
+  $('acctUserWrap').hidden = onTheirPage;
+  $('acctPassWrap').hidden = onTheirPage;
+  $('acctSafeTo').closest('.addacct__safe').hidden = onTheirPage;
   said($('acctNewSaid'), '');
 }
 
@@ -6447,6 +6462,39 @@ async function nvSignIn() {
   await nvDone(r);
 }
 
+/* -- Firefox VPN --------------------------------------------------------- */
+
+/* The same shape as Nord's, without the paste fallback: there is nothing to
+   paste, so a window that cannot open is an error to read. */
+async function ffSignIn() {
+  const label = $('acctLabel').value.trim();
+  busy($('acctSave'), true);
+  acctBusy(true);
+  said($('acctNewSaid'), 'Sign in in the Firefox window. This waits for it.', 'work');
+  let r;
+  try {
+    r = await window.pywebview.api.firefoxSignIn(label);
+  } catch (e) {
+    r = { ok: false, error: `${e?.message || e}` };
+  }
+  acctBusy(false);
+  busy($('acctSave'), false);
+  await ffDone(r);
+}
+
+async function ffDone(r) {
+  if (!r || !r.ok) {
+    said($('acctNewSaid'), (r && r.error) || 'The sign-in did not finish.',
+      r && r.cancelled ? '' : 'bad');
+    return;
+  }
+  acctShowForm(false);
+  said($('acctSaid'), r.spare ? `Added as a spare: ${r.label}.` : `Signed in and in use: ${r.label}.`, 'good');
+  await acctRefresh();
+  await refreshPrefs();
+  prepareServers('firefox');
+}
+
 async function nvDone(r) {
   if (!r || !r.ok) {
     said($('acctNewSaid'), (r && r.error) || 'The sign-in did not finish.',
@@ -6467,6 +6515,10 @@ $('acctDlgClose').addEventListener('click', () => acctShowForm(false));
 $('acctSave').addEventListener('click', async () => {
   if (acct.provider === 'nordvpn') {
     await nvSignIn();
+    return;
+  }
+  if (acct.provider === 'firefox') {
+    await ffSignIn();
     return;
   }
   // Waiting for a two-factor code: the password has already been sent and
@@ -6687,6 +6739,24 @@ async function fetchNordvpn(btn) {
   await refreshPrefs();
 }
 
+async function fetchFirefox(btn) {
+  busy(btn, true);
+  acctBusy(true);
+  said($('provSaid'), 'Asking Mozilla…', 'work');
+  const r = await window.pywebview.api.firefoxServers();
+  acctBusy(false);
+  busy(btn, false);
+  if (!r.ok) { said($('provSaid'), r.error, 'bad'); return; }
+  // Written pinned, like Nord's: each name has one address, so there is no
+  // second step. One server a country, and only the countries a free
+  // account may use.
+  said($('provSaid'), `${r.total} servers in ${r.countries} countries, ready to use`
+    + (r.removed ? `; ${r.removed} that Mozilla no longer lists were taken away` : '')
+    + (r.unresolved ? `; ${r.unresolved} whose name did not resolve here were left out` : '')
+    + '.', 'good');
+  await refreshPrefs();
+}
+
 async function fetchWindscribe(btn) {
   busy(btn, true);
   acctBusy(true);
@@ -6755,7 +6825,8 @@ async function provDo(key, step, btn) {
   }
   if (step === 'fetch' || step === 'update') {
     await (key === 'windscribe' ? fetchWindscribe(btn)
-      : key === 'nordvpn' ? fetchNordvpn(btn) : fetchSurfshark(btn));
+      : key === 'nordvpn' ? fetchNordvpn(btn)
+        : key === 'firefox' ? fetchFirefox(btn) : fetchSurfshark(btn));
     return;
   }
   // Pinned from here, with the way it looks names up taken from Settings ›
@@ -6959,6 +7030,7 @@ function showSettingsMenu() {
 /* One level up. A screen reached from inside another goes back to that one
    rather than to the menu: Other devices is opened from Connection. */
 const SCREEN_PARENT = { surfshark: 'accounts', windscribe: 'accounts', nordvpn: 'accounts',
+  firefox: 'accounts',
   addprov: 'accounts', apps: 'routing', sites: 'routing', iran: 'routing' };
 function paintAddProv() {
   for (const key of PROVIDER_KEYS) {
@@ -7013,7 +7085,8 @@ for (const dlg of document.querySelectorAll('dialog.sheet')) {
    them together would mean the only way to stop using a provider was to sign
    out of it - which throws away the session that took a captcha to get. */
 
-const PROVIDER_NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordvpn: 'NordVPN' };
+const PROVIDER_NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordvpn: 'NordVPN',
+  firefox: 'Firefox VPN' };
 
 /* The mark that stands for each provider wherever one has to be named in the
    space of a character. An initial was doing this job, and an initial is a
@@ -7021,7 +7094,7 @@ const PROVIDER_NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordv
    name read as a column of letters, not as two companies. The marks are the
    ones already in the sprite, monochrome, so they take the colour the tag is
    already given for how that provider is doing there. */
-const PROVIDER_MARK = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv' };
+const PROVIDER_MARK = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv', firefox: '#i-ff' };
 
 function providerMark(key, className) {
   const href = PROVIDER_MARK[key];
@@ -7101,7 +7174,7 @@ function paintUse(info) {
         ? state.pinDone.text
         // NordVPN's list carries each server's address, so its servers are
         // written already pinned: the row stays, with nothing left for it.
-        : key === 'nordvpn' ? (has.servers ? `all ${has.servers} came pinned`
+        : (key === 'nordvpn' || key === 'firefox') ? (has.servers ? `all ${has.servers} came pinned`
           : 'they arrive pinned with Get servers')
         : has.waiting ? `${has.waiting} waiting to be pinned`
           : has.servers ? `${has.servers} pinned, none waiting` : 'nothing to pin yet';
@@ -8528,17 +8601,20 @@ async function prepareServers(provider) {
   const got = await (provider === 'windscribe'
     ? window.pywebview.api.windscribeServers()
     : provider === 'nordvpn' ? window.pywebview.api.nordvpnServers()
-      : window.pywebview.api.surfsharkServers());
+      : provider === 'firefox' ? window.pywebview.api.firefoxServers()
+        : window.pywebview.api.surfsharkServers());
   if (!got || !got.ok) { setupFail(got && got.error); return false; }
   setupAt('servers', 'done');
 
-  // NordVPN's arrive pinned - its list carries the addresses - so the
-  // pinning step is already done.
-  if (provider === 'nordvpn') {
+  // NordVPN's and Firefox's arrive pinned - the list carries the addresses -
+  // so the pinning step is already done.
+  if (provider === 'nordvpn' || provider === 'firefox') {
     setupAt('pinning', 'done');
     await refreshPrefs();
     $('setupTitle').textContent = 'Ready';
-    $('setupDetail').textContent = `${got.total} servers in ${got.cities} cities`;
+    $('setupDetail').textContent = provider === 'firefox'
+      ? `${got.total} servers in ${got.countries} countries`
+      : `${got.total} servers in ${got.cities} cities`;
     $('setupBar').style.width = '100%';
     dlg.querySelector('.logo-mark').classList.remove('logo-mark--spin');
     if (state.mode === 'off') {

@@ -8351,7 +8351,7 @@ canvas.blob__body {
 :root[data-theme='white'] #prefs .xp__logo--windscribe { color: #2f6fc0; }
 #prefs .xp__row[hidden] { display: none; }
 #prefs .xp__who {
-  display: flex; gap: 6px; padding: 8px 12px;
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px;
   border-bottom: 1px solid var(--set-line, rgb(var(--wash) / 0.08));
 }
 #prefs .xp__who button {
@@ -8944,3 +8944,25 @@ canvas.blob__body {
   background: var(--ok); opacity: 0.8;
 }
 .news__foot { display: flex; justify-content: flex-end; padding: 10px 20px 18px; }
+
+/* ------------------------------------------------------- Firefox VPN */
+/* Dressed as NordVPN is: the card's own grey tile with the mark in the text
+   colour, and on its own page the other cards step out of the way. Its
+   orange is kept for the list's tag and the add-account tile. */
+#prefs .screen[data-prov] .prov[data-provider="firefox"] .prov__badge { background: var(--set-card2); }
+#prefs .screen[data-prov] .prov[data-provider="firefox"] .prov__mark { color: var(--text); }
+#prefs .prov__badge--ff { background: var(--set-card2); }
+#prefs .prov__badge--ff .prov__mark { width: 24px; height: 24px; color: var(--text); }
+#prefs .screen[data-prov="firefox"] .prov:not([data-provider="firefox"]) { display: none; }
+#acctDlg .addacct__hero[data-provider='firefox'] .addacct__badge { background: var(--set-card2); }
+#acctDlg .addacct__hero[data-provider='firefox'] .addacct__mark { color: var(--text); }
+#prefs .xp__logo--firefox { color: var(--text-off); }
+:root { --brand-ff: #ff9a47; --tile-ff: #3b1f0c; --ink-ff: #ffab63; }
+:root[data-theme='white'] { --brand-ff: #c75a0a; }
+.prov[data-provider='firefox'], .addacct__hero[data-provider='firefox'],
+[data-provider='firefox'], [data-pick='firefox'] {
+  --brand: var(--brand-ff); --tile: var(--tile-ff); --ink: var(--ink-ff);
+}
+#prefs #addProv [data-pick='firefox'] .prov__mark { width: 33px; height: 33px; }
+#acctDlg .addacct__hero[data-provider='firefox'] .addacct__mark { width: 36px; height: 36px; }
+#prefs .xp__logo--firefox, :root[data-theme='white'] #prefs .xp__logo--firefox { color: var(--brand-ff); }

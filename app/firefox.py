@@ -607,6 +607,7 @@ def write_configs(dest=None, timeout=TIMEOUT, include_locked=False,
 
     return {'folder': dest, 'total': len(wanted),
             'countries': len({s['country'] for s, _ in wanted.values()}),
+            'cities': len(wanted),
             'written': written, 'removed': removed, 'unresolved': unresolved,
             'kept': len(wanted) - written - failed, 'failed': failed}
 
