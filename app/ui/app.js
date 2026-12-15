@@ -3525,6 +3525,8 @@ function paintPrefs(info) {
   if (info.reachPerProvider) state.reachPer = info.reachPerProvider;
   paintReachPer();
   if (info.nordPerCity !== undefined) state.nordPer = info.nordPerCity;
+  if (info.quickAt) state.quickAt = info.quickAt;
+  paintQuick();
   paintNordPer();
   paintAbout(info);
   paintSafety(info);
@@ -7368,6 +7370,46 @@ async function startReach(code) {
   said($('reachSaid'), `Asking ${r.total} in ${nameOf(code)}…`);
 }
 
+/* Time every country, from Settings > Servers: the quick run the bolt on a
+   country is one row of. One exit a country, a handshake each, no account
+   asked - so it can be pressed as often as it is wanted. Only while
+   disconnected: through a connection every exit would be timed from the
+   connection's far end. */
+function quickAgo(at) {
+  const mins = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
+  return mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago`
+    : mins < 60 * 24 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`;
+}
+
+function paintQuick() {
+  const run = $('quickRun');
+  if (!run) return;
+  const on = state.testing === 'quick';
+  run.dataset.busy = on ? '1' : '0';
+  run.disabled = !!state.testing && !on;
+  $('quickRunName').textContent = on ? 'Stop timing' : 'Time every country';
+  $('quickSay').textContent = on ? (state.quickProgress || 'starting…')
+    : state.quickAt ? `last run ${quickAgo(state.quickAt)} - the list is ordered by it`
+      : 'never timed - the list order is a guess';
+  $('quickBar').dataset.on = on ? '1' : '0';
+}
+
+$('quickRun').addEventListener('click', async () => {
+  if (state.testing === 'quick') {
+    await window.pywebview.api.cancelReach();
+    return;
+  }
+  if (state.testing) return;
+  said($('quickSaid'), '');
+  const r = await window.pywebview.api.quickTest();
+  if (!r || !r.ok) { said($('quickSaid'), (r && r.error) || 'Could not start.', 'bad'); return; }
+  state.testing = 'quick';
+  state.quickProgress = `asking ${r.total} countries…`;
+  $('quickBar').style.setProperty('--at', '0%');
+  paintTesting();
+  paintQuick();
+});
+
 /* How many exits of one provider a test asks at once. A test is a TLS
    handshake and signs in to nothing, so this protects the line, not the
    account: a country's test asks this many of one provider at a time. */
@@ -7503,6 +7545,12 @@ window.onReach = (p) => {
     : `${p.done} of ${p.total} ${what}…`);
   $('reachBar').style.setProperty('--at', `${(p.done / (p.total || 1)) * 100}%`);
   if (p.file && p.result) patchRow(p.file, p.result);
+  if (state.testing === 'quick') {
+    state.quickProgress = p.again ? `asking ${p.again} that did not answer once more…`
+      : `${p.done} of ${p.total} ${what}…`;
+    $('quickBar').style.setProperty('--at', `${(p.done / (p.total || 1)) * 100}%`);
+    paintQuick();
+  }
 };
 
 window.onReachDone = (r) => {
@@ -7519,6 +7567,8 @@ window.onReachDone = (r) => {
   if (quick && r.quickAt) state.quickAt = r.quickAt;
   state.testing = null;
   paintTesting();
+  paintQuick();
+  $('quickBar').style.setProperty('--at', '0%');
   $('reachBar').style.setProperty('--at', '0%');
   if (!r.ok) { said($('reachSaid'), r.error || 'Could not test.', 'bad'); return; }
   state.countries = r.countries || state.countries;
@@ -7565,6 +7615,7 @@ window.onReachDone = (r) => {
             ? `${answered} of ${r.tested} countries answered.`
             : `${answered} of ${r.tested} answered${where}.`,
     answered ? 'good' : 'bad');
+  if (quick) said($('quickSaid'), $('reachSaid').textContent, answered ? 'good' : 'bad');
   // The list is rebuilt rather than patched: every row's order can change,
   // because answering ones sort above blocked ones.
   $('list').dataset.key = '';

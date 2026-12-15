@@ -1493,6 +1493,15 @@
          proxy answers - what the list's Fastest first is made of. -->
     <p class="setcap">TESTING</p>
     <section class="pane scard sv" id="prefQuick">
+      <!-- The whole list at once: one exit a country, TLS handshake and ping,
+           no account asked. Android has had it in Settings > Servers; the
+           desktop had only the bolt on a country. -->
+      <button class="srow srow--go" id="quickRun" type="button">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-gauge"/></svg>
+        <span class="srow__copy"><b id="quickRunName">Time every country</b><small id="quickSay">never timed</small></span>
+      </button>
+      <span class="quick__bar" id="quickBar" aria-hidden="true"><i></i></span>
+      <p class="note snote" id="quickSaid"></p>
       <div class="srow">
         <svg class="ico srow__ico" aria-hidden="true"><use href="#i-bolt"/></svg>
         <span class="srow__copy"><b id="quickTitle">Testing exits</b><small>what the bolt on a country does</small></span>

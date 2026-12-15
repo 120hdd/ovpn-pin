@@ -941,6 +941,7 @@ class Api:
                 'reachPerProvider': engine.clean_per_provider(
                     self._settings.get('reachPerProvider',
                                        engine.REACH_PER_PROVIDER)),
+                'quickAt': int(self._settings.get('quickAt') or 0),
                 'nordPerCity': nordvpn.clean_per_city(
                     self._settings.get('nordPerCity', nordvpn.PER_CITY)),
                 'connected': bool(self._engine.running()),

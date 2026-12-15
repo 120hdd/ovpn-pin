@@ -7133,6 +7133,15 @@ canvas.blob__body {
 }
 #prefs .srow + .srow, #prefs .split > * + * { border-top: 1px solid var(--set-line); }
 #prefs .srow--go { cursor: pointer; }
+/* Time every country: how far the run is, under its row. Nothing is drawn
+   until it runs. */
+#prefs .quick__bar { display: block; height: 3px; margin: 0 16px 10px; border-radius: 3px;
+  background: var(--set-card2); overflow: hidden; opacity: 0; transition: opacity .15s; }
+#prefs .quick__bar[data-on='1'] { opacity: 1; }
+#prefs .quick__bar i { display: block; height: 100%; width: var(--at, 0%); background: var(--set-teal);
+  transition: width .2s; }
+#prefs #quickRun[data-busy='1'] .srow__ico { color: var(--set-teal); }
+#prefs #quickSaid:empty { display: none; }
 #prefs .srow--go:hover { background: var(--set-card2); }
 #prefs .srow--go:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 #prefs .srow[hidden] { display: none; }
