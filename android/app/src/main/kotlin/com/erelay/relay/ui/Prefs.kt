@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -200,7 +201,7 @@ private fun Menu(
     }
     SetCap("Servers")
     SetGroup {
-        SRow(Screen.SERVERS.title, "folder, pinning, testing and timing exits", Glyph.mapPin,
+        SRow(Screen.SERVERS.title, "folder, pinning and pinging exits", Glyph.mapPin,
             tag = if (serverCount > 0) "$serverCount" else null) { go(Screen.SERVERS) }
         RowLine()
         SRow(Screen.EXPORT.title, "up to 12 servers as one .json", Glyph.phone) { go(Screen.EXPORT) }
@@ -573,6 +574,19 @@ private fun ProviderPage(
         SRow(if (card.servers == 0 && card.waiting == 0) "Get servers" else "Update servers",
             if (busy == "servers") "downloading the list…" else "download the newest list", Glyph.refresh,
             onClick = { if (busy.isEmpty()) act("servers") })
+        // How many of each city NordVPN lists are kept: any number, or all.
+        if (provider == Accounts.NORDVPN) {
+            val per by core.nordPerCity.collectAsStateWithLifecycle()
+            RowLine()
+            SRow("Servers per city",
+                if (per == 0) "every server NordVPN lists - the next update brings them"
+                else "the $per least loaded in each city - the next update applies it",
+                Glyph.layers,
+                end = { Stepper(per.coerceAtLeast(1), enabled = per != 0, onChange = { core.setNordPerCity(it) }) })
+            RowLine()
+            SRow("Every server in each city", "about 5,100 in all", Glyph.globe,
+                end = { Toggle(per == 0, { on -> core.setNordPerCity(if (on) 0 else 10) }) })
+        }
         // NordVPN's list carries each server's own address, so its configs are
         // written already pinned - there is no separate pin step for it.
         if (provider != Accounts.NORDVPN) {
@@ -958,54 +972,6 @@ private fun Servers(
         if (deadCount > 0 || asideCount > 0) ButtonRow { Btn("Review them", onDrop) }
     }
 
-    Timing(core)
-}
-
-/**
- * Timing servers: one exit per country, so the Ping order in the exit list
- * means something. When it last ran, and the button that runs it. Never on
- * its own: every exit it asks is a sign-in with the account, and a few dozen
- * of those at once is what gets a Surfshark login locked.
- */
-@Composable
-private fun Timing(core: RelayCore) {
-    val quickAt by core.quickAt.collectAsStateWithLifecycle()
-    val reach by core.reach.collectAsStateWithLifecycle()
-    var said by remember { mutableStateOf<Said?>(null) }
-    val running = reach.running && reach.code == com.erelay.relay.data.QUICK
-    val ago = if (quickAt <= 0L) null else minutes(quickAt / 1000)
-
-    Pane(icon = Glyph.gauge, title = "Timing servers",
-        pill = when {
-            running -> "timing"
-            ago == null -> "never"
-            ago < 60 -> "${ago}m ago"
-            ago < 60 * 24 -> "${ago / 60}h ago"
-            else -> "${ago / (60 * 24)}d ago"
-        }, pillGood = running || (ago != null && ago < 6 * 60),
-        help = "One exit from each country is asked how quickly its proxy answers - six at " +
-            "a time, a few seconds each, so a minute or so for the whole list and gentle on " +
-            "the line. Only with the tunnel down: through it, every time would be the " +
-            "tunnel's. The bolt on a country in the exit list times all of its exits. It only runs " +
-            "when you press it: each exit asked is a sign-in with your account.") {
-        Text(when {
-            running -> "Timing ${reach.done} of ${reach.total} countries…"
-            reach.code == com.erelay.relay.data.QUICK && reach.said.isNotEmpty() -> reach.said
-            ago == null -> "No country has been timed yet, so the Ping order is a guess."
-            else -> "The exit list is ordered by these times."
-        }, style = Type.small)
-        if (running) {
-            Spacer(Modifier.height(8.dp))
-            Progress(reach.done, reach.total)
-        }
-        Spacer(Modifier.height(10.dp))
-        ButtonRow {
-            if (running) Btn("Stop", { core.cancelReach() }, danger = true, modifier = Modifier.weight(1f))
-            else Btn("Time every country", { said = core.quickTest().takeIf { !it.ok } },
-                strong = true, enabled = !reach.running, icon = Glyph.bolt, modifier = Modifier.weight(1f))
-        }
-        said?.let { SaidLine(it.text, bad = !it.ok) }
-    }
 }
 
 @Composable
@@ -1164,5 +1130,19 @@ private fun Line(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Text(label, style = Type.small, modifier = Modifier.widthIn(min = 56.dp).padding(end = 8.dp))
         Text(value, style = Type.mono.copy(color = Tone.textMuted, fontWeight = FontWeight.Normal))
+    }
+}
+
+/** A number with a minus and a plus: how many, when the answer is a count. */
+@Composable
+private fun Stepper(value: Int, enabled: Boolean = true, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(Glyph.minus, "One fewer", { onChange((value - 1).coerceAtLeast(1)) },
+            size = 40.dp, enabled = enabled && value > 1)
+        Text(value.toString(), style = Type.strong.copy(fontFamily = com.erelay.relay.ui.theme.Mono,
+            color = if (enabled) Tone.text else Tone.textOff),
+            modifier = Modifier.widthIn(min = 34.dp), textAlign = TextAlign.Center)
+        IconButton(Glyph.plus, "One more", { onChange((value + 1).coerceAtMost(500)) },
+            size = 40.dp, enabled = enabled && value < 500)
     }
 }

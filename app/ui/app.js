@@ -7605,7 +7605,9 @@ window.onReachDone = (r) => {
     };
   }
   if (quick && r.quickAt) state.quickAt = r.quickAt;
-  if (quick) finishQuick(!!r.ok && !r.cancelled, `${Number(r.answered || 0).toLocaleString()} alive`);
+  // A tick over nothing alive would say the opposite of what it found.
+  if (quick) finishQuick(!!r.ok && !r.cancelled && Number(r.answered || 0) > 0,
+    `${Number(r.answered || 0).toLocaleString()} alive`);
   state.testing = null;
   paintTesting();
   paintQuick();

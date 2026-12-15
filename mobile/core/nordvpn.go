@@ -49,7 +49,12 @@ const (
 	// answer 407 to any account without a Dedicated IP; writing them would
 	// fill the race with exits that can only refuse.
 	nordStandard = "legacy_standard"
-	nordPerCity  = 3
+	// How many servers of a city are kept, until the person says otherwise.
+	// Three was a cap from when every probe signed in; nothing does now.
+	nordPerCity = 10
+	// The most a person can ask for. Nord lists about 5,100 for an ordinary
+	// account across 225 cities, so no city has more than a few dozen.
+	MaxNordPerCity = 500
 
 	nordServersPath = "/v1/servers?limit=20000" +
 		"&filters[servers_technologies][identifier]=proxy_ssl" +
@@ -284,8 +289,9 @@ type NordServer struct {
 // NordServers is every proxy server Nord publishes for an ordinary account,
 // least loaded first within each city, cut to perCity per city.
 func NordServers(ctx context.Context, timeout time.Duration, perCity int) ([]NordServer, error) {
-	if perCity <= 0 {
-		perCity = nordPerCity
+	perCity = CleanNordPerCity(perCity)
+	if perCity == 0 {
+		perCity = int(^uint(0) >> 1) // every server in each city
 	}
 	raw, err := nordCall(ctx, "GET", nordServersPath, nil, "", timeout)
 	if err != nil {
@@ -392,6 +398,19 @@ func NordServers(ctx context.Context, timeout time.Duration, perCity int) ([]Nor
 	return out, nil
 }
 
+// CleanNordPerCity is a per-city setting as it may be used: any number from 1,
+// 0 for every server, and ten for anything that is not a number. Too many is
+// taken as the most there is room for.
+func CleanNordPerCity(n int) int {
+	switch {
+	case n < 0:
+		return nordPerCity
+	case n > MaxNordPerCity:
+		return MaxNordPerCity
+	}
+	return n
+}
+
 func nordConfigName(s NordServer) string {
 	return fmt.Sprintf("%s-%s%s%s_%s.ovpn", s.Country, s.Code, nordMark, s.ProxyHost, s.IP)
 }
@@ -413,10 +432,10 @@ func isNord(name string) bool { return strings.Contains(name, nordMark) }
 // WriteNordConfigs fetches the list and makes the folder's Nord exits exactly
 // that list. Unlike the other two, every .nv. file is this module's own and is
 // written already pinned, so a server Nord no longer lists is taken away.
-func WriteNordConfigs(ctx context.Context, dest string, timeout time.Duration) (
+func WriteNordConfigs(ctx context.Context, dest string, timeout time.Duration, perCity int) (
 	folder string, total, countries, written, removed, kept int, err error) {
 
-	fleet, err := NordServers(ctx, timeout, nordPerCity)
+	fleet, err := NordServers(ctx, timeout, perCity)
 	if err != nil {
 		return "", 0, 0, 0, 0, 0, err
 	}

@@ -14,6 +14,7 @@ type reachEvent struct {
 	Done   int       `json:"done"`
 	Total  int       `json:"total"`
 	Again  int       `json:"again,omitempty"`
+	Login  bool      `json:"login,omitempty"`
 	File   string    `json:"file,omitempty"`
 	Result *ReachRec `json:"result,omitempty"`
 }

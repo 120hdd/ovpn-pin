@@ -17,6 +17,9 @@
     "version": "0.4.0",
     "date": "2026-12-16",
     "items": [
+      "Testing servers, in the exit list: it opens a secure connection to every server and shows which are alive on your line. It signs in to nothing, so it cannot count against an account or get one locked.",
+      "The bolt on a country is the real ping: it signs in with your account, and only to the servers Testing servers found alive, a few of each provider at a time. Run Testing servers first.",
+      "NordVPN: choose how many servers per city to keep - any number, or every one of them (about 5,100). Ten is the default; it was three.",
       "Split tunnelling: traffic that goes straight out around the connection no longer counts in the meter or in the speed shown in the notification.",
       "The orb is the desktop's green when connected: a pale jade crown over a deep green body, where it used to turn blue."
     ]

@@ -224,15 +224,22 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             // The desktop's row of round tools under the search: the three
             // orders, and Test all at the end of the line.
+            var tip by remember { mutableStateOf(false) }
+            LaunchedEffect(tip) { if (tip) { kotlinx.coroutines.delay(5000); tip = false } }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SortChip(Glyph.gauge, "Fastest first", m.sort == Sort.PING) {
                     if (m.sort == Sort.PING) resort++ else m.onSort(Sort.PING)
                 }
                 SortChip(Glyph.layers, "Least loaded first", m.sort == Sort.LOAD) { m.onSort(Sort.LOAD) }
                 SortChip(Glyph.az, "A to Z", m.sort == Sort.NAME) { m.onSort(Sort.NAME) }
+                Spacer(Modifier.weight(1f))
+                TestingPill(m.reach, onRun = { tip = false; m.onTestAll() }, onStop = m.onCancelTest,
+                    onHold = { tip = true })
             }
             val note = when {
-                quick && m.reach.running -> "Timing ${m.reach.done} of ${m.reach.total} countries…"
+                tip -> "Shows which servers are alive on your line. It signs in to nothing. " +
+                    "For the real ping, press the bolt on a country."
+                quick && m.reach.running -> stageNote(m.reach)
                 stale -> "New times are in. Tap the gauge to put them in order."
                 else -> sortNote(m)
             }
@@ -240,14 +247,6 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     if (note.isNotEmpty()) Text(note, style = Type.rowNote, maxLines = 2,
                         modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-                    if (quick && m.reach.running) {
-                        Spacer(Modifier.height(6.dp))
-                        Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Tone.control)) {
-                            Box(Modifier.fillMaxWidth(if (m.reach.total > 0)
-                                (m.reach.done.toFloat() / m.reach.total).coerceIn(0.03f, 1f) else 0.03f)
-                                .height(3.dp).background(Tone.ok))
-                        }
-                    }
                 }
             }
         }
@@ -345,10 +344,19 @@ private fun Heading(text: String, n: Int) {
     }
 }
 
+/** What a run is doing now, said by stage: a count that goes back to the start reads as stuck. */
+private fun stageNote(r: ReachRun): String = when {
+    r.again > 0 -> "Asking ${r.again} that did not answer once more…"
+    r.phase == "pinging" -> "Pinging ${r.done} of ${r.total}…"
+    r.phase == "checking" -> "Checking ${r.done} of ${r.total}…"
+    r.login -> "Signing in ${r.done} of ${r.total}…"
+    else -> "Handshake ${r.done} of ${r.total}…"
+}
+
 private fun sortNote(m: PickerModel): String {
     val tested = m.countries.any { it.tested > 0 }
     return when {
-        m.reach.running -> "Testing ${m.reach.done} of ${m.reach.total}…"
+        m.reach.running -> stageNote(m.reach)
         m.reach.said.isNotEmpty() -> m.reach.said
         m.sort == Sort.PING && !tested -> "Nothing tested yet."
         m.sort == Sort.LOAD && m.countries.all { it.lowestLoad == null } ->

@@ -27,6 +27,8 @@ type ReachRec struct {
 	Why    string   `json:"why,omitempty"`
 	At     int64    `json:"at"`
 	Opened *float64 `json:"opened,omitempty"`
+	// "tls" for a handshake alone, "login" when the credentials were sent.
+	Check string `json:"check,omitempty"`
 }
 
 // Answered is whether this exit is known to work - `ok` true and nothing

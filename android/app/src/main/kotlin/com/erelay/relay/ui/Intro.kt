@@ -71,6 +71,11 @@ private val SLIDES = listOfNotNull(
     if (!com.erelay.relay.data.OWN_SERVER) null else Slide(Glyph.tower, Color(0xFF3DD4EE), "Or your own server",
         "Have a server of your own behind Cloudflare? Relay speaks its tunnel directly - " +
             "quicker and steadier, with uploads that do not stall."),
+    Slide(Glyph.gauge, Color(0xFF7FD6FF), "Test first, then ping",
+        "In the exit list, press Testing servers once: it finds which servers are alive on " +
+            "your line and signs in to nothing. Then the bolt on a country gives the real " +
+            "ping, and asks only the live ones - so an account is never spent on servers " +
+            "that do not answer."),
     Slide(Glyph.sparkle, Color(0xFFFF8FB8), "One tap, anywhere",
         "Tap the orb, the Connect button, or the Relay tile in quick settings. The " +
             "notification says where you are connected and can disconnect."),

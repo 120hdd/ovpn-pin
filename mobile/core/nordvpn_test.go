@@ -94,3 +94,11 @@ func TestNordConfigTextReadsBack(t *testing.T) {
 		t.Errorf("ProxyPortFor(surfshark) = %d, want %d", got, ProxyPort)
 	}
 }
+
+func TestNordPerCityIsAnyNumberAndZeroIsAll(t *testing.T) {
+	for in, want := range map[int]int{0: 0, 1: 1, 7: 7, 10: 10, 250: 250, 500: 500, 501: 500, 99999: 500, -1: 10, -50: 10} {
+		if got := CleanNordPerCity(in); got != want {
+			t.Errorf("CleanNordPerCity(%d) = %d, want %d", in, got, want)
+		}
+	}
+}
