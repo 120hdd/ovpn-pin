@@ -3441,7 +3441,9 @@ class Api:
         """
         code = code or ''
         if code == 'quick':
-            return self._quick_pool()
+            # Testing servers: every exit there is. A handshake each, and
+            # nothing is signed in to, so the whole list is a fair thing to ask.
+            return list(self._engine.servers())
         if code.startswith('file:'):
             name = code[5:]
             return [s for s in self._engine.servers() if s.file == name]
@@ -3480,7 +3482,11 @@ class Api:
         return [s for _, s in best.values()]
 
     def quickTest(self):
-        """Time one exit per country, gently: six at a time, a short wait.
+        """Testing servers: which exits answer on this line, and how long a
+        handshake takes. The whole list, no account asked.
+
+        The first half of a pair. The bolt on a country is the second: it
+        signs in to get the real ping, and only to what this found alive.
 
         Only while disconnected. Through a connection, every exit would be
         timed from wherever it comes out, which says nothing about this line.
@@ -3527,7 +3533,8 @@ class Api:
             try:
                 # The whole list is the gentle run: fewer at once, shorter
                 # waits, so a minute of it does not read as an attack.
-                kw = {'width': 6, 'timeout': 3.5} if quick else {}
+                # And the handshake-only kind, because nothing is signed in to.
+                kw = {'width': 24, 'timeout': 3.5, 'check': 'tls'} if quick else {}
                 # The way connecting would go, asked fresh for the same
                 # reason connect() asks it.
                 self._engine.via = self._upstream_via()

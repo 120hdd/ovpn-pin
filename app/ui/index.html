@@ -688,6 +688,24 @@
 
     <section class="screen" data-screen="accounts" hidden>
 
+    <p class="setcap">TESTING SERVERS</p>
+    <section class="pane scard sv" id="prefTesting">
+      <!-- Which servers are alive on this line, over the whole list: a TLS
+           handshake each, no account asked, so it can be pressed as often as
+           it is wanted. The bolt on a country is its second half - the real
+           ping, signed in, and only to what this found alive. -->
+      <button class="srow srow--go" id="quickRun" type="button">
+        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-gauge"/></svg>
+        <span class="srow__copy"><b id="quickRunName">Testing servers</b><small id="quickSay">never tested</small></span>
+      </button>
+      <span class="quick__bar" id="quickBar" aria-hidden="true"><i></i></span>
+      <p class="note snote" id="quickSaid"></p>
+      <p class="note snote" id="quickWhy">Opens a TLS connection to every server and
+        times it. It signs in to nothing, so nothing counts against an account.
+        Then press the bolt on a country for the real ping - it only asks the
+        servers found alive here.</p>
+    </section>
+
     <p class="setcap">YOUR ACCOUNTS</p>
 
     <!-- 1 · the accounts.
@@ -706,11 +724,11 @@
            number and a bar, and the way to add another account. -->
       <div class="accthero">
         <div class="accthero__row">
-          <span class="accthero__n"><b id="acctReadyN">0</b> of 3</span>
+          <span class="accthero__n"><b id="acctReadyN">0</b> of <span id="acctOfN">4</span></span>
           <span class="pill" id="acctPill" data-state="off">none</span>
         </div>
         <h3 class="pane__title accthero__title" id="acctHeroSay">providers ready to connect</h3>
-        <div class="accthero__bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="accthero__bar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       </div>
       <p class="pane__why">Every account this app can use, one card per provider,
         and which providers the exit list is drawn from. Surfshark takes the
@@ -1491,27 +1509,19 @@
 
     <!-- 5½ · the light one. One exit per country, timed by how quickly its
          proxy answers - what the list's Fastest first is made of. -->
-    <p class="setcap">TESTING</p>
+    <p class="setcap">PING</p>
     <section class="pane scard sv" id="prefQuick">
-      <!-- The whole list at once: one exit a country, TLS handshake and ping,
-           no account asked. Android has had it in Settings > Servers; the
-           desktop had only the bolt on a country. -->
-      <button class="srow srow--go" id="quickRun" type="button">
-        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-gauge"/></svg>
-        <span class="srow__copy"><b id="quickRunName">Time every country</b><small id="quickSay">never timed</small></span>
-      </button>
-      <span class="quick__bar" id="quickBar" aria-hidden="true"><i></i></span>
-      <p class="note snote" id="quickSaid"></p>
       <div class="srow">
         <svg class="ico srow__ico" aria-hidden="true"><use href="#i-bolt"/></svg>
-        <span class="srow__copy"><b id="quickTitle">Testing exits</b><small>what the bolt on a country does</small></span>
+        <span class="srow__copy"><b id="quickTitle">The bolt on a country</b><small>the real ping, by hand</small></span>
       </div>
-      <p class="help" data-help-at="quickTitle">The bolt on a country tests its exits. It opens a
-        TLS connection to each one and times it - no account is signed in,
-        so nothing counts against yours. An exit that answers is up and
-        reachable from this line; only connecting shows whether it takes the
-        account. This is how many exits of one provider are asked at the same
-        time; providers still run side by side.</p>
+      <p class="help" data-help-at="quickTitle">The bolt signs in to a country's exits
+        with your account and times them, so what it shows is what connecting
+        will get. Each sign-in counts against the account, so it only asks the
+        exits that Testing servers (Settings &rsaquo; Accounts) found alive, a
+        few of each provider at a time. Run Testing servers first. The number
+        below is how many exits of one provider the handshake stage asks at
+        once; providers still run side by side.</p>
       <div class="srow">
         <span class="srow__copy"><b id="reachPerCap">At once, per provider</b></span>
         <span class="help" data-help-at="reachPerCap">Fewer is gentler on your line, more is quicker.</span>
@@ -2056,6 +2066,14 @@
       <p class="first__say">This line's resolver answers with forged addresses. Relay
         looks every server up over DNS-over-HTTPS and keeps the address that is
         really it.</p>
+    </section>
+    <section class="intro__slide" data-tint="#7fd6ff">
+      <div class="intro__art"><span class="intro__badge"><svg class="ico" aria-hidden="true"><use href="#i-gauge"/></svg></span></div>
+      <h2 class="first__title">Test first, then ping</h2>
+      <p class="first__say">First press Testing servers, in Settings &rsaquo; Accounts: it
+        finds which servers are alive on your line and signs in to nothing. Then
+        the bolt on a country gives the real ping, and asks only the live ones -
+        so an account is never spent on servers that do not answer.</p>
     </section>
     <section class="intro__slide" data-tint="#ff8fb8">
       <div class="intro__art"><span class="intro__badge"><svg class="ico" aria-hidden="true"><use href="#i-star"/></svg></span></div>

@@ -6268,6 +6268,7 @@ function paintAcctHero() {
   const keys = PROVIDER_KEYS;
   const ready = keys.filter((k) => (per[k] || {}).usable).length;
   $('acctReadyN').textContent = String(ready);
+  $('acctOfN').textContent = String(keys.length);
   $('acctReadyN').closest('.accthero').dataset.ready = ready ? '1' : '0';
   const say = $('acctHeroSay');
   // The (i) button lives inside the title, so only the words are replaced.
@@ -7370,9 +7371,8 @@ async function startReach(code) {
   said($('reachSaid'), `Asking ${r.total} in ${nameOf(code)}…`);
 }
 
-/* Time every country, from Settings > Servers: the quick run the bolt on a
-   country is one row of. One exit a country, a handshake each, no account
-   asked - so it can be pressed as often as it is wanted. Only while
+/* Testing servers, at the top of Settings > Accounts: every server in the
+   list, a handshake each, no account asked - so it can be pressed as often as it is wanted. Only while
    disconnected: through a connection every exit would be timed from the
    connection's far end. */
 function quickAgo(at) {
@@ -7387,10 +7387,10 @@ function paintQuick() {
   const on = state.testing === 'quick';
   run.dataset.busy = on ? '1' : '0';
   run.disabled = !!state.testing && !on;
-  $('quickRunName').textContent = on ? 'Stop timing' : 'Time every country';
+  $('quickRunName').textContent = on ? 'Stop testing' : 'Testing servers';
   $('quickSay').textContent = on ? (state.quickProgress || 'starting…')
     : state.quickAt ? `last run ${quickAgo(state.quickAt)} - the list is ordered by it`
-      : 'never timed - the list order is a guess';
+      : 'never tested - run it once before using the bolt';
   $('quickBar').dataset.on = on ? '1' : '0';
 }
 
@@ -7404,7 +7404,7 @@ $('quickRun').addEventListener('click', async () => {
   const r = await window.pywebview.api.quickTest();
   if (!r || !r.ok) { said($('quickSaid'), (r && r.error) || 'Could not start.', 'bad'); return; }
   state.testing = 'quick';
-  state.quickProgress = `asking ${r.total} countries…`;
+  state.quickProgress = `asking ${r.total} servers…`;
   $('quickBar').style.setProperty('--at', '0%');
   paintTesting();
   paintQuick();
@@ -7612,7 +7612,7 @@ window.onReachDone = (r) => {
           ? `${answered} of ${r.tested} answered${where}. `
             + `${refused} turned these credentials away.`
           : quick
-            ? `${answered} of ${r.tested} countries answered.`
+            ? `${answered} of ${r.tested} servers alive. The bolt on a country gives the real ping.`
             : `${answered} of ${r.tested} answered${where}.`,
     answered ? 'good' : 'bad');
   if (quick) said($('quickSaid'), $('reachSaid').textContent, answered ? 'good' : 'bad');
