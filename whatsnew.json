@@ -17,7 +17,8 @@
     "version": "0.4.0",
     "date": "2026-12-16",
     "items": [
-      "Split tunnelling: traffic that goes straight out around the connection no longer counts in the meter or in the speed shown in the notification."
+      "Split tunnelling: traffic that goes straight out around the connection no longer counts in the meter or in the speed shown in the notification.",
+      "The orb is the desktop's green when connected: a pale jade crown over a deep green body, where it used to turn blue."
     ]
   }
 ]
