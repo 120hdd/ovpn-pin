@@ -63,7 +63,8 @@ import kotlin.math.roundToInt
 private enum class Who(val key: String, val label: String) {
     SURFSHARK("surfshark", "Surfshark"),
     WINDSCRIBE("windscribe", "Windscribe"),
-    NORDVPN("nordvpn", "NordVPN")
+    NORDVPN("nordvpn", "NordVPN"),
+    FIREFOX("firefox", "Firefox VPN")
 }
 
 /**
@@ -96,6 +97,8 @@ fun AddAccount(
      * in that window.
      */
     onNordLogin: () -> Unit,
+    /** The same for Firefox VPN: Mozilla's own page, in a window. */
+    onFirefoxLogin: () -> Unit,
     /** The line to show, and which provider the new account is for. */
     onDone: (String, String) -> Unit,
     /** Accounts already kept per provider, for the list's pills. */
@@ -202,10 +205,11 @@ fun AddAccount(
         }
         ProviderHero(who)
 
-        if (who == Who.NORDVPN) {
-            // NordVPN takes no password here: it signs in on its own page, in
-            // a window that opens next. This app only reads the token it comes
+        if (who == Who.NORDVPN || who == Who.FIREFOX) {
+            // These take no password here: they sign in on their own page, in
+            // a window that opens next. This app only reads what it comes
             // back with - the password never passes through Relay.
+            val name = who.label
             Spacer(Modifier.height(18.dp))
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -213,13 +217,16 @@ fun AddAccount(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Glyph.shield, null, Modifier.size(16.dp), tint = Tone.nordvpn)
+                Icon(Glyph.shield, null, Modifier.size(16.dp), tint = brandColor(who.key))
                 Spacer(Modifier.width(10.dp))
-                Text("A NordVPN window opens next. Sign in there, then tap Done. " +
+                Text(if (who == Who.FIREFOX)
+                    "A Mozilla window opens next. Sign in to your Firefox account there; it closes " +
+                        "by itself. Your password never passes through Relay."
+                else "A NordVPN window opens next. Sign in there, then tap Done. " +
                     "Your password never passes through Relay.", style = Type.small)
             }
             Spacer(Modifier.height(16.dp))
-            Btn("Sign in with NordVPN", { onNordLogin() },
+            Btn("Sign in with $name", { if (who == Who.FIREFOX) onFirefoxLogin() else onNordLogin() },
                 modifier = Modifier.fillMaxWidth().height(52.dp), strong = true, icon = Glyph.user)
             Box(
                 Modifier.fillMaxWidth().padding(top = 6.dp).height(44.dp)
@@ -333,6 +340,7 @@ private fun PickRow(w: Who, count: Int, onPick: () -> Unit) {
         Who.SURFSHARK -> "service login from the manual-setup page"
         Who.WINDSCRIBE -> "your login, then a short puzzle once"
         Who.NORDVPN -> "your login, on NordVPN's own page"
+        Who.FIREFOX -> "your Firefox account, on Mozilla's own page"
     }
     Box(
         Modifier.fillMaxWidth().heightIn(min = 84.dp)
@@ -397,6 +405,7 @@ private fun ProviderHero(w: Who) {
         Who.SURFSHARK -> "The service login from Surfshark's manual-setup page, not your email."
         Who.WINDSCRIBE -> "Your Windscribe login. A short puzzle comes next, asked once."
         Who.NORDVPN -> "Sign in on NordVPN's own page, in a window that opens next."
+        Who.FIREFOX -> "Sign in to your Firefox account on Mozilla's own page, in a window that opens next."
     }
     val tip = when (w) {
         Who.SURFSHARK -> "The service username and password from Surfshark's manual-setup page - not " +
@@ -405,6 +414,8 @@ private fun ProviderHero(w: Who) {
             "puzzle; the sign-in is tried once, and never again behind your back."
         Who.NORDVPN -> "NordVPN only lets its own apps take an email and password, so you sign in " +
             "on its page in a window. Relay reads the token that comes back, never your password."
+        Who.FIREFOX -> "Mozilla's sign-in is a web page - password, captcha and any emailed code " +
+            "go into it and no further. Relay reads the account it leaves behind, never your password."
     }
     val shape = RoundedCornerShape(Shape.card)
     Row(

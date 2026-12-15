@@ -77,7 +77,7 @@ private fun PoolServer.matches(q: String): Boolean {
 @Composable
 private fun ProviderMark(provider: String) {
     when (provider) {
-        "windscribe", "surfshark", "nordvpn" ->
+        "windscribe", "surfshark", "nordvpn", "firefox" ->
             Icon(brandMark(provider), providerName(provider), Modifier.size(18.dp), tint = brandColor(provider))
         else -> Text(provider.take(1).uppercase(), style = Type.mono.copy(fontSize = 10.sp, color = Tone.textMuted))
     }

@@ -80,8 +80,11 @@ var (
 // ProxyPortFor is the port a provider's proxy answers on: 89 for NordVPN, 443
 // for everyone else. The one place the two differ at dial time.
 func ProxyPortFor(provider string) int {
-	if provider == "nordvpn" {
+	switch provider {
+	case "nordvpn":
 		return NordProxyPort
+	case "firefox":
+		return FirefoxProxyPort
 	}
 	return ProxyPort
 }

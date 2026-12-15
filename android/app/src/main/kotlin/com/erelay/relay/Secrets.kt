@@ -82,7 +82,7 @@ object Secrets {
 
     /** Everything belonging to one account, when it is removed. */
     fun dropAll(ctx: Context, id: String) {
-        for (kind in listOf("pw", "session", "proxyUser", "proxyPass")) {
+        for (kind in listOf("pw", "session", "proxyUser", "proxyPass", "fxAccess", "fxAccessExp", "fxPassExp")) {
             drop(ctx, "$kind:$id")
         }
     }

@@ -34,8 +34,16 @@ object Accounts {
     // never sees, and not the token, which is spent and signed out.
     const val NORDVPN = "nordvpn"
 
+    // Signed in to on Mozilla's own page. What is kept is the OAuth refresh
+    // token for the VPN (in the `session` slot - the only secret that lasts),
+    // the access token it last bought, and the pass that token bought, in the
+    // proxyUser/proxyPass slot as `bearer` + pass like every other provider's
+    // credential. The password is never seen.
+    const val FIREFOX = "firefox"
+
     private val LABELS = mapOf(
         SURFSHARK to "Surfshark", WINDSCRIBE to "Windscribe", NORDVPN to "NordVPN",
+        FIREFOX to "Firefox VPN",
     )
 
     /** "Surfshark", "Windscribe", "NordVPN". */
@@ -177,6 +185,7 @@ object Accounts {
                     (isActive && AppFiles.windscribeAuth(ctx).isFile)
                 NORDVPN -> Secrets.get(ctx, "proxyUser:$id") != null ||
                     (isActive && AppFiles.nordvpnAuth(ctx).isFile)
+                FIREFOX -> Secrets.get(ctx, "session:$id") != null
                 else -> hasPassword || (isActive && AppFiles.auth(ctx).isFile)
             }
             out.add(JSONObject().apply {
@@ -261,6 +270,9 @@ object Accounts {
                 NORDVPN ->
                     !Secrets.get(ctx, "proxyUser:$id").isNullOrEmpty() &&
                         !Secrets.get(ctx, "proxyPass:$id").isNullOrEmpty()
+                // Firefox's stays good as long as its refresh token does; a
+                // pass is bought when it is needed.
+                FIREFOX -> !Secrets.get(ctx, "session:$id").isNullOrEmpty()
                 else ->
                     a.optBoolean("hasPassword") && !Secrets.get(ctx, "pw:$id").isNullOrEmpty()
             }
@@ -369,6 +381,7 @@ object Accounts {
     private fun credentialFile(ctx: Context, provider: String): File = when (provider) {
         WINDSCRIBE -> AppFiles.windscribeAuth(ctx)
         NORDVPN -> AppFiles.nordvpnAuth(ctx)
+        FIREFOX -> AppFiles.firefoxAuth(ctx)
         else -> AppFiles.auth(ctx)
     }
 
@@ -384,7 +397,7 @@ object Accounts {
     fun writeActive(ctx: Context, provider: String) {
         val a = active(ctx, provider) ?: return
         val id = a.optString("id")
-        val pair = if (provider == WINDSCRIBE || provider == NORDVPN) {
+        val pair = if (provider == WINDSCRIBE || provider == NORDVPN || provider == FIREFOX) {
             val user = Secrets.get(ctx, "proxyUser:$id")
             val pass = Secrets.get(ctx, "proxyPass:$id")
             if (user.isNullOrEmpty() || pass.isNullOrEmpty()) null else user to pass

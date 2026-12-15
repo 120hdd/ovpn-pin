@@ -138,6 +138,8 @@ object Tone {
     val surfshark get() = if (light) Color(0xFF0D8F88) else Color(0xFF36D4CC)
     val windscribe get() = if (light) Color(0xFF16263C) else Color(0xFFEEF2F8)
     val nordvpn get() = if (light) Color(0xFF2F6BE8) else Color(0xFF4F8DFF)
+    // --brand-ff: Firefox's orange, darkened on the light theme.
+    val firefox get() = if (light) Color(0xFFC75A0A) else Color(0xFFFF9A47)
 }
 
 /** The orb's colours per state: `--blob-a/b/c`, `--blob-glow`, `--state-accent`. */

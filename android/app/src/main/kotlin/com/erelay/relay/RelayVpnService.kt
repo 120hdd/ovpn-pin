@@ -72,6 +72,8 @@ class RelayVpnService : VpnService() {
 
     // The watchdog over a tunnel that is up. See watch().
     private var watcher: Job? = null
+    // Buys Mozilla's next pass while a tunnel is up: it lasts ten minutes.
+    private var fxKeeper: Job? = null
 
     // The sentence the tunnel came up with, said again when a stall clears
     // without the exit having changed.
@@ -105,6 +107,13 @@ class RelayVpnService : VpnService() {
         // refused, so a folder with all three needs all three handed over.
         const val EXTRA_NORD_USER = "nordUser"
         const val EXTRA_NORD_PASSWORD = "nordPassword"
+
+        // Firefox VPN's: "bearer" and the last pass the phone had, which is
+        // only a signal that there is an account and a fallback - the service
+        // buys a fresh pass itself, because the one passed in may be nine
+        // minutes old.
+        const val EXTRA_FX_USER = "fxUser"
+        const val EXTRA_FX_PASSWORD = "fxPassword"
         const val EXTRA_CONFIG_DIR = "configDir"
         const val EXTRA_COUNTRY = "country"
 
@@ -314,6 +323,8 @@ class RelayVpnService : VpnService() {
         val wsPassword = intent?.getStringExtra(EXTRA_WS_PASSWORD).orEmpty()
         val nordUser = intent?.getStringExtra(EXTRA_NORD_USER).orEmpty()
         val nordPassword = intent?.getStringExtra(EXTRA_NORD_PASSWORD).orEmpty()
+        val fxUser = intent?.getStringExtra(EXTRA_FX_USER).orEmpty()
+        val fxPassword = intent?.getStringExtra(EXTRA_FX_PASSWORD).orEmpty()
         val configDir = intent?.getStringExtra(EXTRA_CONFIG_DIR).orEmpty()
         val country = intent?.getStringExtra(EXTRA_COUNTRY) ?: "auto"
         val only = intent?.getStringExtra(EXTRA_ONLY).orEmpty()
@@ -328,7 +339,7 @@ class RelayVpnService : VpnService() {
             stopTunnel()
             if (provider == "surfshark") {
                 connect(user, password, wsUser, wsPassword, nordUser, nordPassword,
-                    configDir, country, only)
+                    fxUser, fxPassword, configDir, country, only)
             } else {
                 // Server + exit does not yet reach NordVPN exits: its chain is
                 // set on the user's own server, which has no port-89 path. The
@@ -850,6 +861,7 @@ class RelayVpnService : VpnService() {
     private fun connect(
         user: String, password: String, wsUser: String, wsPassword: String,
         nordUser: String, nordPassword: String,
+        fxUser: String, fxPassword: String,
         configDir: String, country: String, only: String,
     ) {
         try {
@@ -875,6 +887,19 @@ class RelayVpnService : VpnService() {
             // NordVPN's too, the third of three. The core dials its proxy on
             // 89 by provider; here it only needs the credential to ask with.
             c.setCredentials("nordvpn", nordUser, nordPassword)
+            // Firefox VPN's, the fourth. A pass, not a password, and one that
+            // is replaced every ten minutes: a fresh one is bought now if the
+            // line lets Mozilla answer, and the last one is used if it does
+            // not (it is still good for a while, or its exits are refused and
+            // the race goes on without them).
+            var fxNow = fxPassword
+            if (fxUser.isNotEmpty()) {
+                say("getting a Firefox VPN pass")
+                val got = try { Providers.firefoxPass(applicationContext) } catch (e: Exception) { null }
+                if (got?.optBoolean("ok") == true) fxNow = got.optString("pass")
+                else Log.i(TAG, "no fresh Firefox pass: ${got?.optString("error")}")
+            }
+            c.setCredentials("firefox", fxUser, fxNow)
             client = c
             live = c
 
@@ -937,6 +962,7 @@ class RelayVpnService : VpnService() {
             shareOnLan(c)
             // A replacement comes from the same pick: the narrowed list again.
             watch(c) { switchExit(c, pool) }
+            keepFirefoxPass(fxUser.isNotEmpty())
         } catch (e: Exception) {
             Log.e(TAG, "connect failed", e)
             fail(e.message ?: e.toString())
@@ -994,6 +1020,28 @@ class RelayVpnService : VpnService() {
      * so apps see slow connections for a moment rather than a network that
      * vanishes, and nothing leaves by the bare line meanwhile.
      */
+    /**
+     * Mozilla's pass lasts ten minutes, so a tunnel through one of its exits
+     * needs a new one every ten minutes for as long as it is up - whether or
+     * not anything has asked. The core sends whichever pass it was last given,
+     * so this only has to buy the next one a little early. Idle when the exit
+     * in use is anyone else's: asking Mozilla every few minutes for a pass
+     * nothing is using would be a request made for no one.
+     */
+    private fun keepFirefoxPass(hasAccount: Boolean) {
+        fxKeeper?.cancel()
+        if (!hasAccount) return
+        fxKeeper = scope.launch {
+            while (isActive) {
+                if (exitProvider == "firefox") {
+                    val got = try { Providers.firefoxPass(applicationContext) } catch (e: Exception) { null }
+                    if (got?.optBoolean("ok") != true) Log.w(TAG, "Firefox pass not renewed: ${got?.optString("error")}")
+                }
+                delay(30_000)
+            }
+        }
+    }
+
     private fun watch(c: Client, recover: suspend () -> Boolean) {
         watcher?.cancel()
         val power = getSystemService(PowerManager::class.java)
@@ -1145,6 +1193,8 @@ class RelayVpnService : VpnService() {
     private fun stopTunnel() {
         watcher?.cancel()
         watcher = null
+        fxKeeper?.cancel()
+        fxKeeper = null
         speedJob?.cancel()
         speedJob = null
         speedLine = ""

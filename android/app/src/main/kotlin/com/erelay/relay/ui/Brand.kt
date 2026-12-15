@@ -28,6 +28,7 @@ import com.erelay.relay.ui.theme.Tone
 fun brandMark(provider: String): ImageVector = when (provider) {
     "windscribe" -> Glyph.windscribe
     "nordvpn" -> Glyph.nordvpn
+    "firefox" -> Glyph.firefox
     else -> Glyph.surfshark
 }
 
@@ -35,18 +36,21 @@ fun brandMark(provider: String): ImageVector = when (provider) {
 fun brandColor(provider: String): Color = when (provider) {
     "windscribe" -> Tone.windscribe
     "nordvpn" -> Tone.nordvpn
+    "firefox" -> Tone.firefox
     else -> Tone.surfshark
 }
 
 private fun tileOf(provider: String): Color = when (provider) {
     "windscribe" -> Color(0xFF16263C)
     "nordvpn" -> Color(0xFF10224A)
+    "firefox" -> Color(0xFF3B1F0C)
     else -> Color(0xFF0A3A3C)
 }
 
 private fun inkOf(provider: String): Color = when (provider) {
     "windscribe" -> Color.White
     "nordvpn" -> Color(0xFF5B95FF)
+    "firefox" -> Color(0xFFFFAB63)
     else -> Color(0xFF36D4CC)
 }
 
@@ -54,6 +58,7 @@ private fun inkOf(provider: String): Color = when (provider) {
 private fun fill(provider: String): Float = when (provider) {
     "windscribe" -> 0.74f
     "nordvpn" -> 0.64f
+    "firefox" -> 0.66f
     else -> 0.62f
 }
 

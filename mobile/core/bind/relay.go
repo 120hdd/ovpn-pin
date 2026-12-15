@@ -161,7 +161,7 @@ func (c *Client) ScanFolder(folder string) error {
 	// caller: a catalogue without them can only be alphabetised, and every
 	// caller wanted them. Both are empty on a phone that has never tested or
 	// fetched anything, which is a state the list already draws.
-	cat.Attach(core.LoadReach(), core.LoadWindscribeMeta())
+	cat.Attach(core.LoadReach(), core.LoadNotes())
 
 	c.mu.Lock()
 	defer c.mu.Unlock()

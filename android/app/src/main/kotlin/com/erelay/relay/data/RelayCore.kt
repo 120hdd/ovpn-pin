@@ -71,18 +71,20 @@ const val DEFAULT_PICK = "de"
 /** A name the core matches to no file: "offer nothing", where "" would mean everything. */
 private const val NOTHING = "\u0000none"
 
-/** Whose exit a config is, from its name - Windscribe's carry ".ws.", NordVPN's ".nv.". */
+/** Whose exit a config is, from its name - Windscribe's carry ".ws.", NordVPN's ".nv.", Firefox's ".fx.". */
 fun providerOfFile(name: String): String = when {
     name.contains(".ws.") -> com.erelay.relay.Accounts.WINDSCRIBE
     name.contains(".nv.") -> com.erelay.relay.Accounts.NORDVPN
+    name.contains(".fx.") -> com.erelay.relay.Accounts.FIREFOX
     else -> com.erelay.relay.Accounts.SURFSHARK
 }
 
-/** The three providers, in the order every list shows them. */
+/** The four providers, in the order every list shows them. */
 val PROVIDERS = listOf(
     com.erelay.relay.Accounts.SURFSHARK,
     com.erelay.relay.Accounts.WINDSCRIBE,
     com.erelay.relay.Accounts.NORDVPN,
+    com.erelay.relay.Accounts.FIREFOX,
 )
 
 const val WS_NEED_2FA = 1340
@@ -334,10 +336,10 @@ class RelayCore(private val app: Application) {
             // NordVPN's list carries each server's own address, so its configs
             // are written already pinned - the fetch is the whole of it, and
             // there is no pin step to run after.
-            if (p == Accounts.NORDVPN) {
+            if (p == Accounts.NORDVPN || p == Accounts.FIREFOX) {
                 if (fetch) {
                     _setup.value = Setup(running = true, step = "servers", provider = p)
-                    val got = nordServers()
+                    val got = if (p == Accounts.FIREFOX) firefoxServers() else nordServers()
                     if (!got.ok) {
                         _setup.value = Setup(step = "failed", provider = p, error = got.text, failedAt = "servers")
                         return got
@@ -1079,11 +1081,13 @@ class RelayCore(private val app: Application) {
         var surfshark = 0
         var windscribe = 0
         var nordvpn = 0
+        var firefox = 0
         for (name in AppFiles.pinned(app).list() ?: emptyArray()) {
             if (!name.endsWith(".ovpn")) continue
             when {
                 name.contains(".ws.") -> windscribe++
                 name.contains(".nv.") -> nordvpn++
+                name.contains(".fx.") -> firefox++
                 else -> surfshark++
             }
         }
@@ -1104,6 +1108,12 @@ class RelayCore(private val app: Application) {
             Accounts.NORDVPN to ProviderCard(
                 servers = nordvpn,
                 account = roster.any { it.provider == Accounts.NORDVPN && it.signedIn },
+                waiting = 0,
+            ),
+            // Mozilla's are written already pinned too: one address a name.
+            Accounts.FIREFOX to ProviderCard(
+                servers = firefox,
+                account = roster.any { it.provider == Accounts.FIREFOX && it.signedIn },
                 waiting = 0,
             ),
         )
@@ -1204,7 +1214,8 @@ class RelayCore(private val app: Application) {
             val surfshark = usable(Accounts.SURFSHARK)
             val windscribe = usable(Accounts.WINDSCRIBE)
             val nordvpn = usable(Accounts.NORDVPN)
-            if (surfshark == null && windscribe == null && nordvpn == null) {
+            val firefox = usable(Accounts.FIREFOX)
+            if (surfshark == null && windscribe == null && nordvpn == null && firefox == null) {
                 return Said.no("No account yet. Add one under Settings → Accounts.")
             }
             // The exact configs behind the row that was tapped, read off the
@@ -1248,6 +1259,13 @@ class RelayCore(private val app: Application) {
             nordvpn?.let { (user, password) ->
                 intent.putExtra(RelayVpnService.EXTRA_NORD_USER, user)
                     .putExtra(RelayVpnService.EXTRA_NORD_PASSWORD, password)
+            }
+            // Only a signal that there is a Firefox account: the service buys
+            // the pass itself, a moment before it is used, because the one in
+            // the file may be nine minutes old.
+            firefox?.let { (user, password) ->
+                intent.putExtra(RelayVpnService.EXTRA_FX_USER, user)
+                    .putExtra(RelayVpnService.EXTRA_FX_PASSWORD, password)
             }
             if (only.isNotBlank()) intent.putExtra(RelayVpnService.EXTRA_ONLY, only)
         } else {
@@ -1316,6 +1334,10 @@ class RelayCore(private val app: Application) {
         val total = pool.lines().count { it.isNotBlank() }
         _reach.value = ReachRun(code = code, total = total, running = true)
         scope.launch {
+            // The real ping signs in, so a Firefox pass must be a live one.
+            if (check == "login") {
+                try { Providers.firefoxPass(app) } catch (e: Exception) { /* Firefox exits will say no */ }
+            }
             var againFrom = 0
             val answer = try {
                 JSONObject(c.testReach(code, timeoutMs, width, check, object : ReachProgress {
@@ -1347,8 +1369,7 @@ class RelayCore(private val app: Application) {
             }
             val said = when {
                 !answer.optBoolean("ok") -> answer.optString("error", "The test did not run.").let {
-                    if (it.startsWith("no credentials for ")) "No ${it.removePrefix("no credentials for ")
-                        .replaceFirstChar { c -> c.uppercase() }} account to test with - add one under " +
+                    if (it.startsWith("no credentials for ")) "No ${Accounts.title(it.removePrefix("no credentials for "))} account to test with - add one under " +
                         "Settings → Accounts." else it
                 }
                 answer.optBoolean("cancelled") -> "Stopped."
@@ -1626,6 +1647,54 @@ class RelayCore(private val app: Application) {
         refreshAccounts()
         scope.launch { prepareServers(Accounts.NORDVPN) }
         Said(true, "Signed in to NordVPN. Getting its servers.")
+    }
+
+    // -- Firefox VPN ---------------------------------------------------------------
+
+    /**
+     * Mozilla's sign-in page has no token in an address to catch, so the
+     * window reads what the page keeps in its own storage. [storage] is that
+     * text; the answer says whether it holds an account yet, and whether
+     * Mozilla has confirmed it (the page keeps asking for an emailed code
+     * after it has already stored the session).
+     */
+    fun firefoxSession(storage: String): JSONObject = Providers.firefoxSessionFrom(storage)
+
+    /**
+     * Finish a Firefox sign-in the window began: the session token becomes
+     * the refresh token that is kept, and the servers are fetched at once.
+     */
+    suspend fun finishFirefox(session: String, email: String): Said = withContext(io) {
+        if (session.isEmpty()) return@withContext Said.no(
+            "The sign-in window did not come back with an account. Try again.")
+        val out = Providers.firefoxComplete(app, session, email)
+        if (!out.optBoolean("ok")) {
+            return@withContext Said(false, out.optString("error").ifEmpty { "Mozilla said no." },
+                out.optInt("code"))
+        }
+        forget()
+        refreshAccounts()
+        scope.launch { prepareServers(Accounts.FIREFOX) }
+        Said(true, "Signed in to Firefox VPN. Getting its servers.")
+    }
+
+    /**
+     * Mozilla's fleet: 33 servers, one per country, each written already
+     * pinned. A server Mozilla no longer lists is taken away.
+     */
+    suspend fun firefoxServers(): Said = withContext(io) {
+        val o = Providers.firefox()
+        if (!o.optBoolean("ok")) return@withContext Said.no(o.optString("error", "Mozilla did not answer."))
+        refreshList()
+        refreshPinPlan()
+        val written = o.optInt("written")
+        val removed = o.optInt("removed")
+        val lost = o.optInt("unresolved")
+        Said(true, "${o.optInt("total")} servers ready" +
+            (if (written > 0) ", $written new" else "") +
+            (if (removed > 0) "; $removed no longer listed were taken away" else "") +
+            (if (lost > 0) "; $lost could not be looked up from here - connect Relay and try again" else "") +
+            ".")
     }
 
     suspend fun useAccount(id: String): Said = withContext(io) {

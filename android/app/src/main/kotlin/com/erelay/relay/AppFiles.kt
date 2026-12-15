@@ -47,6 +47,9 @@ object AppFiles {
     /** NordVPN's service credential, signed in to on Nord's own page. */
     fun nordvpnAuth(ctx: Context) = File(root(ctx), "auth-nordvpn")
 
+    /** Firefox VPN's pass: `bearer`, then the pass, which is replaced every ten minutes. */
+    fun firefoxAuth(ctx: Context) = File(root(ctx), "auth-firefox")
+
     /**
      * Tell the core where everything is, and make the folders.
      *
