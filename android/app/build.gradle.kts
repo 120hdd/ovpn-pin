@@ -13,8 +13,13 @@ val relayAar = file("libs/relay.aar")
 val serverInstaller = rootProject.file("../tunnel/install-server.sh")
 val generatedAssets = layout.buildDirectory.dir("generated/relay-assets")
 
+// What changed in each release - one list at the top of the repository, read
+// by both apps and by the release page - shown once after an update.
+val whatsNewList = rootProject.file("../whatsnew.json")
+
 val copyInstaller by tasks.registering(Copy::class) {
     from(serverInstaller)
+    from(whatsNewList)
     into(generatedAssets)
 }
 

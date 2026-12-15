@@ -2762,6 +2762,26 @@ class RelayCore(private val app: Application) {
         }
     }
 
+    /**
+     * What changed since the last version shown (WhatsNew), for the window
+     * opened once after an update. [fresh] is a first run, which has nothing
+     * to catch up on: it only records the version. Recorded as seen as it is
+     * handed out, so however the window goes away it does not come back.
+     */
+    fun whatsNew(fresh: Boolean): List<WhatsNew.Entry> {
+        val current = appVersion
+        if (current.isEmpty()) return emptyList()
+        val seen = prefs.getString("seenVersion", null)
+        val found = if (fresh) emptyList() else try {
+            val text = app.assets.open(WhatsNew.ASSET).bufferedReader().use { it.readText() }
+            WhatsNew.pick(WhatsNew.parse(text), seen, current)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (seen != current) prefs.edit().putString("seenVersion", current).apply()
+        return found
+    }
+
     val dataFolder: String get() = AppFiles.root(app).absolutePath
     val version: String get() = try { Relay.version() } catch (e: Throwable) { "" }
     val appVersion: String get() = try {
