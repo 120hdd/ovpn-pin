@@ -407,7 +407,9 @@ OUT_MAX = 8
 
 
 # Mozilla's Firefox VPN proxies (app/firefox.py) are served under a chain that
-# ends at the Sectigo E46 root. Windows does not carry that root yet, and
+# ended at the Sectigo E46 root, and from December 2026 ends at GlobalSign
+# Root E46 (SHA-256 CB:B9:C4:4D:...:9F:50:58) - both are carried, so either
+# chain verifies. Windows did not carry the first, and
 # Python does not fetch what the system store lacks, so the handshake failed
 # with "self-signed certificate in certificate chain" on a certificate that
 # was perfectly good. It is a public root, so it is carried here and trusted
@@ -427,6 +429,19 @@ FASTLY_ROOT = (
     'Af8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAwNnADBkAjAn7qRa\n'
     'qCG76UeXlImldCBteU/IvZNeWBj7LRoAasm4PdCkT0RHlAFWovgzJQxC36oCMB3q\n'
     '4S6ILuH5px0CMk7yn2xVdOOurvulGu7t0vzCAxHrRVxgED1cf5kDW21USAGKcw==\n'
+    '-----END CERTIFICATE-----\n'
+    # GlobalSign Root E46: Fastly's chain from December 2026.
+    '-----BEGIN CERTIFICATE-----\n'
+    'MIICCzCCAZGgAwIBAgISEdK7ujNu1LzmJGjFDYQdmOhDMAoGCCqGSM49BAMDMEYxCzAJBgNVBAYT\n'
+    'AkJFMRkwFwYDVQQKExBHbG9iYWxTaWduIG52LXNhMRwwGgYDVQQDExNHbG9iYWxTaWduIFJvb3Qg\n'
+    'RTQ2MB4XDTE5MDMyMDAwMDAwMFoXDTQ2MDMyMDAwMDAwMFowRjELMAkGA1UEBhMCQkUxGTAXBgNV\n'
+    'BAoTEEdsb2JhbFNpZ24gbnYtc2ExHDAaBgNVBAMTE0dsb2JhbFNpZ24gUm9vdCBFNDYwdjAQBgcq\n'
+    'hkjOPQIBBgUrgQQAIgNiAAScDrHPt+ieUnd1NPqlRqetMhkytAepJ8qUuwzSChDH2omwlwxwEwkB\n'
+    'jtjqR+q+soArzfwoDdusvKSGN+1wCAB16pMLey5SnCNoIwZD7JIvU4Tb+0cUB+hflGddyXqBPCCj\n'
+    'QjBAMA4GA1UdDwEB/wQEAwIBhjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBQxCpCPtsad0kRL\n'
+    'gLWi5h+xEk8blTAKBggqhkjOPQQDAwNoADBlAjEA31SQ7Zvvi5QCkxeCmb6zniz2C5GMn0oUsfZk\n'
+    'vLtoURMMA/cVi4RguYv/Uo7njLwcAjA8+RHUjE7AwWHCFUyqqx0LMV87HOIAl0Qx5v5zli/altP+\n'
+    'CAezNIm8BZ/3Hobui3A=\n'
     '-----END CERTIFICATE-----\n')
 
 # What Exit takes as its "user" to mean the password is a bearer pass.
