@@ -7391,7 +7391,26 @@ function paintQuick() {
   $('quickSay').textContent = on ? (state.quickProgress || 'starting…')
     : state.quickAt ? `last run ${quickAgo(state.quickAt)} - the list is ordered by it`
       : 'never tested - run it once before using the bolt';
-  $('quickBar').dataset.on = on ? '1' : '0';
+  run.style.setProperty('--at', `${on ? (state.quickAt01 || 0) * 100 : state.quickDone ? 100 : 0}%`);
+}
+
+/* The end of a run, on the button: it fills to the edge, shows a tick, and
+   after a moment goes back to being a button. A stopped or failed run
+   just empties. */
+function finishQuick(done) {
+  const run = $('quickRun');
+  clearTimeout(state.quickTick);
+  if (!done) { state.quickAt01 = 0; state.quickDone = false; paintQuick(); return; }
+  state.quickDone = true;
+  state.quickAt01 = 1;
+  run.dataset.phase = 'done';
+  paintQuick();
+  state.quickTick = setTimeout(() => {
+    run.dataset.phase = '';           // the fill fades out first
+    state.quickTick = setTimeout(() => {
+      state.quickDone = false; state.quickAt01 = 0; paintQuick();
+    }, 500);
+  }, 2200);
 }
 
 $('quickRun').addEventListener('click', async () => {
@@ -7405,7 +7424,9 @@ $('quickRun').addEventListener('click', async () => {
   if (!r || !r.ok) { said($('quickSaid'), (r && r.error) || 'Could not start.', 'bad'); return; }
   state.testing = 'quick';
   state.quickProgress = `asking ${r.total} servers…`;
-  $('quickBar').style.setProperty('--at', '0%');
+  state.quickAt01 = 0;
+  clearTimeout(state.quickTick);
+  $('quickRun').dataset.phase = '';
   paintTesting();
   paintQuick();
 });
@@ -7548,7 +7569,11 @@ window.onReach = (p) => {
   if (state.testing === 'quick') {
     state.quickProgress = p.again ? `asking ${p.again} that did not answer once more…`
       : `${p.done} of ${p.total} ${what}…`;
-    $('quickBar').style.setProperty('--at', `${(p.done / (p.total || 1)) * 100}%`);
+    // Two stages in one bar, and only ever forwards: the handshakes start
+    // their own count from nothing.
+    const part = (p.done / (p.total || 1));
+    const at = p.phase === 'checking' ? 0.6 + 0.4 * part : 0.6 * part;
+    state.quickAt01 = Math.max(state.quickAt01 || 0, at);
     paintQuick();
   }
 };
@@ -7565,10 +7590,10 @@ window.onReachDone = (r) => {
     };
   }
   if (quick && r.quickAt) state.quickAt = r.quickAt;
+  if (quick) finishQuick(!!r.ok && !r.cancelled);
   state.testing = null;
   paintTesting();
   paintQuick();
-  $('quickBar').style.setProperty('--at', '0%');
   $('reachBar').style.setProperty('--at', '0%');
   if (!r.ok) { said($('reachSaid'), r.error || 'Could not test.', 'bad'); return; }
   state.countries = r.countries || state.countries;

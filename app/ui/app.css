@@ -5664,7 +5664,17 @@ canvas.blob__body {
 }
 .ask__keep input { margin: 1px 0 0; accent-color: var(--ok); }
 .ask__row { display: flex; justify-content: flex-end; gap: 8px; }
-.ask__row .btn { padding: 0 14px; }
+.ask__row { align-items: stretch; }
+/* One height, one weight, one corner. The quiet button is 52px tall and
+   left-aligned everywhere else, and the filled one 44px: side by side they
+   read as two different kinds of thing instead of two answers. The quiet
+   one is the narrower, so the way in stays the bigger target. */
+.ask__row .btn {
+  flex: 1 1 0; height: 44px; padding: 0 14px; gap: 0;
+  justify-content: center; text-align: center;
+  font-size: 14px; font-weight: 700; border-radius: 13px;
+}
+.ask__row .btn--quiet { flex: 0 0 auto; min-width: 112px; font-weight: 600; }
 
 /* Three answers, sharing the strip the ways out use. */
 .seg--close { margin-top: 10px; }
@@ -7135,12 +7145,41 @@ canvas.blob__body {
 #prefs .srow--go { cursor: pointer; }
 /* Time every country: how far the run is, under its row. Nothing is drawn
    until it runs. */
-#prefs .quick__bar { display: block; height: 3px; margin: 0 16px 10px; border-radius: 3px;
-  background: var(--set-card2); overflow: hidden; opacity: 0; transition: opacity .15s; }
-#prefs .quick__bar[data-on='1'] { opacity: 1; }
-#prefs .quick__bar i { display: block; height: 100%; width: var(--at, 0%); background: var(--set-teal);
-  transition: width .2s; }
-#prefs #quickRun[data-busy='1'] .srow__ico { color: var(--set-teal); }
+#prefTesting { position: relative; overflow: visible; }
+#prefs #quickRun { position: relative; overflow: hidden; border-radius: 12px; isolation: isolate; }
+#prefs #quickRun::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  width: var(--at, 0%); opacity: 0;
+  background: linear-gradient(90deg, rgb(79 220 188 / 0.10), rgb(79 220 188 / 0.26));
+  box-shadow: inset -2px 0 0 rgb(79 220 188 / 0.55);
+  transition: width .9s cubic-bezier(.22, 1, .36, 1), opacity .45s ease;
+}
+#prefs #quickRun[data-busy='1']::before, #prefs #quickRun[data-phase='done']::before { opacity: 1; }
+#prefs #quickRun[data-phase='done']::before { box-shadow: none; }
+#prefs .quick__ico { position: relative; flex: none; width: 18px; height: 18px; }
+#prefs .quick__ico .srow__ico { position: absolute; inset: 0; transition: opacity .3s, transform .3s; }
+#prefs .quick__tick { opacity: 0; transform: scale(.6); }
+#prefs .quick__tick path { stroke-dasharray: 24; stroke-dashoffset: 24; }
+#prefs #quickRun[data-phase='done'] .quick__gauge { opacity: 0; transform: scale(.6); }
+#prefs #quickRun[data-phase='done'] .quick__tick { opacity: 1; transform: none; }
+#prefs #quickRun[data-phase='done'] .quick__tick path { stroke-dashoffset: 0; transition: stroke-dashoffset .5s .1s ease-out; }
+#prefs #quickRun[data-busy='1'] .quick__gauge { animation: quick-sweep 1.6s ease-in-out infinite; transform-origin: 50% 70%; }
+@keyframes quick-sweep { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(14deg); } }
+#prefs .quick__tip {
+  position: absolute; left: 12px; right: 12px; top: calc(100% - 4px); z-index: 5;
+  padding: 9px 11px; border-radius: 10px; font-size: 11.5px; line-height: 1.45;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgb(0 0 0 / .35);
+  opacity: 0; transform: translateY(-3px); pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+}
+#prefs #quickRun:hover ~ .quick__tip, #prefs #quickRun:focus-visible ~ .quick__tip {
+  opacity: 1; transform: none; transition-delay: .45s;
+}
+@media (prefers-reduced-motion: reduce) {
+  #prefs #quickRun::before { transition: opacity .2s; }
+  #prefs #quickRun[data-busy='1'] .quick__gauge { animation: none; }
+}
 #prefs #quickSaid:empty { display: none; }
 #prefs .srow--go:hover { background: var(--set-card2); }
 #prefs .srow--go:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

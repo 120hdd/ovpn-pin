@@ -694,16 +694,17 @@
            handshake each, no account asked, so it can be pressed as often as
            it is wanted. The bolt on a country is its second half - the real
            ping, signed in, and only to what this found alive. -->
-      <button class="srow srow--go" id="quickRun" type="button">
-        <svg class="ico srow__ico" aria-hidden="true"><use href="#i-gauge"/></svg>
+      <button class="srow srow--go" id="quickRun" type="button" aria-describedby="quickTip">
+        <span class="quick__ico" aria-hidden="true">
+          <svg class="ico srow__ico quick__gauge"><use href="#i-gauge"/></svg>
+          <svg class="ico srow__ico quick__tick"><use href="#i-check"/></svg>
+        </span>
         <span class="srow__copy"><b id="quickRunName">Testing servers</b><small id="quickSay">never tested</small></span>
       </button>
-      <span class="quick__bar" id="quickBar" aria-hidden="true"><i></i></span>
+      <span class="quick__tip" id="quickTip" role="tooltip">Shows which servers are alive
+        on your line. It signs in to nothing. For the real ping, press the bolt
+        icon on a country.</span>
       <p class="note snote" id="quickSaid"></p>
-      <p class="note snote" id="quickWhy">Opens a TLS connection to every server and
-        times it. It signs in to nothing, so nothing counts against an account.
-        Then press the bolt on a country for the real ping - it only asks the
-        servers found alive here.</p>
     </section>
 
     <p class="setcap">YOUR ACCOUNTS</p>

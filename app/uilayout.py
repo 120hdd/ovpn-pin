@@ -497,6 +497,28 @@ def _accounts_plan(p):
     })()""", 0.8)
 
 
+def _testing_running(p):
+    """Testing servers part way through: the button filled to the middle."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("state.testing = 'quick'; state.quickAt01 = 0.55;"
+         "state.quickProgress = '1,204 of 2,190 checked…'; paintQuick();", 1.3)
+
+
+def _testing_done(p):
+    """The end of the run: filled, ticked, and the note under it."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("state.quickAt = Date.now() / 1000; finishQuick(true);", 1.4)
+
+
+def _shut_testing(p):
+    p.do("clearTimeout(state.quickTick); state.testing = null; state.quickDone = false;"
+         "state.quickAt01 = 0; document.getElementById('quickRun').dataset.phase = '';"
+         "paintQuick(); showScreen(null);"
+         "document.getElementById('prefs').close()", 0.4)
+
+
 def _shut_accounts_plan(p):
     p.do("acctRefresh(); showScreen(null);"
          "document.getElementById('prefs').close()", 0.4)
@@ -683,6 +705,8 @@ SCENES = [
     ('whats-new', _whats_new, _shut_whats_new),
     ('captcha-2fa', _captcha_2fa, _shut_captcha_2fa),
     ('accounts-plan', _accounts_plan, _shut_accounts_plan),
+    ('testing-running', _testing_running, _shut_testing),
+    ('testing-done', _testing_done, _shut_testing),
     ('accounts-nordvpn', _accounts_nordvpn, _shut_accounts_plan),
     ('add-picker', _add_picker, _shut_accounts_plan),
     ('add-nordvpn', _add_nordvpn, _shut_add_nordvpn),
