@@ -19,6 +19,9 @@ import relay.Relay
  */
 object Providers {
 
+    // Firefox Accounts will not take Go's HTTPS; the core asks the phone's.
+    init { Relay.setFirefoxHTTPS(PlatformHttps) }
+
     /** Long enough for a fetch that may go around a filter twice. */
     private const val PATIENCE = 45000L
 

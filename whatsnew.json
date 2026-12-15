@@ -22,7 +22,8 @@
       "The bolt on a country is the real ping: it signs in with your account, and only to the servers Testing servers found alive, a few of each provider at a time. Run Testing servers first.",
       "NordVPN: choose how many servers per city to keep - any number, or every one of them (about 5,100). Ten is the default; it was three.",
       "Split tunnelling: traffic that goes straight out around the connection no longer counts in the meter or in the speed shown in the notification.",
-      "The orb is the desktop's green when connected: a pale jade crown over a deep green body, where it used to turn blue."
+      "The orb is the desktop's green when connected: a pale jade crown over a deep green body, where it used to turn blue.",
+      "Accounts lists only the providers you have an account for; Add account is how another one joins."
     ]
   }
 ]

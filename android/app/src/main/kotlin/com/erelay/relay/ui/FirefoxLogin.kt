@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ import com.erelay.relay.data.Said
 import com.erelay.relay.ui.theme.Tone
 import com.erelay.relay.ui.theme.Type
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -104,6 +106,7 @@ fun FirefoxLoginWindow(
     var webView by remember { mutableStateOf<WebView?>(null) }
     var lent by remember { mutableStateOf(false) }
     var heard by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) { onDispose { giveBack() } }
 
@@ -138,22 +141,31 @@ fun FirefoxLoginWindow(
                     val got = session(text)
                     val settled = got.optBoolean("verified") || wv.url.orEmpty().contains("/settings")
                     if (got.optBoolean("ok") && settled) {
+                        // The trade runs in the window's own scope, not this
+                        // effect's: this effect is keyed on phase, so setting
+                        // it below cancels this coroutine - and with it, when
+                        // the trade ran here, the trade, leaving the window on
+                        // "Signed in as" for good.
+                        val session = got.optString("session")
+                        heard = got.optString("email")
                         phase = "finishing"
                         loading = true
-                        heard = got.optString("email")
-                        val r = finish(got.optString("session"), got.optString("email"))
-                        if (r.ok) {
-                            phase = "done"
-                            WebStorage.getInstance().deleteAllData()
-                            CookieManager.getInstance().removeAllCookies(null)
-                            onDone(r.text.ifEmpty { "Signed in to Firefox VPN." })
-                            onClose()
-                        } else {
-                            error = r.text.ifEmpty { "That sign-in did not go through. Try again." }
-                            loading = false
-                            // Left on the page, which still holds the account:
-                            // the next look would only trade it again.
-                            phase = "failed"
+                        scope.launch {
+                            val r = finish(session, heard)
+                            if (r.ok) {
+                                phase = "done"
+                                WebStorage.getInstance().deleteAllData()
+                                CookieManager.getInstance().removeAllCookies(null)
+                                onDone(r.text.ifEmpty { "Signed in to Firefox VPN." })
+                                onClose()
+                            } else {
+                                error = r.text.ifEmpty { "That sign-in did not go through. Try again." }
+                                loading = false
+                                // Left on the page, which still holds the
+                                // account: the next look would only trade it
+                                // again.
+                                phase = "failed"
+                            }
                         }
                         return@LaunchedEffect
                     }

@@ -60,7 +60,11 @@ const (
 	// Firefox's own OAuth client and the scope its VPN asks for.
 	fxClientID = "5882386c6d801776"
 	fxScope    = "profile https://identity.mozilla.com/apps/vpn"
-	fxUA       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+
+	// A client's name, not a browser's: this is not a browser. (What Fastly
+	// turns away is Go's TLS client itself, whatever the name - see
+	// fxhttps.go for how the account calls avoid it on the phone.)
+	fxUA = "relay-android"
 
 	// FirefoxProxyPort is where Mozilla's proxies answer.
 	FirefoxProxyPort = 2499
@@ -207,7 +211,7 @@ func fxa(ctx context.Context, method, path string, body any, session string,
 		}
 		headers["Authorization"] = h
 	}
-	status, answer, err := Fetch(ctx, fxAPIHost, fxAPI+"/v1"+path, method, headers, payload, timeout)
+	status, answer, err := fxFetch(ctx, fxAPIHost, fxAPI+"/v1"+path, method, headers, payload, timeout)
 	if err != nil {
 		return nil, &FxError{Message: "Could not reach Mozilla - " + err.Error()}
 	}
