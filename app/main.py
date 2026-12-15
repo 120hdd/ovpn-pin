@@ -1465,6 +1465,9 @@ class Api:
         if r.get('ok'):
             self._update = r
             self._emit('Update', self._update_view())
+            # So About can offer the real update, not the page to download a
+            # zip from: whether this copy can replace itself.
+            r['canInstall'] = bool(paths.FROZEN and r.get('zip'))
         return r
 
     def _update_view(self):
@@ -1506,7 +1509,8 @@ class Api:
                     self._emit('UpdateProgress', {'done': done, 'total': total})
                 new = updates.stage(u, work_dir, progress)
                 self._emit('UpdateProgress', {'phase': 'restarting'})
-                ok, said = updates.launch_swap(new, paths.APP_DIR, os.getpid(), work_dir)
+                ok, said = updates.launch_swap(new, paths.APP_DIR, os.getpid(),
+                                               work_dir, u.get('latest', ''))
                 if not ok:
                     raise RuntimeError(said)
             except Exception as e:
@@ -1521,13 +1525,22 @@ class Api:
         threading.Thread(target=work, daemon=True).start()
         return {'ok': True}
 
+    def updateResult(self):
+        """How the update this copy was started by went, once: the swap
+        leaves a note (updates.read_result) and this takes it. None when this
+        start was not an update. A failure is said in the title bar, since
+        the copy that opened is the old one and nothing else would tell."""
+        import updates
+        got = updates.read_result(os.path.join(paths.DATA_DIR, 'update'))
+        return {'ok': True, 'result': got}
+
     def openReleases(self, url=None):
         """The release page, in the default browser. Only ever this
         project's page: the address comes back from the page, and a page is
         not trusted to name what this machine opens."""
         import updates
         url = str(url or '')
-        if not url.startswith(updates.REPO + '/'):
+        if not updates.is_ours(url):
             url = updates.PAGE
         try:
             os.startfile(url)

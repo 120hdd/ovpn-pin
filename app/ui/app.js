@@ -4447,6 +4447,7 @@ async function bootSteps() {
   if (welcome) openWelcome();
   if (!info.introSeen) await runIntro();
   ready();
+  showUpdateResult();
 
   if (!info.hasCredentials) {
     setStatus('NOT SET UP', 'fail', 'No sign-in details yet', '');
@@ -4756,10 +4757,16 @@ window.onUpdateProgress = (p) => {
     return;
   }
   b.disabled = true;
-  $('barUpdateText').textContent = p.phase === 'restarting' ? 'Restarting…'
+  const said = p.phase === 'restarting' ? 'Restarting…'
     : p.total ? `Downloading ${Math.floor((100 * p.done) / p.total)}%` : 'Downloading…';
+  $('barUpdateText').textContent = said;
+  // About's own line, when that is where the button was pressed.
+  if ($('updateSay')) $('updateSay').textContent = said.toLowerCase();
 };
-$('barUpdate').addEventListener('click', async () => {
+/* Both buttons - the title bar's and About's - do the same thing: replace this
+   copy with the newer one and start it, with no zip to find and unpack. Only a
+   copy that cannot (one run from source) is sent to the release page. */
+async function runUpdate() {
   const b = $('barUpdate');
   b.disabled = true;
   b.classList.remove('is-bad');
@@ -4770,10 +4777,28 @@ $('barUpdate').addEventListener('click', async () => {
     b.classList.add('is-bad');
     $('barUpdateText').textContent = 'Update failed';
     b.title = (r && r.error) || 'Nothing happened.';
-  } else if (!barUpdate.canInstall) {
-    paintUpdate(barUpdate);
+    return r;
   }
-});
+  if (!barUpdate.canInstall) paintUpdate(barUpdate);
+  return r;
+}
+$('barUpdate').addEventListener('click', runUpdate);
+
+/* How the update that started this copy went. The swap runs after the old
+   copy exits and opens the new one - or, when Windows would not let a file be
+   replaced, the old one again. Said once, in the title bar, with the reason. */
+async function showUpdateResult() {
+  let got = null;
+  try { got = await window.pywebview.api.updateResult(); } catch (e) { return; }
+  const r = got && got.result;
+  if (!r || r.ok) return;
+  const b = $('barUpdate');
+  b.hidden = false;
+  b.disabled = false;
+  b.classList.add('is-bad');
+  $('barUpdateText').textContent = 'Update failed';
+  b.title = r.why || 'The update did not finish.';
+}
 
 /* About: whether GitHub has a newer copy. Asked only when pressed. */
 let updateUrl = '';
@@ -4794,6 +4819,10 @@ $('updateCheck').addEventListener('click', async () => {
     $('updateTitle').textContent = `Version ${r.latest || r.tag} is out`;
     $('updateSay').textContent = `this copy is ${r.current || 'older'}`;
     $('updateTag').textContent = r.tag || '';
+    // The real update where this copy can do it; the page only where it
+    // cannot (run from source).
+    barUpdate.canInstall = !!r.canInstall;
+    $('updateOpenText').textContent = r.canInstall ? 'Update now' : 'Open the release page';
     $('updateOpen').hidden = false;
   } else {
     $('updateTitle').textContent = 'Check for a newer version';
@@ -4802,6 +4831,15 @@ $('updateCheck').addEventListener('click', async () => {
   }
 });
 $('updateOpen').addEventListener('click', async () => {
+  if (barUpdate.canInstall) {
+    $('updateOpen').disabled = true;
+    const r = await runUpdate();
+    if (!r || !r.ok) {
+      $('updateOpen').disabled = false;
+      $('updateSay').textContent = (r && r.error) || 'The update did not start.';
+    }
+    return;
+  }
   const r = await window.pywebview.api.openReleases(updateUrl);
   if (r && !r.ok) $('updateSay').textContent = r.error;
 });
