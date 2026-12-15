@@ -38,31 +38,120 @@ var reachRunning atomic.Bool
 // ErrReachBusy is a second run asked for while one is going.
 var ErrReachBusy = errors.New("busy")
 
-// TestReach asks a pool of exits whether they answer and whether they take
-// the credentials, and writes down what they said.
+// How a run asks, and what it signs in to.
 //
-// Two passes, because the two questions cost different amounts.
+// Two kinds, because there are two questions and they cost different things.
+// CheckTLS is "is it alive on this line": a ping and a TLS handshake, nothing
+// signed in to, so it can be run over the whole list as often as it is wanted
+// and counts against no account. CheckLogin is the real ping - the credentials
+// are sent - and it is asked only of exits already known to be alive, a few
+// of each provider at a time, because every one of those is a sign-in.
+const (
+	CheckTLS   = "tls"
+	CheckLogin = "login"
+)
+
+// How long a finding that an exit is alive is believed, by a run that would
+// otherwise have to ask again before signing in to it.
+const AliveFor = 6 * time.Hour
+
+// Most sign-ins to one provider at a time in a login run.
+const LoginPerProvider = 4
+
+// Most handshakes to one provider at a time.
+const handshakePerProvider = 12
+
+// The second look at the ones that did not answer: how many at once, how long
+// each is waited for, and how long the whole of it may take.
+const (
+	secondLookWidth  = 12
+	secondLookWait   = 2500 * time.Millisecond
+	secondLookBudget = 25 * time.Second
+)
+
+// What a run asks of the network, as variables so a test can answer for it.
+var (
+	askOne   = AskExit
+	tlsCheck = TLSCheck
+	ping1    = func(addr string, timeout time.Duration) error {
+		conn, err := (&net.Dialer{Timeout: timeout}).DialContext(
+			context.Background(), "tcp", net.JoinHostPort(addr, "443"))
+		if err == nil {
+			conn.Close()
+		}
+		return err
+	}
+)
+
+// TLSCheck is whether an exit completes a handshake: alive on this line, with
+// the certificate it was pinned as. Nothing is signed in to - no CONNECT, no
+// credentials - so it cannot count against an account.
+func TLSCheck(s Server, timeout time.Duration) (time.Duration, error) {
+	e := NewExit(s.Addr, s.Name, "", "")
+	e.Port = ProxyPortFor(s.Provider)
+	started := time.Now()
+	conn, err := e.Dial(timeout)
+	if err != nil {
+		return 0, err
+	}
+	conn.Close()
+	return time.Since(started), nil
+}
+
+// A cap on how many of one provider are asked at once.
+type providerGate struct {
+	n    int
+	mu   sync.Mutex
+	sems map[string]chan struct{}
+}
+
+func newProviderGate(n int) *providerGate {
+	return &providerGate{n: n, sems: map[string]chan struct{}{}}
+}
+
+// enter takes a place for this server's provider and returns the way back.
+func (g *providerGate) enter(s Server) func() {
+	if g == nil || g.n <= 0 {
+		return func() {}
+	}
+	g.mu.Lock()
+	sem, ok := g.sems[s.Provider]
+	if !ok {
+		sem = make(chan struct{}, g.n)
+		g.sems[s.Provider] = sem
+	}
+	g.mu.Unlock()
+	sem <- struct{}{}
+	return func() { <-sem }
+}
+
+// TestReach asks a pool of exits whether they answer, and writes down what
+// they said.
 //
-// A ping is one round trip and comes back in a tenth of a second. The verdict
-// is a TLS handshake, a certificate checked by hand, a CONNECT, and for
-// Windscribe a request tunnelled through and read back; on a blocked address
-// it is a timeout, and the timeouts are what a run waits for. Asked together,
-// every ping arrived at the speed of the slowest thing beside it and the list
-// sat empty for a minute before filling in at once. Asked apart, the times
-// land in the first few seconds and the verdicts follow.
+// engine.py's test_reach, ported: the same stages, the same second look, the
+// same records on disk, so a phone and a desktop agree about what was
+// measured. In order: a ping of every address; a second, narrow and bounded
+// look at the ones that did not answer; and then, by `check`, either a TLS
+// handshake of each that answered (CheckTLS) or - for the real ping - the
+// handshake for those not found alive lately and then a sign-in to the ones
+// that are (CheckLogin).
 //
 // Blocking. The caller runs it off its own thread and stops it with Cancel.
 func TestReach(
 	pool []Server, logins Logins, reach map[string]ReachRec,
-	timeout time.Duration, width int, p ReachProgress, cancel <-chan struct{},
+	timeout time.Duration, width int, check string, p ReachProgress,
+	cancel <-chan struct{},
 ) (tested, total, ok, refused int, cancelled bool, err error) {
 
 	if len(pool) == 0 {
 		return 0, 0, 0, 0, false, ErrNoServers
 	}
-	pool, err = logins.Keep(pool)
-	if err != nil {
-		return 0, 0, 0, 0, false, err
+	login := check != CheckTLS
+	if login {
+		pool, err = logins.Keep(pool)
+		if err != nil {
+			return 0, 0, 0, 0, false, err
+		}
 	}
 	if width <= 0 {
 		width = 12
@@ -96,8 +185,17 @@ func TestReach(
 		mu.Unlock()
 	}
 
+	// What each exit was last found to be, before this run writes over it: a
+	// login run skips the handshake for the ones just found alive.
+	mu.Lock()
+	before := make(map[string]ReachRec, len(reach))
+	for k, v := range reach {
+		before[k] = v
+	}
+	mu.Unlock()
+
 	total = len(pool)
-	say(reachEvent{Phase: "testing", Total: total}.json())
+	say(reachEvent{Phase: "testing", Total: total, Login: login}.json())
 
 	// -- does anything answer at the address at all ---------------------------
 
@@ -108,31 +206,40 @@ func TestReach(
 	//
 	// Measured, and the reason this exists. A run over 389 addresses left 94
 	// recorded as "timed out" - and every one of those, probed on its own a
-	// minute later, answered in about 90ms. The same 389 at the same width,
-	// run again, lost two. So what the first run wrote down was not a
-	// property of those addresses: it was a moment on the line, and this line
-	// is one where a few hundred new connections in a burst get some of them
-	// dropped.
+	// minute later, answered in about 90ms. So what the first run wrote down
+	// was not a property of those addresses: it was a moment on the line, and
+	// this line is one where a few hundred new connections in a burst get some
+	// of them dropped. That matters because the answer is kept: "no answer"
+	// takes an exit out of the ordering until somebody tests again.
 	//
-	// That matters because the answer is kept. "No answer" takes an exit out
-	// of the ordering and shows it as blocked until somebody thinks to test
-	// again, so one bad thirty seconds cost a provider its whole fleet.
-	//
-	// Six at a time rather than twenty-four, because volume is what this is
-	// about. Once only: an address that will not answer twice is being kept
-	// from us, and a third ask is a slower run rather than a truer one.
+	// Bounded, because it was not: on a line that drops a few hundred of two
+	// thousand, six at a time with the full wait was minutes in which the
+	// screen said "2141 of 2141" and nothing moved. Twelve at a time, a short
+	// wait and a budget; what has not been asked again by then stands as the
+	// first pass left it. Once only - an address that will not answer twice is
+	// being kept from us, and a third ask is a slower run rather than a truer
+	// one.
 	if len(missed) > 0 && !stopped() {
 		say(reachEvent{Phase: "pinging", Done: total, Total: total,
 			Again: len(missed)}.json())
-		back, _ := ping(missed, reach, timeout, 6, say, stopped, write, total, total)
+		back := secondLook(missed, reach, timeout, say, stopped, write, total)
 		answered = append(answered, back...)
 		SaveReach(copyReach(&mu, reach))
 	}
 
-	// -- and then whether they take the credentials ---------------------------
+	// -- and then the handshake, or the sign-in -------------------------------
+
+	if login {
+		answered = aliveFirst(answered, before, reach, &mu, timeout, width, say, stopped, write)
+	}
+	per := handshakePerProvider
+	if login {
+		per = LoginPerProvider
+	}
+	gate := newProviderGate(per)
+	wide := make(chan struct{}, width)
 
 	var done int64
-	gate := make(chan struct{}, width)
 	var wg sync.WaitGroup
 	for _, s := range answered {
 		if stopped() {
@@ -141,8 +248,10 @@ func TestReach(
 		wg.Add(1)
 		go func(s Server) {
 			defer wg.Done()
-			gate <- struct{}{}
-			defer func() { <-gate }()
+			wide <- struct{}{}
+			defer func() { <-wide }()
+			leave := gate.enter(s)
+			defer leave()
 			if stopped() {
 				return
 			}
@@ -151,11 +260,19 @@ func TestReach(
 			rec := reach[s.File]
 			mu.Unlock()
 
-			login, have := logins.For(s)
-			if !have {
-				return
+			var took time.Duration
+			var err error
+			if login {
+				l, have := logins.For(s)
+				if !have {
+					return
+				}
+				took, err = askOne(s, l, timeout)
+				rec.Check = CheckLogin
+			} else {
+				took, err = tlsCheck(s, timeout)
+				rec.Check = CheckTLS
 			}
-			took, err := AskExit(s, login, timeout)
 			yes := err == nil
 			rec.OK = &yes
 			if yes {
@@ -170,7 +287,7 @@ func TestReach(
 
 			n := atomic.AddInt64(&done, 1)
 			say(reachEvent{Phase: "testing", Done: int(n), Total: len(answered),
-				File: s.File, Result: &rec}.json())
+				Login: login, File: s.File, Result: &rec}.json())
 		}(s)
 	}
 	wg.Wait()
@@ -193,6 +310,126 @@ func TestReach(
 	mu.Unlock()
 
 	return int(done), total, ok, refused, stopped(), nil
+}
+
+// aliveFirst is the exits worth signing in to: those that answer a handshake.
+//
+// One found alive within AliveFor already - by Testing servers or by an
+// earlier run - is believed. The rest get the handshake now, which signs in to
+// nothing, and the ones that fail it are marked so and go no further.
+func aliveFirst(
+	answered []Server, before map[string]ReachRec, reach map[string]ReachRec,
+	mu *sync.Mutex, timeout time.Duration, width int,
+	say func(string), stopped func() bool, write func(string, ReachRec),
+) []Server {
+	now := time.Now().Unix()
+	var alive, need []Server
+	for _, s := range answered {
+		r := before[s.File]
+		if r.Answered() && now-r.At < int64(AliveFor/time.Second) {
+			alive = append(alive, s)
+		} else {
+			need = append(need, s)
+		}
+	}
+	if len(need) == 0 || stopped() {
+		if stopped() {
+			return alive
+		}
+		return alive
+	}
+
+	var mine sync.Mutex
+	var done int64
+	gate := newProviderGate(handshakePerProvider)
+	wide := make(chan struct{}, width)
+	var wg sync.WaitGroup
+	for _, s := range need {
+		if stopped() {
+			break
+		}
+		wg.Add(1)
+		go func(s Server) {
+			defer wg.Done()
+			wide <- struct{}{}
+			defer func() { <-wide }()
+			leave := gate.enter(s)
+			defer leave()
+			if stopped() {
+				return
+			}
+			mu.Lock()
+			rec := reach[s.File]
+			mu.Unlock()
+			took, err := tlsCheck(s, timeout)
+			if err == nil {
+				opened := took.Seconds()
+				rec.Opened = &opened
+				rec.Check = CheckTLS
+				mine.Lock()
+				alive = append(alive, s)
+				mine.Unlock()
+			} else {
+				no := false
+				rec.OK = &no
+				rec.Why = why(err)
+			}
+			rec.At = time.Now().Unix()
+			write(s.File, rec)
+			n := atomic.AddInt64(&done, 1)
+			say(reachEvent{Phase: "checking", Done: int(n), Total: len(need),
+				File: s.File, Result: &rec}.json())
+		}(s)
+	}
+	wg.Wait()
+	SaveReach(copyReach(mu, reach))
+	return alive
+}
+
+// secondLook asks the ones that did not answer again, bounded as above.
+func secondLook(
+	missed []Server, reach map[string]ReachRec, timeout time.Duration,
+	say func(string), stopped func() bool, write func(string, ReachRec), total int,
+) (back []Server) {
+	wait := min(timeout, secondLookWait)
+	deadline := time.Now().Add(secondLookBudget)
+	var mu sync.Mutex
+	left := int64(len(missed))
+	gate := make(chan struct{}, secondLookWidth)
+	var wg sync.WaitGroup
+	for _, s := range missed {
+		if stopped() {
+			break
+		}
+		wg.Add(1)
+		go func(s Server) {
+			defer wg.Done()
+			gate <- struct{}{}
+			defer func() { <-gate }()
+			if stopped() || time.Now().After(deadline) {
+				atomic.AddInt64(&left, -1)
+				return
+			}
+			began := time.Now()
+			err := ping1(s.Addr, wait)
+			remaining := int(atomic.AddInt64(&left, -1))
+			if err != nil {
+				say(reachEvent{Phase: "pinging", Done: total, Total: total,
+					Again: remaining}.json())
+				return // it stands as the first pass left it
+			}
+			took := int(time.Since(began).Milliseconds())
+			rec := ReachRec{Ms: &took, IP: s.Addr, At: time.Now().Unix()}
+			write(s.File, rec)
+			mu.Lock()
+			back = append(back, s)
+			mu.Unlock()
+			say(reachEvent{Phase: "pinging", Done: total, Total: total,
+				Again: remaining, File: s.File, Result: &rec}.json())
+		}(s)
+	}
+	wg.Wait()
+	return back
 }
 
 // ping is one pass of "does the address answer", which is a plain TCP
@@ -228,12 +465,10 @@ func ping(
 			}
 
 			began := time.Now()
-			conn, err := (&net.Dialer{Timeout: timeout}).DialContext(
-				context.Background(), "tcp", net.JoinHostPort(s.Addr, "443"))
+			err := ping1(s.Addr, timeout)
 			var rec ReachRec
 			if err == nil {
 				took := int(time.Since(began).Milliseconds())
-				conn.Close()
 				rec = ReachRec{Ms: &took, IP: s.Addr, At: time.Now().Unix()}
 				mu.Lock()
 				answered = append(answered, s)

@@ -180,6 +180,8 @@ data class HostRow(
     val hits: Int,
     val live: Int,
     val last: Long,
+    /** Went around the exit by split tunnelling: listed, but not the exit's traffic. */
+    val direct: Boolean = false,
 )
 
 data class Account(
@@ -452,6 +454,19 @@ data class ReachRun(
     val total: Int = 0,
     val running: Boolean = false,
     val said: String = "",
+    /** Which stage a run is in: "pinging", "checking" (a handshake before a
+     *  sign-in) or "testing" (the handshake or sign-in the run is about). */
+    val phase: String = "",
+    /** Of the second look at the ones that did not answer: how many are left. */
+    val again: Int = 0,
+    /** Whether the stage being run signs in with the account. */
+    val login: Boolean = false,
+    /** How far a whole Testing servers run has got, 0..1, never backwards. */
+    val progress: Float = 0f,
+    /** When a Testing servers run last finished, for the tick on its button. */
+    val doneAt: Long = 0L,
+    /** How many of that run's servers were alive. */
+    val answered: Int = 0,
 )
 
 // -- parsing ---------------------------------------------------------------
@@ -546,6 +561,7 @@ fun parseHosts(json: String): List<HostRow> = try {
             hits = r.optInt("hits"),
             live = r.optInt("live"),
             last = r.optLong("last"),
+            direct = r.optBoolean("direct", false),
         )
     }
 } catch (e: Exception) {

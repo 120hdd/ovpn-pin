@@ -652,6 +652,62 @@ function Unblock-RelayOutbound {
 #   this script's to touch at all: it does not lift it when the adapter comes
 #   up - the hold lets the adapter's traffic through by itself - and has
 #   nothing to put back when the adapter goes, however it goes.
+# Ending sing-box the way it expects: a console break, which it answers by
+# closing its adapter, its routes and its firewall filters itself and then
+# exiting. (Ctrl-Break and not Ctrl-C: Ctrl-C is switched off for a process
+# whose parent had it off, and was measured doing nothing; Ctrl-Break cannot
+# be switched off, and took sing-box down in 0.3 s.)
+#
+# The wrapper used to Stop-Process -Force it. That works, and Windows then
+# clears the adapter up after the process is gone - which is the slow part
+# of a disconnect, and the cause of the odd state the network card is
+# sometimes left in: an adapter that is half torn down, its connection
+# profile still "Unidentified network", DNS and routes put back late. Forced
+# is kept as the fallback, for a sing-box that does not answer in time.
+#
+# A console control event goes to whatever shares the sender's console, so
+# the sender gives up its own, attaches to sing-box's (it has one: it is
+# started with no window, not with no console), swallows the signal itself
+# and sends it. Raw text, not formatted: C# is full of braces.
+STOP_PS = r'''
+function Initialize-RelayCtrl {
+    if ('RelayCtrl' -as [type]) { return }
+    Add-Type -ErrorAction SilentlyContinue -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class RelayCtrl {
+    public delegate bool Handler(uint ev);
+    static Handler swallow = delegate(uint ev) { return true; };
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool FreeConsole();
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(uint pid);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GenerateConsoleCtrlEvent(uint ev, uint group);
+    public static bool Interrupt(uint pid) {
+        FreeConsole();
+        if (!AttachConsole(pid)) return false;
+        SetConsoleCtrlHandler(swallow, true);
+        bool sent = GenerateConsoleCtrlEvent(1, 0);   // CTRL_BREAK_EVENT
+        System.Threading.Thread.Sleep(150);
+        SetConsoleCtrlHandler(swallow, false);
+        FreeConsole();
+        return sent;
+    }
+}
+"@
+}
+
+# Returns how it ended: 'asked' (it left on its own), 'forced', or 'gone'.
+function Stop-RelayBox($box, [int]$ms) {
+    if ($box.HasExited) { return 'gone' }
+    $sent = $false
+    try { $sent = [RelayCtrl]::Interrupt([uint32]$box.Id) } catch { }
+    if ($sent -and $box.WaitForExit($ms)) { return 'asked' }
+    Stop-Process -Id $box.Id -Force -ErrorAction SilentlyContinue
+    $box.WaitForExit(5000) | Out-Null
+    return 'forced'
+}
+'''
+
 WRAPPER = r'''
 $ErrorActionPreference = 'Continue'
 $exe    = {exe}
@@ -662,6 +718,7 @@ $ready  = {ready}
 $failed = {failed}
 $stop   = {stop}
 $done   = {done}
+$howf   = {howf}
 $nic    = {nic}
 $watch  = {watch}
 $ui     = {ui}
@@ -761,6 +818,9 @@ try {{
     exit 1
 }}
 Set-Content -LiteralPath $pidf -Value $box.Id -Encoding ascii
+# Compiled now, while sing-box is still bringing the adapter up, so that
+# stopping it later does not start with a second of waiting for the compiler.
+Initialize-RelayCtrl
 
 $up = $false
 $saidGone = $false
@@ -828,7 +888,12 @@ while (-not $box.HasExited) {{
         }}
         Start-Sleep -Milliseconds 300
     }} else {{
-        Start-Sleep -Milliseconds 1000
+        # A second between looks at the processes, but the stop file is looked
+        # for five times in it: a disconnect used to wait out the rest of the
+        # second before it was even noticed.
+        for ($i = 0; $i -lt 5 -and -not (Test-Path -LiteralPath $stop); $i++) {{
+            Start-Sleep -Milliseconds 200
+        }}
     }}
 }}
 
@@ -855,8 +920,8 @@ if ($box.HasExited) {{
 }} else {{
     # The adapter, its routes and its firewall filters all belong to the
     # process, and go when it does.
-    Stop-Process -Id $box.Id -Force -ErrorAction SilentlyContinue
-    $box.WaitForExit(5000) | Out-Null
+    $how = Stop-RelayBox $box 3000
+    Set-Content -LiteralPath $howf -Value $how -Encoding ascii
 }}
 try {{
     if ($outTask.Wait(2000)) {{ Set-Content -LiteralPath $out -Value $outTask.Result -Encoding utf8 }}
@@ -1408,7 +1473,7 @@ class Tun:
         os.makedirs(self.dir, exist_ok=True)
         self._remove('ready', 'failed', 'stop', 'done', 'sing-box.pid',
                      'sing-box.out', 'sing-box.err', 'sing-box.log',
-                     'held', 'watch', 'config.json', 'run.ps1')
+                     'held', 'watch', 'config.json', 'run.ps1', 'stopped-how')
         self.set_hold(hold)
 
         # ensure_ascii, so the text is the same bytes whatever PowerShell 5.1
@@ -1430,7 +1495,7 @@ class Tun:
                                            split_rules=split_rules)
         config = json.dumps(built, ensure_ascii=True)
 
-        wrapper = KILL_PS + WRAPPER.format(
+        wrapper = KILL_PS + STOP_PS + WRAPPER.format(
             exe=_ps_string(exe),
             allow=_ps_list(carriers_of_a_reconnect()),
             deep=_ps_string(kill_switch_plan(carriers_of_a_reconnect())),
@@ -1442,6 +1507,7 @@ class Tun:
             failed=_ps_string(self._path('failed')),
             stop=_ps_string(self._path('stop')),
             done=_ps_string(self._path('done')),
+            howf=_ps_string(self._path('stopped-how')),
             nic=_ps_string(ADAPTER),
             watch=int(watch or 0),
             holdf=_ps_string(self._path('hold')),
@@ -1517,6 +1583,7 @@ class Tun:
         pid = self._pid()
         was_up = bool(pid and self.alive(pid))
         if was_up and not os.path.exists(self._path('done')):
+            began = time.time()
             try:
                 with open(self._path('stop'), 'w', encoding='ascii') as f:
                     f.write('stop')
@@ -1526,16 +1593,40 @@ class Tun:
             while time.time() < deadline:
                 if os.path.exists(self._path('done')) or not self.alive(pid):
                     break
-                time.sleep(0.2)
+                time.sleep(0.1)
+            killed = False
             if self.alive(pid):
                 # The script is gone and sing-box is not. Left like that, the
                 # whole machine stays pointed at a worker that may be about to
                 # stop - so it is ended directly, which needs the same rights
                 # it was started with.
+                killed = True
                 self._kill(pid)
+            self._log_stop(time.time() - began, killed)
         self._remove('state.json', 'stop', 'ready', 'sing-box.pid', 'hold',
                      'held', 'watch')
         return was_up
+
+    def _log_stop(self, seconds, killed):
+        """One line per disconnect in stop.log: how long it took and how
+        sing-box left (the script writes `asked` when it went on Ctrl-C,
+        `forced` when it had to be ended, and this adds `killed` when even the
+        script could not). A disconnect that feels slow is then a number to
+        read rather than a feeling. Kept short; never allowed to fail."""
+        try:
+            how = 'killed' if killed else (self._read('stopped-how') or '?').strip()
+            path = self._path('stop.log')
+            try:
+                with open(path, encoding='utf-8') as f:
+                    lines = f.read().splitlines()[-49:]
+            except OSError:
+                lines = []
+            lines.append(f'{time.strftime("%Y-%m-%d %H:%M:%S")}  '
+                         f'{seconds:.1f}s  {how}')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(lines) + '\n')
+        except Exception:
+            pass
 
     def _kill(self, pid):
         argv = ['/F', '/PID', str(int(pid))]

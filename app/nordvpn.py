@@ -93,10 +93,27 @@ PROXY_DOMAIN = 'proxy.nordvpn.com'
 
 TIMEOUT = 30
 
-# How many servers per city are written. Three keeps the whole fleet under
-# seven hundred configs, which a timing run gets through; every city still
-# has a spare when one of its servers is filtered on this line.
-PER_CITY = 3
+# How many servers per city are written, when nobody has chosen. Nord lists
+# about five thousand usable ones; ten a city is thirteen hundred configs,
+# which a timing run gets through now that timing is a TLS handshake and
+# signs in to nothing (Engine.tls_check). Every city still has spares when
+# some of its servers are filtered on this line. Settings takes any number
+# from 1 to MAX_PER_CITY, or 0 for all.
+PER_CITY = 10
+MAX_PER_CITY = 500
+
+
+def clean_per_city(value):
+    """How many a city keeps, whatever it was handed: 0 for all, otherwise a
+    whole number up to MAX_PER_CITY (more than any city has). Anything that
+    is not a number, or is negative, is the default."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return PER_CITY
+    if n < 0:
+        return PER_CITY
+    return min(n, MAX_PER_CITY)
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
 

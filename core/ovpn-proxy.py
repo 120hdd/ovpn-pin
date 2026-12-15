@@ -406,11 +406,55 @@ WARM_TTL = 120
 OUT_MAX = 8
 
 
+# Mozilla's Firefox VPN proxies (app/firefox.py) are served under a chain that
+# ends at the Sectigo E46 root. Windows does not carry that root yet, and
+# Python does not fetch what the system store lacks, so the handshake failed
+# with "self-signed certificate in certificate chain" on a certificate that
+# was perfectly good. It is a public root, so it is carried here and trusted
+# for these hosts only - nothing else is checked against it.
+FASTLY_SUFFIX = '.fastly-masque.net'
+FASTLY_ROOT = (
+    '-----BEGIN CERTIFICATE-----\n'
+    'MIICOjCCAcGgAwIBAgIQQvLM2htpN0RfFf51KBC49DAKBggqhkjOPQQDAzBfMQsw\n'
+    'CQYDVQQGEwJHQjEYMBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMTYwNAYDVQQDEy1T\n'
+    'ZWN0aWdvIFB1YmxpYyBTZXJ2ZXIgQXV0aGVudGljYXRpb24gUm9vdCBFNDYwHhcN\n'
+    'MjEwMzIyMDAwMDAwWhcNNDYwMzIxMjM1OTU5WjBfMQswCQYDVQQGEwJHQjEYMBYG\n'
+    'A1UEChMPU2VjdGlnbyBMaW1pdGVkMTYwNAYDVQQDEy1TZWN0aWdvIFB1YmxpYyBT\n'
+    'ZXJ2ZXIgQXV0aGVudGljYXRpb24gUm9vdCBFNDYwdjAQBgcqhkjOPQIBBgUrgQQA\n'
+    'IgNiAAR2+pmpbiDt+dd34wc7qNs9Xzjoq1WmVk/WSOrsfy2qw7LFeeyZYX8QeccC\n'
+    'WvkEN/U0NSt3zn8gj1KjAIns1aeibVvjS5KToID1AZTc8GgHHs3u/iVStSBDHBv+\n'
+    '6xnOQ6OjQjBAMB0GA1UdDgQWBBTRItpMWfFLXyY4qp3W7usNw/upYTAOBgNVHQ8B\n'
+    'Af8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAwNnADBkAjAn7qRa\n'
+    'qCG76UeXlImldCBteU/IvZNeWBj7LRoAasm4PdCkT0RHlAFWovgzJQxC36oCMB3q\n'
+    '4S6ILuH5px0CMk7yn2xVdOOurvulGu7t0vzCAxHrRVxgED1cf5kDW21USAGKcw==\n'
+    '-----END CERTIFICATE-----\n')
+
+# What Exit takes as its "user" to mean the password is a bearer pass.
+BEARER_USER = 'bearer'
+
+
 class Exit:
     def __init__(self, ip, port, host, user, password, bind=None, warm=0):
         self.ip, self.port, self.host, self.bind = ip, port, host, bind
-        self.auth = base64.b64encode(f'{user}:{password}'.encode()).decode()
+        # Surfshark, Windscribe and NordVPN take a username and a password.
+        # Firefox VPN takes a pass that Mozilla re-issues every ten minutes,
+        # sent as `Bearer`, and read again from `follow` as it is replaced.
+        self.scheme = 'Basic'
+        self.follow = None
+        self._seen = None
+        self._asked = 0.0
+        if user == BEARER_USER:
+            self.scheme, self.auth = 'Bearer', password
+        else:
+            self.auth = base64.b64encode(f'{user}:{password}'.encode()).decode()
+        # The proxies behind Fastly pick the certificate by name and speak
+        # h2 unless told otherwise, so these two - and only these - send the
+        # name and ask for HTTP/1.1.
+        self.sni = (host or '').lower().endswith(FASTLY_SUFFIX)
         self.ctx = ssl.create_default_context()
+        if self.sni:
+            self.ctx.load_verify_locations(cadata=FASTLY_ROOT)
+            self.ctx.set_alpn_protocols(['http/1.1'])
         # The chain is still verified - only the name check is taken over
         # below, because doing it in OpenSSL would mean sending the name.
         self.ctx.check_hostname = False
@@ -424,11 +468,33 @@ class Exit:
         self._gate = threading.Semaphore(OUT_MAX)
         self.tally = collections.Counter()
 
-    def connect(self):
-        raw = dial(self.ip, self.port, 20, self.bind)
+    def authz(self):
+        """The Proxy-Authorization value, or '' where there is none.
+
+        A bearer pass is replaced by the app every few minutes in the file it
+        came from, so it is looked for again here - at most once a second,
+        and only when the file's time has moved.
+        """
+        if self.follow and time.monotonic() - self._asked >= 1.0:
+            self._asked = time.monotonic()
+            try:
+                stamp = os.stat(self.follow).st_mtime_ns
+                if stamp != self._seen:
+                    with open(self.follow, encoding='utf-8') as f:
+                        lines = [l.strip() for l in f if l.strip()]
+                    if len(lines) >= 2:
+                        self.auth, self._seen = lines[1], stamp
+            except OSError:
+                pass
+        return f'{self.scheme} {self.auth}' if self.auth else ''
+
+    def connect(self, timeout=20):
+        raw = dial(self.ip, self.port, timeout, self.bind)
         raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         try:
-            tls = self.ctx.wrap_socket(raw)      # no server_hostname: no SNI
+            # No server_hostname - no SNI - except where Fastly needs it.
+            tls = self.ctx.wrap_socket(
+                raw, server_hostname=self.host if self.sni else None)
         except (socket.timeout, TimeoutError):
             # A third thing, and worth telling apart from the other two: the
             # TCP handshake completes at the normal round trip and then the
@@ -648,7 +714,7 @@ def proxy_auth(exit_):
     already have. Sent anyway it becomes the literal string `Basic None`,
     which is a header that says what went wrong and is still wrong.
     """
-    return f'Proxy-Authorization: Basic {exit_.auth}\r\n' if exit_.auth else ''
+    return f'Proxy-Authorization: {exit_.authz()}\r\n' if exit_.auth else ''
 
 
 def fetch(exit_, host, path='/', timeout=20, cap=65536):
@@ -1142,11 +1208,15 @@ class Carried:
     fixed when the connection was accepted.
     """
 
-    __slots__ = ('app', 'pid', 'host', 'row')
+    __slots__ = ('app', 'pid', 'host', 'row', 'around')
 
     def __init__(self, app=None, pid=0):
         self.app, self.pid = app, pid
         self.host, self.row = None, None
+        # Set once split tunnelling takes this connection around the exit.
+        # Its bytes are then the line's, not the exit's: the host list still
+        # shows them (on a row marked `direct`), the meter does not add them.
+        self.around = False
 
     def going_to(self, target):
         """`example.com:443`, `[::1]:80`, or a bare host. The port is dropped:
@@ -1161,6 +1231,9 @@ class Carried:
             return
         self.leave()
         self.host = host
+        # A kept-alive connection can go to another host next, and that one
+        # is decided afresh: around the exit, or through it.
+        self.around = False
         with METER_LOCK:
             self.row = LEDGER.find(host, self.app, self.pid)
             self.row['hits'] += 1
@@ -1169,11 +1242,16 @@ class Carried:
 
     def moved(self, direction, n):
         """The one place bytes are counted. Both totals move together under
-        one lock, so the ledger always adds up to the meter."""
+        one lock, so the ledger always adds up to the meter - except for what
+        went around the exit. Those bytes never crossed it, and a meter that
+        counts them says how much of the exit's transfer is spent when it is
+        not (a provider with a monthly cap, a server with a bill). They go on
+        the row, which is marked `direct`, and nowhere else."""
         if not n:
             return
         with METER_LOCK:
-            METER[direction] += n
+            if not self.around:
+                METER[direction] += n
             if self.row is not None:
                 self.row[direction] += n
                 self.row['last'] = time.time()
@@ -1193,6 +1271,9 @@ class Carried:
     def straight(self):
         """This connection went around the exit, by split tunnelling. Said on
         the row, so the list can show which destinations never touched it."""
+        # The connection, before the row: a straight connection with no row
+        # yet (no name to file it under) is still not the exit's traffic.
+        self.around = True
         if self.row is None:
             return
         with METER_LOCK:
@@ -1724,7 +1805,7 @@ def with_our_auth(head, exit_):
     # would put the credentials where the request line should be.
     if exit_.auth:
         at = next((i for i, l in enumerate(lines) if l.strip()), 0) + 1
-        lines.insert(at, b'Proxy-Authorization: Basic ' + exit_.auth.encode())
+        lines.insert(at, b'Proxy-Authorization: ' + exit_.authz().encode())
     return b'\r\n'.join(lines) + HEAD_END
 
 
@@ -2056,7 +2137,7 @@ def open_tunnel(exit_, target, head=None):
     if head is None:
         # A tunnel's local end needs no credentials, and sending them to
         # it would only put them somewhere they are not read.
-        credentials = (f'Proxy-Authorization: Basic {exit_.auth}\r\n'
+        credentials = (f'Proxy-Authorization: {exit_.authz()}\r\n'
                        if exit_.auth else '')
         head = (f'CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n'
                 f'{credentials}\r\n').encode()
@@ -5301,6 +5382,8 @@ def main():
 
     exit_ = Exit(ip, args.exit_port, host, user, password, args.bind,
                  warm=args.warm)
+    if user == BEARER_USER:
+        exit_.follow = args.auth
 
     # Ask once before listening. Without this the proxy comes up looking
     # healthy and answers 502 to everything, which sends you hunting through

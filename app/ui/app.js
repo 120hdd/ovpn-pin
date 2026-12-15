@@ -1081,6 +1081,9 @@ window.onFailed = (err) => {
     'no-nordvpn-credentials':
       'These are NordVPN servers, and there is no NordVPN credential on '
       + 'file. Sign in to NordVPN in Settings.',
+    'no-firefox-credentials':
+      'These are Firefox VPN servers, and nobody is signed in to Firefox VPN. '
+      + 'Sign in in Settings.',
     'cancelled': 'Cancelled.',
     'did-not-start': 'The connection opened but did not come up. Try once more.',
     // Not "try once more", because trying again is the one thing that cannot
@@ -2036,7 +2039,7 @@ const WAY_SAID = {
 
 
 /* Every provider the app knows, in the order they are shown. */
-const PROVIDER_KEYS = ['surfshark', 'windscribe', 'nordvpn'];
+const PROVIDER_KEYS = ['surfshark', 'windscribe', 'nordvpn', 'firefox'];
 
 /* Which ways out can work right now: a provider needs an account and its
    servers. */
@@ -2644,8 +2647,9 @@ const splitPane = (() => {
    the servers to add from underneath, the same rows as the export screen. */
 const multiPane = (() => {
   const api = () => window.pywebview.api;
-  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
-  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv' };
+  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordvpn: 'NordVPN',
+    firefox: 'Firefox VPN' };
+  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv', firefox: '#i-ff' };
   let rows = [];                 // the servers, from multiList
   let byFile = new Map();
   let slots = [];                // from the backend, as they stand
@@ -2897,7 +2901,7 @@ const multiPane = (() => {
     const q = $('mcSearch').value.trim().toLowerCase();
     const inList = new Set(slots.map((s) => s.file));
     const full = slots.length >= max;
-    const per = { surfshark: 0, windscribe: 0, nordvpn: 0 };
+    const per = { surfshark: 0, windscribe: 0, nordvpn: 0, firefox: 0 };
     let shown = 0;
     for (const r of rows) {
       if (!r.el) continue;
@@ -2914,7 +2918,7 @@ const multiPane = (() => {
     for (const b of document.querySelectorAll('#mcWho [data-who]')) {
       b.setAttribute('aria-pressed', String(b.dataset.who === provider));
       const n = b.querySelector('.xp__n');
-      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn : per[b.dataset.who];
+      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn + per.firefox : per[b.dataset.who];
     }
     $('mcEmpty').hidden = shown > 0;
   }
@@ -3063,8 +3067,9 @@ const exportPane = (() => {
   let relay = null;               // exportList's word on the relay
   let via = 'straight';           // or 'relay'
   let viaChosen = false;          // once picked, a reload does not undo it
-  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe' };
-  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv' };
+  const NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordvpn: 'NordVPN',
+    firefox: 'Firefox VPN' };
+  const MARKS = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv', firefox: '#i-ff' };
 
   const countryName = (cc) => {
     const c = state.countries.find((x) => x.code === cc);
@@ -3145,7 +3150,7 @@ const exportPane = (() => {
     const q = $('xpSearch').value.trim().toLowerCase();
     const full = chosen.size >= max;
     let shown = 0;
-    const per = { surfshark: 0, windscribe: 0, nordvpn: 0 };
+    const per = { surfshark: 0, windscribe: 0, nordvpn: 0, firefox: 0 };
     for (const r of rows) {
       if (!r.el) continue;
       per[r.who] += 1;
@@ -3161,7 +3166,7 @@ const exportPane = (() => {
     for (const b of document.querySelectorAll('#xpWho [data-who]')) {
       b.setAttribute('aria-pressed', String(b.dataset.who === provider));
       const n = b.querySelector('.xp__n');
-      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn : per[b.dataset.who];
+      if (n) n.textContent = b.dataset.who === 'all' ? per.surfshark + per.windscribe + per.nordvpn + per.firefox : per[b.dataset.who];
     }
     $('xpEmpty').hidden = shown > 0 || !loaded;
     $('xpCount').textContent = `${chosen.size} / ${max}`;
@@ -3519,6 +3524,10 @@ function paintPrefs(info) {
   state.serverCount = info.serverCount || 0;
   if (info.reachPerProvider) state.reachPer = info.reachPerProvider;
   paintReachPer();
+  if (info.nordPerCity !== undefined) state.nordPer = info.nordPerCity;
+  if (info.quickAt) state.quickAt = info.quickAt;
+  paintQuick();
+  paintNordPer();
   paintAbout(info);
   paintSafety(info);
   paintPrivacy(info.privacy);
@@ -4443,8 +4452,11 @@ async function bootSteps() {
   // on screen for that moment, Connect button and all.
   const welcome = !info.hasCredentials;
   if (welcome) openWelcome();
-  if (!info.introSeen) await runIntro();
+  const fresh = !info.introSeen;
+  if (fresh) await runIntro();
   ready();
+  showUpdateResult();
+  showWhatsNew(fresh);
 
   if (!info.hasCredentials) {
     setStatus('NOT SET UP', 'fail', 'No sign-in details yet', '');
@@ -4754,10 +4766,16 @@ window.onUpdateProgress = (p) => {
     return;
   }
   b.disabled = true;
-  $('barUpdateText').textContent = p.phase === 'restarting' ? 'Restarting…'
+  const said = p.phase === 'restarting' ? 'Restarting…'
     : p.total ? `Downloading ${Math.floor((100 * p.done) / p.total)}%` : 'Downloading…';
+  $('barUpdateText').textContent = said;
+  // About's own line, when that is where the button was pressed.
+  if ($('updateSay')) $('updateSay').textContent = said.toLowerCase();
 };
-$('barUpdate').addEventListener('click', async () => {
+/* Both buttons - the title bar's and About's - do the same thing: replace this
+   copy with the newer one and start it, with no zip to find and unpack. Only a
+   copy that cannot (one run from source) is sent to the release page. */
+async function runUpdate() {
   const b = $('barUpdate');
   b.disabled = true;
   b.classList.remove('is-bad');
@@ -4768,10 +4786,70 @@ $('barUpdate').addEventListener('click', async () => {
     b.classList.add('is-bad');
     $('barUpdateText').textContent = 'Update failed';
     b.title = (r && r.error) || 'Nothing happened.';
-  } else if (!barUpdate.canInstall) {
-    paintUpdate(barUpdate);
+    return r;
   }
-});
+  if (!barUpdate.canInstall) paintUpdate(barUpdate);
+  return r;
+}
+$('barUpdate').addEventListener('click', runUpdate);
+
+/* The window shown once after an update: what changed, from whatsnew.json.
+   The copy records that it has been shown as it hands it over, so closing it
+   any way at all - the button, Escape, the window - does not bring it back. A
+   first run is only recorded; there is nothing for it to catch up on. */
+async function showWhatsNew(fresh) {
+  let got = null;
+  try { got = await window.pywebview.api.whatsNew(fresh); } catch (e) { return; }
+  const entries = (got && got.entries) || [];
+  if (!entries.length) return;
+  const body = $('newsBody');
+  body.replaceChildren();
+  for (const e of entries) {
+    const rel = document.createElement('section');
+    rel.className = 'news__rel';
+    if (entries.length > 1) {
+      const head = document.createElement('p');
+      head.className = 'news__ver';
+      head.textContent = e.version;
+      if (e.date) {
+        const when = document.createElement('span');
+        when.className = 'news__date';
+        when.textContent = e.date;
+        head.appendChild(when);
+      }
+      rel.appendChild(head);
+    }
+    const list = document.createElement('ul');
+    list.className = 'news__list';
+    for (const item of e.items) {
+      const li = document.createElement('li');
+      li.textContent = item;
+      list.appendChild(li);
+    }
+    rel.appendChild(list);
+    body.appendChild(rel);
+  }
+  $('newsTitle').textContent = `Relay ${entries[0].version}`;
+  $('newsDlg').showModal();
+}
+$('newsClose').addEventListener('click', () => shut($('newsDlg')));
+$('newsOk').addEventListener('click', () => shut($('newsDlg')));
+
+/* How the update that started this copy went. The swap runs after the old
+   copy exits and opens the new one - or, when Windows would not let a file be
+   replaced, the old one again. Said once, in the title bar, with the reason. */
+async function showUpdateResult() {
+  let got = null;
+  try { got = await window.pywebview.api.updateResult(); } catch (e) { return; }
+  const r = got && got.result;
+  if (!r || r.ok) return;
+  const b = $('barUpdate');
+  b.hidden = false;
+  b.disabled = false;
+  b.classList.add('is-bad');
+  $('barUpdateText').textContent = 'Update failed';
+  b.title = r.why || 'The update did not finish.';
+}
 
 /* About: whether GitHub has a newer copy. Asked only when pressed. */
 let updateUrl = '';
@@ -4792,6 +4870,10 @@ $('updateCheck').addEventListener('click', async () => {
     $('updateTitle').textContent = `Version ${r.latest || r.tag} is out`;
     $('updateSay').textContent = `this copy is ${r.current || 'older'}`;
     $('updateTag').textContent = r.tag || '';
+    // The real update where this copy can do it; the page only where it
+    // cannot (run from source).
+    barUpdate.canInstall = !!r.canInstall;
+    $('updateOpenText').textContent = r.canInstall ? 'Update now' : 'Open the release page';
     $('updateOpen').hidden = false;
   } else {
     $('updateTitle').textContent = 'Check for a newer version';
@@ -4800,6 +4882,15 @@ $('updateCheck').addEventListener('click', async () => {
   }
 });
 $('updateOpen').addEventListener('click', async () => {
+  if (barUpdate.canInstall) {
+    $('updateOpen').disabled = true;
+    const r = await runUpdate();
+    if (!r || !r.ok) {
+      $('updateOpen').disabled = false;
+      $('updateSay').textContent = (r && r.error) || 'The update did not start.';
+    }
+    return;
+  }
   const r = await window.pywebview.api.openReleases(updateUrl);
   if (r && !r.ok) $('updateSay').textContent = r.error;
 });
@@ -5106,7 +5197,7 @@ $('pinPort').addEventListener('keydown', (e) => {
 async function commitPinMax() {
   const n = parseInt($('pinMax').value, 10);
   paintPinPlan(await window.pywebview.api.setPinRoute(
-    null, null, Number.isFinite(n) ? n : 4));
+    null, null, Number.isFinite(n) ? n : 12));
 }
 
 $('pinMax').addEventListener('change', commitPinMax);
@@ -6012,7 +6103,7 @@ const acct = {
 function acctBusy(on) {
   for (const id of ['acctSave', 'acctCancel', 'acctUser',
                     'acctPass', 'acctTwo', 'acctLabel', 'wsRefresh',
-                    'useSurfsharkDo', 'useWindscribeDo', 'useNordvpnDo']) {
+                    'useSurfsharkDo', 'useWindscribeDo', 'useNordvpnDo', 'useFirefoxDo']) {
     const el = $(id);
     if (el) el.disabled = on;
   }
@@ -6062,6 +6153,7 @@ function acctPaint() {
       row.username && row.username !== row.label ? row.username : null,
       row.provider === 'windscribe' && row.signedIn && !row.usage ? 'signed in' : null,
       row.provider === 'nordvpn' && row.signedIn ? 'signed in' : null,
+      row.provider === 'firefox' && row.signedIn ? 'signed in' : null,
       row.hasPassword ? 'password remembered' : null,
     ].filter(Boolean).join(' · ') || 'not set up';
     who.append(name, sub);
@@ -6176,6 +6268,7 @@ function paintAcctHero() {
   const keys = PROVIDER_KEYS;
   const ready = keys.filter((k) => (per[k] || {}).usable).length;
   $('acctReadyN').textContent = String(ready);
+  $('acctOfN').textContent = String(keys.length);
   $('acctReadyN').closest('.accthero').dataset.ready = ready ? '1' : '0';
   const say = $('acctHeroSay');
   // The (i) button lives inside the title, so only the words are replaced.
@@ -6290,6 +6383,13 @@ const ACCT_HERO = {
     say: 'Sign in on NordVPN’s own page, in a window that opens next. Your password never passes through Relay.',
     user: 'Link from NordVPN', hint: 'nordvpn://login?…exchange_token=…', go: 'Sign in with NordVPN',
   },
+  // Mozilla's own page, in a window: the email, password, captcha and any
+  // code are typed there, and only a sign-in token comes back.
+  firefox: {
+    mark: '#i-ff',
+    say: 'Sign in on Mozilla’s own page, in a window that opens next. Your password never passes through Relay. Free accounts get 50 GB a month, on web ports.',
+    user: '', hint: '', go: 'Sign in with Firefox',
+  },
 };
 
 function acctSetProvider(which) {
@@ -6313,9 +6413,11 @@ function acctSetProvider(which) {
   // NordVPN takes its login on its own page. The link field comes back only
   // when the window could not be opened and the browser was used instead.
   nv.paste = false;
-  $('acctUserWrap').hidden = which === 'nordvpn';
-  $('acctPassWrap').hidden = which === 'nordvpn';
-  $('acctSafeTo').closest('.addacct__safe').hidden = which === 'nordvpn';
+  // Firefox's has no link to fall back to, so its fields never come back.
+  const onTheirPage = which === 'nordvpn' || which === 'firefox';
+  $('acctUserWrap').hidden = onTheirPage;
+  $('acctPassWrap').hidden = onTheirPage;
+  $('acctSafeTo').closest('.addacct__safe').hidden = onTheirPage;
   said($('acctNewSaid'), '');
 }
 
@@ -6363,6 +6465,39 @@ async function nvSignIn() {
   await nvDone(r);
 }
 
+/* -- Firefox VPN --------------------------------------------------------- */
+
+/* The same shape as Nord's, without the paste fallback: there is nothing to
+   paste, so a window that cannot open is an error to read. */
+async function ffSignIn() {
+  const label = $('acctLabel').value.trim();
+  busy($('acctSave'), true);
+  acctBusy(true);
+  said($('acctNewSaid'), 'Sign in in the Firefox window. This waits for it.', 'work');
+  let r;
+  try {
+    r = await window.pywebview.api.firefoxSignIn(label);
+  } catch (e) {
+    r = { ok: false, error: `${e?.message || e}` };
+  }
+  acctBusy(false);
+  busy($('acctSave'), false);
+  await ffDone(r);
+}
+
+async function ffDone(r) {
+  if (!r || !r.ok) {
+    said($('acctNewSaid'), (r && r.error) || 'The sign-in did not finish.',
+      r && r.cancelled ? '' : 'bad');
+    return;
+  }
+  acctShowForm(false);
+  said($('acctSaid'), r.spare ? `Added as a spare: ${r.label}.` : `Signed in and in use: ${r.label}.`, 'good');
+  await acctRefresh();
+  await refreshPrefs();
+  prepareServers('firefox');
+}
+
 async function nvDone(r) {
   if (!r || !r.ok) {
     said($('acctNewSaid'), (r && r.error) || 'The sign-in did not finish.',
@@ -6383,6 +6518,10 @@ $('acctDlgClose').addEventListener('click', () => acctShowForm(false));
 $('acctSave').addEventListener('click', async () => {
   if (acct.provider === 'nordvpn') {
     await nvSignIn();
+    return;
+  }
+  if (acct.provider === 'firefox') {
+    await ffSignIn();
     return;
   }
   // Waiting for a two-factor code: the password has already been sent and
@@ -6554,6 +6693,77 @@ async function fetchSurfshark(btn) {
   await refreshPrefs();
 }
 
+/* How many of each city's NordVPN servers Get servers keeps. Nord lists about
+   five thousand; the app used to keep three a city because timing signed in
+   to every one. It no longer does (a TLS handshake each), so the number is
+   the person's: any count, or every one. Saved on change; the folder follows
+   at the next Update servers, so a stepper pressed ten times is not ten
+   downloads. */
+const NORD_PER_MAX = 500;
+
+function paintNordPer() {
+  const num = $('nordPerNum');
+  if (!num) return;
+  const now = state.nordPer === undefined ? 10 : state.nordPer;
+  const all = now === 0;
+  if (document.activeElement !== num) num.value = all ? '' : String(now);
+  num.placeholder = all ? 'all' : '';
+  num.disabled = all;
+  $('nordPerUp').disabled = all;
+  $('nordPerDown').disabled = all;
+  $('nordPerAll').setAttribute('aria-checked', String(all));
+  $('nordPerSay').textContent = all
+    ? 'every server NordVPN lists in each city'
+    : `the ${now} least loaded in each city`;
+}
+
+async function saveNordPer(want) {
+  if (want === state.nordPer) { paintNordPer(); return; }
+  let r = null;
+  try {
+    r = await window.pywebview.api.setNordPerCity(want);
+  } catch (err) {
+    r = null;
+  }
+  if (!r || !r.ok) {
+    paintNordPer();
+    said($('provSaid'), 'That could not be saved.', 'bad');
+    return;
+  }
+  state.nordPer = r.nordPerCity;
+  paintNordPer();
+  const got = $('useNordvpnGet');
+  const have = got && got.dataset.step === 'update';
+  said($('provSaid'), `Saved: ${state.nordPer === 0 ? 'every server' : `${state.nordPer} per city`}.`
+    + (have ? ' Press Update servers to apply it.' : ''), 'good');
+}
+
+function commitNordPer() {
+  const n = parseInt($('nordPerNum').value, 10);
+  saveNordPer(Number.isFinite(n) && n > 0 ? Math.min(NORD_PER_MAX, n) : (state.nordPer || 10));
+}
+
+function stepNordPer(by) {
+  const now = parseInt($('nordPerNum').value, 10);
+  const from = Number.isFinite(now) ? now : (state.nordPer || 10);
+  const next = Math.min(NORD_PER_MAX, Math.max(1, from + by));
+  $('nordPerNum').value = String(next);
+  saveNordPer(next);
+}
+
+$('nordPerNum').addEventListener('change', commitNordPer);
+$('nordPerNum').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('nordPerNum').blur(); }
+});
+$('nordPerUp').addEventListener('click', () => stepNordPer(1));
+$('nordPerDown').addEventListener('click', () => stepNordPer(-1));
+$('nordPerAll').addEventListener('click', () => {
+  const all = $('nordPerAll').getAttribute('aria-checked') === 'true';
+  // Off again: back to the number it was, or ten.
+  saveNordPer(all ? (Number(state.nordPerWas) || 10) : 0);
+  if (!all && state.nordPer) state.nordPerWas = state.nordPer;
+});
+
 async function fetchNordvpn(btn) {
   busy(btn, true);
   acctBusy(true);
@@ -6565,7 +6775,25 @@ async function fetchNordvpn(btn) {
   // Written pinned: NordVPN's list carries the addresses, so there is no
   // second step after this one.
   said($('provSaid'), `${r.total} servers in ${r.cities} cities, ready to use`
-    + (r.removed ? `; ${r.removed} that NordVPN no longer lists were taken away` : '')
+    + (r.removed ? `; ${r.removed} that are not in this list were taken away` : '')
+    + '.', 'good');
+  await refreshPrefs();
+}
+
+async function fetchFirefox(btn) {
+  busy(btn, true);
+  acctBusy(true);
+  said($('provSaid'), 'Asking Mozilla…', 'work');
+  const r = await window.pywebview.api.firefoxServers();
+  acctBusy(false);
+  busy(btn, false);
+  if (!r.ok) { said($('provSaid'), r.error, 'bad'); return; }
+  // Written pinned, like Nord's: each name has one address, so there is no
+  // second step. One server a country, and only the countries a free
+  // account may use.
+  said($('provSaid'), `${r.total} servers in ${r.countries} countries, ready to use`
+    + (r.removed ? `; ${r.removed} that Mozilla no longer lists were taken away` : '')
+    + (r.unresolved ? `; ${r.unresolved} whose name did not resolve here were left out` : '')
     + '.', 'good');
   await refreshPrefs();
 }
@@ -6638,7 +6866,8 @@ async function provDo(key, step, btn) {
   }
   if (step === 'fetch' || step === 'update') {
     await (key === 'windscribe' ? fetchWindscribe(btn)
-      : key === 'nordvpn' ? fetchNordvpn(btn) : fetchSurfshark(btn));
+      : key === 'nordvpn' ? fetchNordvpn(btn)
+        : key === 'firefox' ? fetchFirefox(btn) : fetchSurfshark(btn));
     return;
   }
   // Pinned from here, with the way it looks names up taken from Settings ›
@@ -6842,6 +7071,7 @@ function showSettingsMenu() {
 /* One level up. A screen reached from inside another goes back to that one
    rather than to the menu: Other devices is opened from Connection. */
 const SCREEN_PARENT = { surfshark: 'accounts', windscribe: 'accounts', nordvpn: 'accounts',
+  firefox: 'accounts',
   addprov: 'accounts', apps: 'routing', sites: 'routing', iran: 'routing' };
 function paintAddProv() {
   for (const key of PROVIDER_KEYS) {
@@ -6896,7 +7126,8 @@ for (const dlg of document.querySelectorAll('dialog.sheet')) {
    them together would mean the only way to stop using a provider was to sign
    out of it - which throws away the session that took a captcha to get. */
 
-const PROVIDER_NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordvpn: 'NordVPN' };
+const PROVIDER_NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordvpn: 'NordVPN',
+  firefox: 'Firefox VPN' };
 
 /* The mark that stands for each provider wherever one has to be named in the
    space of a character. An initial was doing this job, and an initial is a
@@ -6904,7 +7135,7 @@ const PROVIDER_NAMES = { surfshark: 'Surfshark', windscribe: 'Windscribe', nordv
    name read as a column of letters, not as two companies. The marks are the
    ones already in the sprite, monochrome, so they take the colour the tag is
    already given for how that provider is doing there. */
-const PROVIDER_MARK = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv' };
+const PROVIDER_MARK = { surfshark: '#i-ss', windscribe: '#i-ws', nordvpn: '#i-nv', firefox: '#i-ff' };
 
 function providerMark(key, className) {
   const href = PROVIDER_MARK[key];
@@ -6984,7 +7215,7 @@ function paintUse(info) {
         ? state.pinDone.text
         // NordVPN's list carries each server's address, so its servers are
         // written already pinned: the row stays, with nothing left for it.
-        : key === 'nordvpn' ? (has.servers ? `all ${has.servers} came pinned`
+        : (key === 'nordvpn' || key === 'firefox') ? (has.servers ? `all ${has.servers} came pinned`
           : 'they arrive pinned with Get servers')
         : has.waiting ? `${has.waiting} waiting to be pinned`
           : has.servers ? `${has.servers} pinned, none waiting` : 'nothing to pin yet';
@@ -7140,19 +7371,85 @@ async function startReach(code) {
   said($('reachSaid'), `Asking ${r.total} in ${nameOf(code)}…`);
 }
 
-/* How many exits of one provider a test asks at once. Every ask is a login
-   with that provider's account; a whole-list test that asked dozens at once
-   is what got accounts locked, so the list is no longer timed as a whole,
-   and a country's test asks this many of one provider at a time. */
+/* Testing servers, at the top of Settings > Accounts: every server in the
+   list, a handshake each, no account asked - so it can be pressed as often as it is wanted. Only while
+   disconnected: through a connection every exit would be timed from the
+   connection's far end. */
+function quickAgo(at) {
+  const mins = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
+  return mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago`
+    : mins < 60 * 24 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`;
+}
+
+function paintQuick() {
+  const run = $('quickRun');
+  if (!run) return;
+  const on = state.testing === 'quick';
+  run.dataset.busy = on ? '1' : '0';
+  run.disabled = !!state.testing && !on;
+  $('quickRunName').textContent = on ? `Testing ${state.quickShort || '…'}`
+    : state.quickResult || 'Testing servers';
+  run.style.setProperty('--p', String(on || state.quickResult ? state.quickP || 0 : 0));
+  run.title = on ? 'Press to stop'
+    : state.quickAt ? `Last run ${quickAgo(state.quickAt)}. The list is ordered by it.`
+      : 'Never run. Run it once before using the bolt.';
+}
+
+/* The end of a run, on the pill: a tick and what it found, for a moment,
+   and then it is a button again. A stopped or failed run just goes back. */
+function finishQuick(done, text) {
+  const run = $('quickRun');
+  clearTimeout(state.quickTick);
+  state.quickResult = '';
+  run.dataset.phase = '';
+  if (!done) { paintQuick(); return; }
+  state.quickResult = text;
+  state.quickP = 1;
+  run.dataset.phase = 'done';
+  paintQuick();
+  state.quickTick = setTimeout(() => {
+    run.dataset.phase = '';
+    state.quickTick = setTimeout(() => {
+      state.quickResult = ''; state.quickP = 0;
+      run.dataset.reset = '1'; paintQuick();
+      requestAnimationFrame(() => requestAnimationFrame(() => { run.dataset.reset = '0'; }));
+    }, 450);
+  }, 2400);
+}
+
+$('quickRun').addEventListener('click', async () => {
+  if (state.testing === 'quick') {
+    await window.pywebview.api.cancelReach();
+    return;
+  }
+  if (state.testing) return;
+  said($('reachSaid'), '');
+  const r = await window.pywebview.api.quickTest();
+  if (!r || !r.ok) { said($('reachSaid'), (r && r.error) || 'Could not start.', 'bad'); return; }
+  state.testing = 'quick';
+  state.quickShort = '…';
+  state.quickP = 0;
+  state.quickAgain = 0;
+  clearTimeout(state.quickTick);
+  state.quickResult = '';
+  $('quickRun').dataset.phase = '';
+  said($('reachSaid'), `Pinging ${r.total.toLocaleString()} servers…`);
+  paintTesting();
+  paintQuick();
+});
+
+/* How many exits of one provider a test asks at once. A test is a TLS
+   handshake and signs in to nothing, so this protects the line, not the
+   account: a country's test asks this many of one provider at a time. */
 function paintReachPer() {
-  if (document.activeElement !== $('reachPer')) $('reachPer').value = String(state.reachPer || 4);
+  if (document.activeElement !== $('reachPer')) $('reachPer').value = String(state.reachPer || 12);
 }
 
 async function commitReachPer() {
   const n = parseInt($('reachPer').value, 10);
   let r = null;
   try {
-    r = await window.pywebview.api.setReachPerProvider(Number.isFinite(n) ? n : 4);
+    r = await window.pywebview.api.setReachPerProvider(Number.isFinite(n) ? n : 12);
   } catch (err) {
     r = null;
   }
@@ -7169,7 +7466,7 @@ async function commitReachPer() {
 
 function stepReachPer(by) {
   const now = parseInt($('reachPer').value, 10);
-  const from = Number.isFinite(now) ? now : (state.reachPer || 4);
+  const from = Number.isFinite(now) ? now : (state.reachPer || 12);
   $('reachPer').value = String(Math.min(24, Math.max(1, from + by)));
   commitReachPer();
 }
@@ -7266,16 +7563,34 @@ window.onReach = (p) => {
   // still the only honest thing to show: a bar would have to guess at how
   // long the ones still in flight are going to take, and the slow ones are
   // exactly the ones that are about to time out.
-  const what = p.phase === 'pinging' ? 'timed' : 'checked';
+  const n = (x) => Number(x || 0).toLocaleString();
   // The second look at the ones that did not answer. Said, because it is
   // seconds of a run that otherwise looks finished, and because an exit that
   // was drawn as blocked a moment ago is about to turn back - which reads as
   // the app changing its mind unless it says it is asking again.
-  said($('reachSaid'), p.again
-    ? `Asking ${p.again} that did not answer once more…`
-    : `${p.done} of ${p.total} ${what}…`);
+  // Each stage says what it is, because a run of two thousand has three of
+  // them and a count that goes back to the start reads as being stuck.
+  const stage = p.again ? `Asking ${n(p.again)} that did not answer once more…`
+    : p.phase === 'pinging' ? `Pinging ${n(p.done)} of ${n(p.total)}…`
+    : p.phase === 'checking' ? `Checking ${n(p.done)} of ${n(p.total)}…`
+    : p.login ? `Signing in ${n(p.done)} of ${n(p.total)}…`
+    : `Handshake ${n(p.done)} of ${n(p.total)}…`;
+  said($('reachSaid'), stage);
   $('reachBar').style.setProperty('--at', `${(p.done / (p.total || 1)) * 100}%`);
   if (p.file && p.result) patchRow(p.file, p.result);
+  if (state.testing === 'quick') {
+    state.quickShort = p.again ? `${n(p.again)} left` : `${n(p.done)}/${n(p.total)}`;
+    // The needle: the three stages weighed by what they cost on a real line
+    // (about 35% pinging, 10% the second look, 55% handshakes), and never
+    // backwards - each stage counts from nothing.
+    const part = p.total ? p.done / p.total : 0;
+    const at = p.again ? 0.35 + 0.10 * (1 - Math.min(1, p.again / Math.max(1, state.quickAgain || p.again)))
+      : p.phase === 'pinging' ? 0.35 * part
+      : 0.45 + 0.55 * part;
+    if (p.again && !state.quickAgain) state.quickAgain = p.again;
+    state.quickP = Math.max(state.quickP || 0, Math.min(1, at));
+    paintQuick();
+  }
 };
 
 window.onReachDone = (r) => {
@@ -7290,8 +7605,12 @@ window.onReachDone = (r) => {
     };
   }
   if (quick && r.quickAt) state.quickAt = r.quickAt;
+  // A tick over nothing alive would say the opposite of what it found.
+  if (quick) finishQuick(!!r.ok && !r.cancelled && Number(r.answered || 0) > 0,
+    `${Number(r.answered || 0).toLocaleString()} alive`);
   state.testing = null;
   paintTesting();
+  paintQuick();
   $('reachBar').style.setProperty('--at', '0%');
   if (!r.ok) { said($('reachSaid'), r.error || 'Could not test.', 'bad'); return; }
   state.countries = r.countries || state.countries;
@@ -7335,7 +7654,7 @@ window.onReachDone = (r) => {
           ? `${answered} of ${r.tested} answered${where}. `
             + `${refused} turned these credentials away.`
           : quick
-            ? `${answered} of ${r.tested} countries answered.`
+            ? `${answered} of ${r.tested} servers alive. The bolt on a country gives the real ping.`
             : `${answered} of ${r.tested} answered${where}.`,
     answered ? 'good' : 'bad');
   // The list is rebuilt rather than patched: every row's order can change,
@@ -8412,17 +8731,20 @@ async function prepareServers(provider) {
   const got = await (provider === 'windscribe'
     ? window.pywebview.api.windscribeServers()
     : provider === 'nordvpn' ? window.pywebview.api.nordvpnServers()
-      : window.pywebview.api.surfsharkServers());
+      : provider === 'firefox' ? window.pywebview.api.firefoxServers()
+        : window.pywebview.api.surfsharkServers());
   if (!got || !got.ok) { setupFail(got && got.error); return false; }
   setupAt('servers', 'done');
 
-  // NordVPN's arrive pinned - its list carries the addresses - so the
-  // pinning step is already done.
-  if (provider === 'nordvpn') {
+  // NordVPN's and Firefox's arrive pinned - the list carries the addresses -
+  // so the pinning step is already done.
+  if (provider === 'nordvpn' || provider === 'firefox') {
     setupAt('pinning', 'done');
     await refreshPrefs();
     $('setupTitle').textContent = 'Ready';
-    $('setupDetail').textContent = `${got.total} servers in ${got.cities} cities`;
+    $('setupDetail').textContent = provider === 'firefox'
+      ? `${got.total} servers in ${got.countries} countries`
+      : `${got.total} servers in ${got.cities} cities`;
     $('setupBar').style.width = '100%';
     dlg.querySelector('.logo-mark').classList.remove('logo-mark--spin');
     if (state.mode === 'off') {

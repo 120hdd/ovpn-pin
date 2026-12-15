@@ -225,6 +225,18 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
     }
     val showWelcome = gate != Gate.READY
 
+    // What changed, once, after an update. A first run (no intro seen when
+    // this window first opened) only records the version.
+    val freshInstall = remember { !introSeen }
+    var news by remember { mutableStateOf<List<com.erelay.relay.data.WhatsNew.Entry>>(emptyList()) }
+    var newsAsked by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(gate) {
+        if (gate == Gate.READY && !newsAsked) {
+            newsAsked = true
+            news = core.whatsNew(freshInstall)
+        }
+    }
+
     val (hint, hintBad) = said ?: hintOf(conn, way, seen, seenFailed, loaded, serverCount,
         countries.size, hasCredentials, picked, names, closedMinutes)
     // Every line the home screen says goes to the bell, as on the desktop.
@@ -257,6 +269,7 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
             )
             Gate.READY -> Unit
         }
+        WhatsNewDialog(news) { news = emptyList() }
         if (gate == Gate.READY) Home(
             HomeState(
                 conn = conn, realIp = realIp, realIpAsked = realIpAsked, seen = seen,
@@ -383,6 +396,8 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
         NordLoginWindow(
             open = nordSheet,
             begin = { core.beginNord() },
+            lend = { core.lendPageProxy() },
+            giveBack = { core.returnPageProxy() },
             exchangeFrom = { core.nordExchange(it) },
             finish = { login, token -> core.finishNord(login, token) },
             onClose = { nordSheet = false },

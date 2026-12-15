@@ -121,10 +121,43 @@ with tempfile.TemporaryDirectory() as work:
     except RuntimeError as e:
         check('a path outside the folder is refused', 'outside' in str(e), True)
 updates._download = real
-s = updates.swap_script('C:/Users/a b/new', "C:/Relay's", 4242, 'C:/l.log')
+s = updates.swap_script('C:/Users/a b/new', "C:/Relay's", 4242, 'C:/l.log', '0.4.0')
 check('waits for this copy to exit', 'Wait-Process -Id 4242' in s, True)
 check('quotes a path with an apostrophe', "'C:/Relay''s'" in s, True)
 check('starts the new copy', "Join-Path $app 'Relay.exe'" in s, True)
+check('waits for what this copy started, then ends it', 'function Held' in s and 'Stop-Process' in s, True)
+check('only what runs from the app folder', "TrimEnd('\\')" in s and 'StartsWith($root' in s, True)
+check('a copy status of 8 or more is a failure', '$a -ge 8 -or $b -ge 8' in s, True)
+check('both robocopy statuses are read right after the call',
+      s.index('$a = $LASTEXITCODE') < s.index('& robocopy $new $app') < s.index('$b = $LASTEXITCODE'), True)
+check('says how it went, with the version', "$version = '0.4.0'" in s and 'Say $true' in s and 'Say $false' in s, True)
+check('result goes beside the log', "update-result.json'" in s, True)
+check('still starts a copy when the update failed',
+      s.index('Say $false') < s.index('Start-Process -FilePath'), True)
+
+# The note the swap leaves is read once, and only ever as plain facts.
+with tempfile.TemporaryDirectory() as w:
+    check('no note, no result', updates.read_result(w), None)
+    path = os.path.join(w, updates.RESULT_NAME)
+    with open(path, 'w', encoding='utf-8-sig') as f:
+        f.write('{"ok":false,"version":"0.4.0","why":"locked"}')
+    got = updates.read_result(w)
+    check('a failure comes back with its reason', got,
+          {'ok': False, 'version': '0.4.0', 'why': 'locked'})
+    check('and is only said once', updates.read_result(w), None)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('[1, 2]')
+    check('something that is not a note is nothing', updates.read_result(w), None)
+
+# The project has had two names; its pages are ours under either, and
+# nothing else is.
+check('the page under its new name', updates.is_ours('https://github.com/120hdd/ovpn-pin/releases/tag/x'), True)
+check('the page under its old name', updates.is_ours('https://github.com/ERelay/ovpn-pin/releases'), True)
+check('another repository is not',
+      updates.is_ours('https://github.com/120hdd/ovpn-pin-evil/releases'), False)
+check('nor another host', updates.is_ours('https://evil.example/https://github.com/120hdd/ovpn-pin'), False)
+check('releases are asked for by the repository number',
+      'repositories/1338867525/releases' in updates.RELEASES, True)
 
 print()
 print(', '.join(failed) + ' failed' if failed else 'all pass')

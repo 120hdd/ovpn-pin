@@ -406,6 +406,27 @@ def _shut_dropped(p):
     p.do("document.getElementById('dropDlg').close()")
 
 
+def _whats_new(p):
+    """The window shown once after an update, with two releases in it - the
+    longer of the two cases a copy that skipped a version reads."""
+    p.do("""(() => {
+      window.pywebview.api.__real_whatsNew = window.pywebview.api.whatsNew;
+      window.pywebview.api.whatsNew = async () => ({ ok: true, version: '0.4.0', entries: [
+        { version: '0.4.0', date: '2026-12-16', items: [
+          'Timing the servers no longer signs in to anything. It opens a secure connection to each one and measures it, so it cannot count against an account.',
+          'NordVPN: pick how many servers per city to keep - 3, 10 or all of them.',
+          'Updating from About now updates in place and restarts Relay.'] },
+        { version: '0.3.62', date: '2026-12-12', items: [
+          'NordVPN sign-in page goes through Relay.'] }] });
+      showWhatsNew(false);
+    })()""", 1.0)
+
+
+def _shut_whats_new(p):
+    p.do("""(() => { document.getElementById('newsDlg').close();
+      window.pywebview.api.whatsNew = window.pywebview.api.__real_whatsNew; })()""")
+
+
 def _captcha_2fa(p):
     """Windscribe's puzzle for an account with two-factor on: the code
     field above the picture, the piece over the gap.
@@ -476,6 +497,35 @@ def _accounts_plan(p):
     })()""", 0.8)
 
 
+def _testing_running(p):
+    """Testing servers part way through, on the pill in the country list."""
+    _picker(p)
+    p.do("state.testing = 'quick'; state.quickShort = '1,204/2,141'; state.quickP = 0.7; paintQuick();"
+         "said(document.getElementById('reachSaid'), 'Handshake 1,204 of 2,141…');", 0.9)
+
+
+def _testing_done(p):
+    """The end of the run: a tick and what it found, for a moment."""
+    _picker(p)
+    p.do("state.quickAt = Date.now() / 1000; finishQuick(true, '1,529 alive');", 1.0)
+
+
+def _testing_tip(p):
+    """The note on the pill. The real one shows after the pointer rests on
+    it; a scene has no pointer, so it is shown the way the stylesheet would."""
+    _picker(p)
+    p.do("const t = document.getElementById('quickTip');"
+         "t.style.opacity = '1'; t.style.transform = 'none';", 0.5)
+
+
+def _shut_testing(p):
+    p.do("clearTimeout(state.quickTick); state.testing = null; state.quickResult = '';"
+         "const t = document.getElementById('quickTip'); t.style.opacity = ''; t.style.transform = '';"
+         "document.getElementById('quickRun').dataset.phase = '';"
+         "said(document.getElementById('reachSaid'), ''); paintQuick();"
+         "document.getElementById('picker').close()", 0.4)
+
+
 def _shut_accounts_plan(p):
     p.do("acctRefresh(); showScreen(null);"
          "document.getElementById('prefs').close()", 0.4)
@@ -499,8 +549,25 @@ def _accounts_nordvpn(p):
     })()""", 0.8)
 
 
+def _accounts_firefox(p):
+    """Firefox VPN's own page with an account on it. Its servers arrive pinned
+    like NordVPN's, and there is no per-city choice: Mozilla lists one a
+    country. A stubbed row, as Nord's - a real one costs a sign-in."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("""(() => {
+      acct.rows = [
+        {id: 'f1', provider: 'firefox', providerName: 'Firefox VPN',
+         label: 'someone@example.com', username: 'someone@example.com',
+         active: true, hasPassword: false, signedIn: true, health: null},
+      ];
+      acctPaint();
+      showScreen('firefox');
+    })()""", 0.8)
+
+
 def _add_picker(p):
-    """Add account: one row per provider, three of them now."""
+    """Add account: one row per provider, four of them now."""
     p.click('#settings', 1.0)
     p.click('.menu__row[data-goto="accounts"]', 0.6)
     p.do("showScreen('addprov')", 0.6)
@@ -513,6 +580,15 @@ def _add_nordvpn(p):
     p.click('#settings', 1.0)
     p.click('.menu__row[data-goto="accounts"]', 0.6)
     p.do("acctSetProvider('nordvpn'); acctShowForm(true)", 0.8)
+
+
+def _add_firefox(p):
+    """The add sheet for Firefox VPN: no fields of ours, the login is
+    Mozilla's own page. Opened in its own call: showModal and a read in one
+    would deadlock."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("acctSetProvider('firefox'); acctShowForm(true)", 0.8)
 
 
 def _shut_add_nordvpn(p):
@@ -618,6 +694,9 @@ SCENES = [
      lambda p: (_shut_prefs(p), p.do("applyTheme('midnight'); window.pywebview.api.setTheme('midnight')", 0.4))),
     ('intro', lambda p: p.do("runIntro()", 2.6),
      lambda p: p.do("document.getElementById('introDlg').close()")),
+    ('intro-test', lambda p: (p.do("runIntro()", 1.6),
+                              [p.click('#introNext', 0.5) for _ in range(3)]),
+     lambda p: p.do("document.getElementById('introDlg').close()")),
     ('welcome', *_first('welcomeDlg')),
     ('setup', *_first('setupDlg')),
     ('setup-failed', _setup_failed, _setup_unfail),
@@ -630,11 +709,17 @@ SCENES = [
      lambda p: p.do('proxyAskGone()')),
     ('source', _source, _shut_source),
     ('dropped', _dropped, _shut_dropped),
+    ('whats-new', _whats_new, _shut_whats_new),
     ('captcha-2fa', _captcha_2fa, _shut_captcha_2fa),
     ('accounts-plan', _accounts_plan, _shut_accounts_plan),
+    ('testing-running', _testing_running, _shut_testing),
+    ('testing-done', _testing_done, _shut_testing),
+    ('testing-tip', _testing_tip, _shut_testing),
     ('accounts-nordvpn', _accounts_nordvpn, _shut_accounts_plan),
     ('add-picker', _add_picker, _shut_accounts_plan),
     ('add-nordvpn', _add_nordvpn, _shut_add_nordvpn),
+    ('accounts-firefox', _accounts_firefox, _shut_accounts_plan),
+    ('add-firefox', _add_firefox, _shut_add_nordvpn),
     # The last thing in Settings, so below the fold: scrolled to, then
     # shown asking, as it does when a connection is up.
     ('prefs-reset', lambda p: (_prefs(p), p.do(

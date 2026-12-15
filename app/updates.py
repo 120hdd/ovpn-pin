@@ -19,9 +19,24 @@ import json
 import re
 import urllib.request
 
-REPO = 'https://github.com/ERelay/ovpn-pin'
-RELEASES = 'https://api.github.com/repos/ERelay/ovpn-pin/releases?per_page=30'
+REPO = 'https://github.com/120hdd/ovpn-pin'
+# By the repository's number rather than its name. The project has been
+# renamed and moved between owners (ERelay/ovpn-pin answers 301 to where it
+# is now), and a copy that asks by name stops hearing of new versions the day
+# the old name is taken by somebody else. The number does not change.
+RELEASES = 'https://api.github.com/repositories/1338867525/releases?per_page=30'
 PAGE = REPO + '/releases'
+# Every address this project's pages have had. openReleases opens only one
+# of these: the address comes back from a web page, and a page is not trusted
+# to name what this machine opens.
+REPOS = ('https://github.com/120hdd/ovpn-pin', 'https://github.com/ERelay/ovpn-pin')
+
+
+def is_ours(url):
+    """Whether this address is a page of this project, under any of the
+    names it has had."""
+    return isinstance(url, str) and any(url == r or url.startswith(r + '/')
+                                        for r in REPOS)
 UA = 'Relay-update-check'
 TIMEOUT = 15
 
@@ -217,29 +232,92 @@ def writable(folder):
         return False
 
 
-def swap_script(new, app_dir, pid, log):
-    """What runs after this copy exits: copy the new one over, start it."""
+# Where the swap says how it went, beside its log, and what the next copy
+# reads (and deletes) when it opens.
+RESULT_NAME = 'update-result.json'
+
+
+def read_result(work):
+    """What the last swap said, once: {'ok', 'version', 'why'}, or None when
+    there was no update. The file is removed as it is read, so a result is
+    only ever reported to one start."""
+    path = os.path.join(work, RESULT_NAME)
+    try:
+        with open(path, encoding='utf-8-sig') as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    if not isinstance(got, dict):
+        return None
+    return {'ok': bool(got.get('ok')), 'version': str(got.get('version') or ''),
+            'why': str(got.get('why') or '')}
+
+
+def swap_script(new, app_dir, pid, log, version=''):
+    """What runs after this copy exits: copy the new one over, start it,
+    and say how it went (RESULT_NAME beside the log)."""
     q = lambda s: "'" + str(s).replace("'", "''") + "'"         # noqa: E731
+    result = os.path.join(os.path.dirname(log), RESULT_NAME)
     return (
         "$ErrorActionPreference = 'Continue'\n"
         f"$new = {q(new)}; $app = {q(app_dir)}; $log = {q(log)}\n"
+        f"$result = {q(result)}; $version = {q(version)}\n"
+        # What happened, for the copy that starts next to read once and say.
+        # Written whether it worked or not: a copy that restarts on the old
+        # build with nothing said is how an update that "only downloads a
+        # zip" looked from the outside.
+        "function Say($ok, $why) {\n"
+        "  $o = [ordered]@{ ok = [bool]$ok; version = $version; why = [string]$why }\n"
+        "  ($o | ConvertTo-Json -Compress) | Set-Content -LiteralPath $result -Encoding utf8\n"
+        "}\n"
         f"try {{ Wait-Process -Id {int(pid)} -Timeout 60 -ErrorAction SilentlyContinue }} catch {{}}\n"
+        # This copy is gone, but what it started may not be: the proxy worker
+        # and the tunnel's sing-box run from the app folder, and a file one of
+        # them holds open is a file robocopy cannot replace. They are given a
+        # little while to finish stopping, then ended - they are this app's
+        # own, started from the folder being replaced.
+        "$root = $app.TrimEnd('\\') + '\\'\n"
+        "function Held {\n"
+        "  @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |\n"
+        "    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) })\n"
+        "}\n"
+        "$until = (Get-Date).AddSeconds(12)\n"
+        "while ((Held).Count -gt 0 -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 400 }\n"
+        "foreach ($p in Held) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }\n"
         "Start-Sleep -Milliseconds 800\n"
         # _internal is the bundled Python: mirrored, so nothing of the old
         # build's modules is left to be loaded by mistake. The rest is copied
-        # over, so anything put beside the exe by hand stays.
-        "robocopy (Join-Path $new '_internal') (Join-Path $app '_internal') /MIR /R:5 /W:1 /NP /NFL /NDL /LOG:$log | Out-Null\n"
-        "robocopy $new $app /E /XD (Join-Path $new '_internal') /R:5 /W:1 /NP /NFL /NDL /LOG+:$log | Out-Null\n"
+        # over, so anything put beside the exe by hand stays. robocopy says 8
+        # or more when something was not copied, and that is a failed update
+        # however the rest of it went.
+        "& robocopy (Join-Path $new '_internal') (Join-Path $app '_internal') /MIR /R:5 /W:1 /NP /NFL /NDL /LOG:$log | Out-Null\n"
+        "$a = $LASTEXITCODE\n"
+        "& robocopy $new $app /E /XD (Join-Path $new '_internal') /R:5 /W:1 /NP /NFL /NDL /LOG+:$log | Out-Null\n"
+        "$b = $LASTEXITCODE\n"
+        "if ($a -ge 8 -or $b -ge 8) {\n"
+        "  Say $false \"Windows would not let some files be replaced (copy status $a, $b). Close anything running from the Relay folder and update again.\"\n"
+        "} elseif (-not (Test-Path -LiteralPath (Join-Path $app 'Relay.exe'))) {\n"
+        "  Say $false 'Relay.exe was not there after the copy.'\n"
+        "} else {\n"
+        "  Say $true ''\n"
+        "}\n"
         "Start-Process -FilePath (Join-Path $app 'Relay.exe') -WorkingDirectory $app\n"
-        "Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue\n")
+        "Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue\n"
+        # The download is 80 MB and has done its job, either way.
+        "Remove-Item -LiteralPath (Join-Path (Split-Path -Parent $log) 'relay.zip') -Force -ErrorAction SilentlyContinue\n")
 
 
-def launch_swap(new, app_dir, pid, work):
+def launch_swap(new, app_dir, pid, work, version=''):
     """Leave the swap script running, elevated if the app folder needs it.
     Returns (ok, said)."""
     script = os.path.join(work, 'swap.ps1')
     with open(script, 'w', encoding='utf-8-sig') as f:
-        f.write(swap_script(new, app_dir, pid, os.path.join(work, 'swap.log')))
+        f.write(swap_script(new, app_dir, pid, os.path.join(work, 'swap.log'),
+                            version))
     args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
             '-File', script]
     try:

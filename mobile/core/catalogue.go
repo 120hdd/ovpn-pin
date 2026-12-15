@@ -213,7 +213,9 @@ func (c *Catalogue) In(country string) []Server {
 //	quick          one exit per country
 func (c *Catalogue) Pool(code string) []Server {
 	if code == "quick" {
-		return c.quick()
+		// Testing servers: the whole list. It signs in to nothing, so there is
+		// no account to spare by asking fewer.
+		return c.Servers()
 	}
 	if rest, found := strings.CutPrefix(code, "file:"); found {
 		var out []Server

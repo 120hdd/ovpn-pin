@@ -829,7 +829,8 @@ def test_placing_and_lifting_against_an_engine_of_paper():
         # The scripts as they are handed to the elevated side.
         obrien = r"C:\Users\O'Brien\Relay\Relay.exe"
         deep = tun.deep_plan([obrien, there])
-        wrapper = tun.KILL_PS + tun.WRAPPER.format(
+        wrapper = tun.KILL_PS + tun.STOP_PS + tun.WRAPPER.format(
+            howf="'x'",
             exe=tun._ps_string(r"C:\Users\O'Brien\Relay\sing-box.exe"),
             ui=99, out="'o'", err="'e'", pidf="'p'", ready="'r'", failed="'f'",
             stop="'s'", done="'d'", nic="'RelayTun'", watch=1234, startup=25,

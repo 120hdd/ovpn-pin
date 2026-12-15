@@ -92,6 +92,20 @@ class ModelsTest {
     }
 
     @Test
+    fun hostsThatWentAroundTheExitAreMarked() {
+        val json = """{"live":true,"rows":[
+          {"host":"digikala.com","addr":"2.144.1.1:443","app":null,"pid":0,"up":5,"down":90000,
+           "hits":1,"live":0,"first":1,"last":2,"direct":true},
+          {"host":"example.com","addr":"93.184.216.34:443","app":null,"pid":0,"up":1,"down":10,
+           "hits":1,"live":0,"first":1,"last":2}],"total":2,"since":1,"at":2}"""
+        val got = parseHosts(json)
+        assertEquals(true, got[0].direct)
+        assertEquals(false, got[1].direct)
+        // What the meter and the speed line add up: the exit's, not the line's.
+        assertEquals(10L, got.filter { !it.direct }.sumOf { it.down })
+    }
+
+    @Test
     fun places() {
         val p = parsePlace("""{"ip":"62.197.152.150","country":"FR"}""")!!
         assertEquals("62.197.152.150", p.ip)

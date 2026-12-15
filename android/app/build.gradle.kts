@@ -13,8 +13,13 @@ val relayAar = file("libs/relay.aar")
 val serverInstaller = rootProject.file("../tunnel/install-server.sh")
 val generatedAssets = layout.buildDirectory.dir("generated/relay-assets")
 
+// What changed in each release - one list at the top of the repository, read
+// by both apps and by the release page - shown once after an update.
+val whatsNewList = rootProject.file("../whatsnew.json")
+
 val copyInstaller by tasks.registering(Copy::class) {
     from(serverInstaller)
+    from(whatsNewList)
     into(generatedAssets)
 }
 
@@ -33,8 +38,8 @@ android {
         minSdk = 24
         targetSdk = 36
         // Above the Flutter build's 1, or Android refuses the upgrade.
-        versionCode = 11
-        versionName = "0.3.62"
+        versionCode = 13
+        versionName = "0.4.0"
     }
 
     // Android identifies an app by the key that signed it, so a release has
@@ -130,6 +135,7 @@ dependencies {
     // Where account passwords live: a keystore-held key, so run-as on this
     // debuggable build cannot read them out of shared_prefs.
     implementation(libs.security.crypto)
+    implementation(libs.webkit)
 
     testImplementation(libs.junit)
     // Android's org.json is a stub on the JVM; the tests need the real one.

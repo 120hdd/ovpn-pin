@@ -29,6 +29,7 @@ import urllib.request
 import accounts
 import guard
 import nordvpn
+import firefox
 import paths
 import surfshark
 import split
@@ -67,7 +68,10 @@ px = load_proxy_module()
 #
 # `nv` is NordVPN, written already pinned from a list that carries addresses
 # - "de-ber.nv.de1665.proxy.nordvpn.com_187.13.7.17" (app/nordvpn.py).
-CONFIG = re.compile(r'^(?:(\d+\.\d+)s-)?([a-z]{2})-([a-z]{3})\.(?:prod|ws|nv)\.',
+#
+# `fx` is Firefox VPN, written the same way - "de-muc.fx.muc139.m1.fastly-
+# masque.net_23.235.42.8" (app/firefox.py).
+CONFIG = re.compile(r'^(?:(\d+\.\d+)s-)?([a-z]{2})-([a-z]{3})\.(?:prod|ws|nv|fx)\.',
                     re.I)
 
 # The port the proxy sits on. 8877 rather than 8899, which is what the command
@@ -183,7 +187,8 @@ def place_names():
     """
     files = (('surfshark', surfshark.META_PATH),
              ('windscribe', windscribe.META_PATH),
-             ('nordvpn', nordvpn.META_PATH))
+             ('nordvpn', nordvpn.META_PATH),
+             ('firefox', firefox.META_PATH))
     stamp = []
     for _, path in files:
         try:
@@ -302,6 +307,8 @@ def provider_of(name):
         return accounts.WINDSCRIBE
     if nordvpn.is_nordvpn(name):
         return accounts.NORDVPN
+    if firefox.is_firefox(name):
+        return accounts.FIREFOX
     return accounts.SURFSHARK
 
 
@@ -311,6 +318,8 @@ def auth_file_of(provider, default):
         return windscribe.AUTH_FILE
     if provider == accounts.NORDVPN:
         return nordvpn.AUTH_FILE
+    if provider == accounts.FIREFOX:
+        return firefox.AUTH_FILE
     return default
 
 
@@ -614,13 +623,29 @@ def change_firewall(action, port, timeout=180):
 
 
 
-# How many exits of one provider a test asks at the same time, at most.
-# Every ask past the ping is a login with that provider's account, and a
-# few dozen of those from one address at once is what a provider reads as
-# the account being shared or attacked - which is how a test of the whole
-# list once got accounts locked. Across providers they still run side by
-# side: the limit is per account, not per test.
-REACH_PER_PROVIDER = 4
+# How many exits of one provider a test handshakes with at the same time, at
+# most. A test no longer signs in (Engine.tls_check), so this is no longer
+# about the account - it is about the line, which starts dropping new
+# connections when a few hundred open in a burst, and about not putting a
+# provider's whole fleet in the air at once. Across providers they still run
+# side by side: the limit is per provider, not per test.
+REACH_PER_PROVIDER = 12
+
+# What a test that signs in asks of one provider at once - the bolt. Every one
+# is a login with the account, and a few dozen from one address at once is
+# what gets an account locked, so this stays small however high the
+# handshake limit above is set.
+REACH_PER_PROVIDER_LOGIN = 4
+
+# The second look at the ones that did not answer: how many at once, how long
+# each is waited for, and how long the whole of it may take.
+SECOND_LOOK_WIDTH = 12
+SECOND_LOOK_WAIT = 2.5
+SECOND_LOOK_BUDGET = 25.0
+
+# How long a handshake that answered is believed, for deciding whether a bolt
+# must look again before it signs in.
+ALIVE_FOR = 6 * 3600
 REACH_PER_PROVIDER_MAX = 24
 
 
@@ -801,6 +826,11 @@ class Engine:
         # last found. The account is _which_account() of its file.
         self.turned_away = {}
         self.taken_at = {}
+        # Firefox VPN's pass lasts ten minutes; a connection through its
+        # exits keeps it renewed for as long as it is up.
+        firefox.IN_USE = lambda: str(
+            (self.exit_info or {}).get('host') or ''
+        ).endswith(paths.FIREFOX_PROXY_SUFFIX)
 
     @property
     def via(self):
@@ -1065,6 +1095,15 @@ class Engine:
         path = self.auth_file_for(server)
         if path == self.auth_file:
             return self.credentials()
+        if path == firefox.AUTH_FILE:
+            # A pass lasts ten minutes, so there is one to buy before there
+            # is anything to read. Raises no-firefox-credentials when nobody
+            # has signed in.
+            try:
+                firefox.touch()
+                firefox.ensure_pass()
+            except firefox.ApiError as e:
+                raise RuntimeError(f'firefox-pass: {e}')
         try:
             return self.read_auth(path)
         except RuntimeError:
@@ -1072,6 +1111,8 @@ class Engine:
             # this credential is signed in for, not typed.
             if path == nordvpn.AUTH_FILE:
                 raise RuntimeError('no-nordvpn-credentials')
+            if path == firefox.AUTH_FILE:
+                raise RuntimeError('no-firefox-credentials')
             raise RuntimeError('no-windscribe-credentials')
 
     def username(self):
@@ -1463,6 +1504,35 @@ class Engine:
                 timeout)
         return took, ip, host
 
+    def tls_check(self, server, timeout=6):
+        """Whether this exit answers a TLS handshake, and how long that took.
+
+        The first half of what ask_exit does, and the half that needs no
+        account: open a TCP connection, complete TLS, check the chain, check
+        that the certificate is for the name the exit was pinned from. An
+        exit that gets through this is up, reachable on this line and
+        serving the right certificate - which is what a timing run is for.
+
+        Nothing is sent after the handshake, so no credential is offered and
+        nothing counts against the account. NordVPN locks one after about a
+        dozen sign-ins in a few minutes, so asking five thousand exits to
+        sign in was never an option; asking them to complete a handshake is.
+        What it cannot say is whether the account would be taken - only
+        connecting finds that out.
+        """
+        ip, host = px.read_config(server.path)
+        if not host:
+            raise OSError('not pinned')
+        began = time.monotonic()
+        exit_ = px.Exit(ip, paths.exit_port(host), host, '', '')
+        tls = exit_.connect(timeout)
+        took = time.monotonic() - began
+        try:
+            tls.close()
+        except OSError:
+            pass
+        return took, ip, host
+
     # -- which of them are actually reachable -----------------------------
 
     def reach(self):
@@ -1475,8 +1545,20 @@ class Engine:
             return {}
 
     def test_reach(self, progress, width=24, timeout=5, only=None,
-                   per_provider=None):
+                   per_provider=None, check='login'):
         """Ask every exit on offer whether it answers, and how fast.
+
+        Two kinds of run, and the order they are meant to be used in:
+
+          check='tls'    Testing servers. A TCP connection and a TLS
+                         handshake, no account asked. Says which addresses
+                         are alive on this line, for the whole list, as often
+                         as wanted.
+          check='login'  The bolt, the real ping. Opens the proxy with the
+                         account, which is a sign-in per exit - so it only
+                         ever asks an exit that has just answered a
+                         handshake. A dead address is never signed in to, and
+                         nothing is spent on it.
 
         This is the thing the app could never say. An exit that is filtered
         on this line looks exactly like one that is simply slow, and the only
@@ -1492,20 +1574,28 @@ class Engine:
                 if not only or s.file in only]
         if not pool:
             raise RuntimeError('no-servers')
-        pool, creds = self.with_credentials(pool)
-        # The same hold as connecting: a test is as many sign-ins as a race.
-        pool = [s for s in pool
-                if not self._still(self.turned_away, self.auth_file_for(s))]
-        if not pool:
-            raise RuntimeError(
-                'This account was turned away everywhere just now. It is '
-                'left alone for a few minutes so the provider does not lock '
-                'it - put another account in use, or test again later.')
-
+        login = check != 'tls'
+        creds = {}
+        if login:
+            pool, creds = self.with_credentials(pool)
+            # The same hold as connecting: this is as many sign-ins as a race.
+            pool = [s for s in pool
+                    if not self._still(self.turned_away, self.auth_file_for(s))]
+            if not pool:
+                raise RuntimeError(
+                    'This account was turned away everywhere just now. It is '
+                    'left alone for a few minutes so the provider does not '
+                    'lock it - put another account in use, or test again '
+                    'later.')
+        # A handshake needs no credentials and no hold: it neither needs an
+        # account nor spends one (see tls_check).
         self.cancelled.clear()
         found = self.reach()
+        # What each exit was last found to be, before this run writes over it:
+        # a login run skips the handshake for the ones just found alive.
+        before = {k: dict(v) for k, v in found.items() if isinstance(v, dict)}
         done, total = 0, len(pool)
-        progress({'phase': 'testing', 'done': 0, 'total': total})
+        progress({'phase': 'testing', 'done': 0, 'total': total, 'login': login})
         held = provider_gate(pool, per_provider)
 
         """Two passes, because the two questions cost different amounts.
@@ -1569,13 +1659,24 @@ class Engine:
 
         # -- and then whether they take the credentials -------------------
 
+        if login:
+            # Alive first. Only an exit that answers a handshake is worth a
+            # sign-in; the ones that were not found alive lately get one now.
+            answered = self._alive_first(answered, before, found, timeout,
+                                         width, held, progress)
+            held = provider_gate(answered, min(
+                per_provider or REACH_PER_PROVIDER_LOGIN,
+                REACH_PER_PROVIDER_LOGIN))
+
         def verify_one(s):
             if self.cancelled.is_set():
                 raise OSError('cancelled')
             with held(s):
                 if self.cancelled.is_set():
                     raise OSError('cancelled')
-                return self.ask_exit(s, creds, timeout)
+                if login:
+                    return self.ask_exit(s, creds, timeout)
+                return self.tls_check(s, timeout)
 
         done = 0
         # Wide, and measured that way: narrowing this to twelve made each
@@ -1593,12 +1694,13 @@ class Engine:
                     took, _ip, _host = fut.result()
                     rec['ok'] = True
                     rec['opened'] = round(took, 3)
+                    rec['check'] = 'login' if login else 'tls'
                 except Exception as e:
                     rec['ok'] = False
                     rec['why'] = str(e).strip()[:60] or 'no answer'
                 rec['at'] = int(time.time())
                 found[s.file] = rec
-                progress({'phase': 'testing', 'done': done,
+                progress({'phase': 'testing', 'done': done, 'login': login,
                           'total': len(answered), 'file': s.file,
                           'result': rec})
                 if self.cancelled.is_set():
@@ -1618,6 +1720,62 @@ class Engine:
                       if REFUSED in (found.get(s.file, {}).get('why') or ''))
         return {'tested': done, 'total': total, 'ok': ok, 'refused': refused,
                 'cancelled': self.cancelled.is_set()}
+
+    def _alive_first(self, answered, before, found, timeout, width, held,
+                     progress):
+        """The exits worth signing in to: those that answer a handshake.
+
+        One found alive within ALIVE_FOR already (by Testing servers or by an
+        earlier bolt) is believed. The rest - never tested, found dead, or
+        found alive long ago - get the handshake now, which signs in to
+        nothing. The ones that fail it are marked so and go no further.
+        """
+        now = time.time()
+
+        def lately(s):
+            r = before.get(s.file) or {}
+            return r.get('ok') is True and now - float(r.get('at') or 0) < ALIVE_FOR
+
+        alive = [s for s in answered if lately(s)]
+        need = [s for s in answered if not lately(s)]
+        if not need or self.cancelled.is_set():
+            return alive + ([] if self.cancelled.is_set() else need)
+
+        def check_one(s):
+            if self.cancelled.is_set():
+                raise OSError('cancelled')
+            with held(s):
+                return self.tls_check(s, timeout)
+
+        done = 0
+        ex = cf.ThreadPoolExecutor(max_workers=width)
+        try:
+            futures = {ex.submit(check_one, s): s for s in need}
+            for fut in cf.as_completed(list(futures)):
+                done += 1
+                s = futures[fut]
+                rec = found.get(s.file) or {}
+                try:
+                    took, _ip, _host = fut.result()
+                    rec['opened'] = round(took, 3)
+                    rec['check'] = 'tls'
+                    alive.append(s)
+                except Exception as e:
+                    rec['ok'] = False
+                    rec['why'] = str(e).strip()[:60] or 'no answer'
+                rec['at'] = int(time.time())
+                found[s.file] = rec
+                progress({'phase': 'checking', 'done': done,
+                          'total': len(need), 'file': s.file,
+                          'result': rec})
+                if self.cancelled.is_set():
+                    break
+        finally:
+            for f in futures:
+                f.cancel()
+            ex.shutdown(wait=False, cancel_futures=True)
+            self._save_reach(found)
+        return alive
 
     def _second_look(self, missed, found, timeout, progress, total,
                      held=None):
@@ -1649,25 +1807,40 @@ class Engine:
                   'again': len(missed)})
         back = []
         held = held or provider_gate(missed, None)
+        # Bounded, because it was not: on a line that drops a few hundred of
+        # two thousand, six at a time with the full wait was minutes in which
+        # the screen said "2141 of 2141" and nothing moved. Twelve at a time,
+        # a shorter wait, and a budget - what has not been asked again by
+        # then stands as the first pass left it, which is what a run that
+        # was stopped there would have left too.
+        deadline = time.time() + SECOND_LOOK_BUDGET
+        wait = min(timeout, SECOND_LOOK_WAIT)
+        left = len(missed)
 
         def again(s):
+            if time.time() > deadline or self.cancelled.is_set():
+                raise OSError('skipped')
             with held(s):
-                return self.tcp_ping(px.read_config(s.path)[0], timeout=timeout)
+                return self.tcp_ping(px.read_config(s.path)[0], timeout=wait)
 
-        ex = cf.ThreadPoolExecutor(max_workers=6)
+        ex = cf.ThreadPoolExecutor(max_workers=SECOND_LOOK_WIDTH)
         try:
             futures = {ex.submit(again, s): s for s in missed}
             for fut in cf.as_completed(list(futures)):
                 s = futures[fut]
+                left -= 1
                 try:
                     ms = fut.result()
                 except Exception:
+                    progress({'phase': 'pinging', 'done': total,
+                              'total': total, 'again': left})
                     continue          # it stands as the first pass left it
                 found[s.file] = {'ok': None, 'ms': int(ms * 1000),
                                  'ip': px.read_config(s.path)[0],
                                  'at': int(time.time())}
                 back.append(s)
                 progress({'phase': 'pinging', 'done': total, 'total': total,
+                          'again': left,
                           'file': s.file, 'result': found[s.file]})
                 if self.cancelled.is_set():
                     break

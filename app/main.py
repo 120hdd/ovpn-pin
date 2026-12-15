@@ -132,6 +132,20 @@ if paths.WORKER_FLAG in sys.argv:
     run_as_worker()
     raise SystemExit(0)
 
+# NordVPN's sign-in page, in a process of its own so that its browser can be
+# pointed at Relay (app/nordwindow.py). Ahead of the single-instance claim and
+# everything else a window does: this is not the app, only a page.
+if '--nord-window' in sys.argv:
+    import nordwindow
+    nordwindow.run(sys.argv[sys.argv.index(nordwindow.FLAG) + 1:])
+    raise SystemExit(0)
+
+# Firefox's, the same way (app/firefoxwindow.py).
+if '--firefox-window' in sys.argv:
+    import firefoxwindow
+    firefoxwindow.run(sys.argv[sys.argv.index(firefoxwindow.FLAG) + 1:])
+    raise SystemExit(0)
+
 
 def _diagnostics_to_file(name):
     """A --noconsole build has no stdout at all, so a diagnostic that prints
@@ -264,6 +278,7 @@ def share_password(settings):
     """The share password the settings keep, or None when there is none or
     it does not meet the rule - a password no phone would accept is not one
     to share with."""
+    import engine          # --selftest asks before the module-level import
     pw = open_secret(settings.get('lanSharePassword'))
     return pw if engine.lan_password_ok(pw) else None
 
@@ -548,6 +563,9 @@ if paths.DEMO:
     demo.install()
 import windscribe                                            # noqa: E402
 import nordvpn                                               # noqa: E402
+import nordwindow                                            # noqa: E402
+import firefox                                               # noqa: E402
+import firefoxwindow                                         # noqa: E402
 from engine import Engine                                    # noqa: E402
 
 
@@ -677,6 +695,7 @@ class Api:
         # page to hand back an exchange token. The window it is open in.
         self._nv_pending = None
         self._nv_window = None
+        self._fx_window = None
         # One reachability test at a time. It is eight connections wide
         # already; two of them racing would measure each other.
         self._testing = False
@@ -776,6 +795,7 @@ class Api:
         # NordVPN's arrive pinned - its list carries the addresses - so none
         # of them is ever waiting.
         out[accounts.NORDVPN] = 0
+        out[accounts.FIREFOX] = 0
         return out
 
     def _usable_providers(self):
@@ -880,6 +900,8 @@ class Api:
             return windscribe.forget()
         if provider == accounts.NORDVPN:
             return nordvpn.forget()
+        if provider == accounts.FIREFOX:
+            return firefox.forget()
         gone = []
         try:
             os.remove(paths.AUTH_FILE)
@@ -920,6 +942,9 @@ class Api:
                 'reachPerProvider': engine.clean_per_provider(
                     self._settings.get('reachPerProvider',
                                        engine.REACH_PER_PROVIDER)),
+                'quickAt': int(self._settings.get('quickAt') or 0),
+                'nordPerCity': nordvpn.clean_per_city(
+                    self._settings.get('nordPerCity', nordvpn.PER_CITY)),
                 'connected': bool(self._engine.running()),
                 'keepOnClose': bool(self._settings.get('keepOnClose')),
                 'window': self._window_options(),
@@ -1454,6 +1479,9 @@ class Api:
         if r.get('ok'):
             self._update = r
             self._emit('Update', self._update_view())
+            # So About can offer the real update, not the page to download a
+            # zip from: whether this copy can replace itself.
+            r['canInstall'] = bool(paths.FROZEN and r.get('zip'))
         return r
 
     def _update_view(self):
@@ -1495,7 +1523,8 @@ class Api:
                     self._emit('UpdateProgress', {'done': done, 'total': total})
                 new = updates.stage(u, work_dir, progress)
                 self._emit('UpdateProgress', {'phase': 'restarting'})
-                ok, said = updates.launch_swap(new, paths.APP_DIR, os.getpid(), work_dir)
+                ok, said = updates.launch_swap(new, paths.APP_DIR, os.getpid(),
+                                               work_dir, u.get('latest', ''))
                 if not ok:
                     raise RuntimeError(said)
             except Exception as e:
@@ -1510,13 +1539,22 @@ class Api:
         threading.Thread(target=work, daemon=True).start()
         return {'ok': True}
 
+    def updateResult(self):
+        """How the update this copy was started by went, once: the swap
+        leaves a note (updates.read_result) and this takes it. None when this
+        start was not an update. A failure is said in the title bar, since
+        the copy that opened is the old one and nothing else would tell."""
+        import updates
+        got = updates.read_result(os.path.join(paths.DATA_DIR, 'update'))
+        return {'ok': True, 'result': got}
+
     def openReleases(self, url=None):
         """The release page, in the default browser. Only ever this
         project's page: the address comes back from the page, and a page is
         not trusted to name what this machine opens."""
         import updates
         url = str(url or '')
-        if not url.startswith(updates.REPO + '/'):
+        if not updates.is_ours(url):
             url = updates.PAGE
         try:
             os.startfile(url)
@@ -2003,6 +2041,17 @@ class Api:
             return None
 
         user, password = secrets['proxy']
+        if account['provider'] == accounts.FIREFOX:
+            if not password:
+                return ('That Firefox VPN account has no sign-in stored - '
+                        'remove it and sign in again.')
+            try:
+                firefox.activate(password)
+            except firefox.ApiError as e:
+                return str(e)
+            except OSError as e:
+                return str(e)
+            return None
         if account['provider'] == accounts.NORDVPN:
             if not (user and password):
                 return ('That NordVPN account has no credential stored - '
@@ -2040,6 +2089,10 @@ class Api:
             return {'ok': False,
                     'error': 'NordVPN is signed in to on its own page - '
                              'press Sign in with NordVPN.'}
+        if provider == accounts.FIREFOX:
+            return {'ok': False,
+                    'error': 'Firefox VPN is signed in to on Mozilla\'s own '
+                             'page - press Sign in with Firefox.'}
         if not username:
             return {'ok': False, 'error': 'Enter the username.'}
         if not password:
@@ -2413,44 +2466,21 @@ class Api:
         pending['label'] = (label or '').strip()
         self._nv_pending = pending
 
-        closed = threading.Event()
+        # The page goes out through Relay whenever Relay is connected - the
+        # same as the requests that began this sign-in did - so someone whose
+        # own line cannot reach NordVPN can sign in through a connection that
+        # can. Not connected: the page goes the way the line goes.
         try:
-            win = webview.create_window(
-                'Sign in to NordVPN', pending['url'],
-                width=520, height=760, resizable=True,
-                background_color='#111113')
-        except Exception as e:
-            # No window to be had: Nord's page in the browser instead, and
-            # the link its Continue button carries pasted back.
-            import webbrowser
-            webbrowser.open(pending['url'])
-            return {'ok': False, 'paste': True,
-                    'error': f'Could not open a window ({e}). NordVPN opened '
-                             'in your browser - sign in there, then copy the '
-                             'Continue button\'s link and paste it here.'}
-        win.events.closed += closed.set
+            win = nordwindow.Window(pending['url'], self._relay_port())
+        except OSError as e:
+            return self._nv_in_browser(pending, e)
         self._nv_window = win
-
-        exchange, failed = None, None
-        deadline = time.monotonic() + 15 * 60
-        while not closed.is_set() and time.monotonic() < deadline:
-            try:
-                url = win.get_current_url() or ''
-            except Exception:
-                url = ''
-            if '/login/error' in url:
-                code = re.search(r'[?&]code=(\d+)', url)
-                failed = ('NordVPN ended the sign-in with an error'
-                          + (f' ({code.group(1)})' if code else '')
-                          + '. Try again.')
-                break
-            exchange = nordvpn.exchange_from(url)
-            if exchange:
-                break
-            closed.wait(0.4)
+        answer = win.wait()
         self._nv_window = None
-        if not closed.is_set():
-            threading.Thread(target=win.destroy, daemon=True).start()
+
+        if answer.get('unavailable'):
+            return self._nv_in_browser(pending, answer['unavailable'])
+        exchange, failed = answer.get('exchange'), answer.get('failed')
 
         if failed:
             self._nv_pending = None
@@ -2461,6 +2491,18 @@ class Api:
                     'error': 'The NordVPN window was closed before the '
                              'sign-in finished.'}
         return self._nv_finish(exchange)
+
+    def _nv_in_browser(self, pending, why):
+        """No window to be had: Nord's page in the browser instead, and the
+        link its Continue button carries pasted back. The browser goes the
+        way this machine does - through Relay only where a system proxy or an
+        adapter already sends it."""
+        import webbrowser
+        webbrowser.open(pending['url'])
+        return {'ok': False, 'paste': True,
+                'error': f'Could not open a window ({why}). NordVPN opened '
+                         'in your browser - sign in there, then copy the '
+                         'Continue button\'s link and paste it here.'}
 
     def nordvpnFromLink(self, link):
         """The browser fallback: the Continue button's nordvpn:// link, or
@@ -2476,7 +2518,7 @@ class Api:
     def nordvpnCancel(self):
         win = self._nv_window
         if win is not None:
-            threading.Thread(target=win.destroy, daemon=True).start()
+            threading.Thread(target=win.close, daemon=True).start()
         self._nv_pending = None
         return {'ok': True}
 
@@ -2507,7 +2549,10 @@ class Api:
         the pinned folder. Its list carries each server's address, so there
         is no Pin step after it."""
         try:
-            out = nordvpn.write_configs(dest=pin.out_dir())
+            out = nordvpn.write_configs(
+                dest=pin.out_dir(),
+                per_city=nordvpn.clean_per_city(
+                    self._settings.get('nordPerCity', nordvpn.PER_CITY)))
         except nordvpn.ApiError as e:
             return {'ok': False, 'error': str(e)}
         except OSError as e:
@@ -2515,6 +2560,81 @@ class Api:
                     'error': f'Could not write into {pin.out_dir()}: {e}'}
         out['ok'] = True
         return out
+
+    # -- Firefox VPN -------------------------------------------------------
+    #
+    # Mozilla's page in a window of its own (app/firefoxwindow.py); what it
+    # hands back is the session token the page kept, which is traded for a
+    # refresh token and spent (app/firefox.py). The email, password, captcha
+    # and codes are typed into Mozilla's page and never pass through here.
+
+    def firefoxSignIn(self, label=''):
+        """Open Mozilla's sign-in in a window and wait for it to finish.
+        Blocks this call until the account is signed in, the window is
+        closed, or fifteen minutes pass."""
+        if self._fx_window is not None:
+            return {'ok': False,
+                    'error': 'A Firefox sign-in window is already open.'}
+        try:
+            win = firefoxwindow.Window(firefox.SIGN_IN_URL, self._relay_port())
+        except OSError as e:
+            return {'ok': False, 'error': f'Could not open a window ({e}).'}
+        self._fx_window = win
+        answer = win.wait()
+        self._fx_window = None
+        if answer.get('unavailable'):
+            return {'ok': False,
+                    'error': f'Could not open a window ({answer["unavailable"]}).'}
+        if not answer.get('session'):
+            return {'ok': False, 'cancelled': True,
+                    'error': 'The Firefox window was closed before the '
+                             'sign-in finished.'}
+        return self._fx_finish(answer['session'], answer.get('email') or '',
+                               label)
+
+    def _fx_finish(self, session, email, label):
+        try:
+            got = firefox.complete(session)
+        except firefox.ApiError as e:
+            return {'ok': False, 'error': str(e)}
+        username = email or 'Firefox account'
+        account = accounts.put(accounts.FIREFOX, (label or '').strip() or username,
+                               username, proxy=('refresh', got['refresh']))
+        in_use = accounts.is_active(account)
+        problem = self._write_active(account) if in_use else None
+        self._sync_providers()
+        if problem:
+            return {'ok': False, 'error': problem}
+        return {'ok': True, 'username': username, 'label': account['label'],
+                'spare': not in_use,
+                'quota': (firefox.state().get('quota') or {}) if in_use else {}}
+
+    def firefoxCancel(self):
+        win = self._fx_window
+        if win is not None:
+            threading.Thread(target=win.close, daemon=True).start()
+        return {'ok': True}
+
+    def firefoxServers(self):
+        """Fetch Mozilla's proxy servers and write them, already pinned, into
+        the pinned folder. Each name has one address and the list is short
+        - one server a country, about thirty countries."""
+        try:
+            out = firefox.write_configs(dest=pin.out_dir())
+        except firefox.ApiError as e:
+            return {'ok': False, 'error': str(e)}
+        except OSError as e:
+            return {'ok': False,
+                    'error': f'Could not write into {pin.out_dir()}: {e}'}
+        out['ok'] = True
+        return out
+
+    def firefoxStatus(self):
+        """What the pass last said, for the account row: the quota, and that
+        a pass exists. No secret in it."""
+        st = firefox.state()
+        return {'ok': True, 'signedIn': firefox.have_credentials(),
+                'quota': st.get('quota') or {}, 'exp': st.get('exp') or 0}
 
     # -- measuring the servers properly ------------------------------------
 
@@ -3136,6 +3256,10 @@ class Api:
             return {'ok': False,
                     'error': 'NordVPN servers arrive pinned - there is '
                              'nothing to pin.'}
+        if provider == accounts.FIREFOX:
+            return {'ok': False,
+                    'error': 'Firefox VPN servers arrive pinned - there is '
+                             'nothing to pin.'}
         folder = (windscribe.CONFIG_DIR if provider == accounts.WINDSCRIBE
                   else pin.source_dir())
         if not sweep.configs_in(folder):
@@ -3318,7 +3442,9 @@ class Api:
         """
         code = code or ''
         if code == 'quick':
-            return self._quick_pool()
+            # Testing servers: every exit there is. A handshake each, and
+            # nothing is signed in to, so the whole list is a fair thing to ask.
+            return list(self._engine.servers())
         if code.startswith('file:'):
             name = code[5:]
             return [s for s in self._engine.servers() if s.file == name]
@@ -3357,7 +3483,11 @@ class Api:
         return [s for _, s in best.values()]
 
     def quickTest(self):
-        """Time one exit per country, gently: six at a time, a short wait.
+        """Testing servers: which exits answer on this line, and how long a
+        handshake takes. The whole list, no account asked.
+
+        The first half of a pair. The bolt on a country is the second: it
+        signs in to get the real ping, and only to what this found alive.
 
         Only while disconnected. Through a connection, every exit would be
         timed from wherever it comes out, which says nothing about this line.
@@ -3404,7 +3534,8 @@ class Api:
             try:
                 # The whole list is the gentle run: fewer at once, shorter
                 # waits, so a minute of it does not read as an attack.
-                kw = {'width': 6, 'timeout': 3.5} if quick else {}
+                # And the handshake-only kind, because nothing is signed in to.
+                kw = {'width': 24, 'timeout': 3.5, 'check': 'tls'} if quick else {}
                 # The way connecting would go, asked fresh for the same
                 # reason connect() asks it.
                 self._engine.via = self._upstream_via()
@@ -3861,6 +3992,35 @@ class Api:
         save_settings(self._settings)
         return {'ok': True, 'reachPerProvider': n}
 
+    def setNordPerCity(self, n=None):
+        """How many of each city's NordVPN servers Get servers keeps: any
+        number, or 0 for all of them. Read by the next fetch; what is on disk
+        now is left as it is until then."""
+        n = nordvpn.clean_per_city(n)
+        self._settings['nordPerCity'] = n
+        save_settings(self._settings)
+        return {'ok': True, 'nordPerCity': n}
+
+    def whatsNew(self, fresh=False):
+        """What changed since the last version this copy showed the person,
+        for the window opened once after an update (whatsnew.py).
+
+        `fresh` is a first run, which has nothing to catch up on: it only
+        records the version, so the next update starts from here. Anything
+        else is shown once - it is recorded as seen as it is handed out, so
+        closing the window any way at all does not bring it back."""
+        import whatsnew
+        current = app_version()
+        if whatsnew.updates.parse(current) is None:
+            return {'ok': True, 'entries': [], 'version': current}
+        seen = self._settings.get('seenVersion')
+        found = [] if fresh else whatsnew.pick(
+            whatsnew.load(paths.WHATSNEW_JSON), 'desktop', seen, current)
+        if seen != current:
+            self._settings['seenVersion'] = current
+            save_settings(self._settings)
+        return {'ok': True, 'entries': found, 'version': current}
+
     def markIntroSeen(self):
         """The intro is shown once, the first time this copy opens."""
         self._settings['introSeen'] = True
@@ -4249,7 +4409,8 @@ class Api:
             # through as it was, it reached the page as "Could not connect:
             # <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] ...>".
             if str(e) in ('no-servers',) or str(e).startswith(
-                    ('no-windscribe', 'no-nordvpn')):
+                    ('no-windscribe', 'no-nordvpn', 'no-firefox',
+                     'firefox-pass')):
                 raise
             raise RuntimeError(f'relay-api: {_relay_said(e)}') from e
         return self._engine.connect_tunnel(

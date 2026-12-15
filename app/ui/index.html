@@ -86,6 +86,8 @@
   <!-- NordVPN's mark: the emblem from its own SVG, without the wordmark,
        centred in a square box so it sits like the other two. -->
   <symbol id="i-nv" viewBox="0 -4.23 39.461 39.461"><path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M3.755 31A19.315 19.315 0 0 1 0 19.534C0 8.745 8.834 0 19.73 0c10.898 0 19.731 8.745 19.731 19.534 0 4.284-1.393 8.246-3.755 11.466l-9.477-15.235-.915 1.53.929 4.254-6.512-11.03-4.029 6.732.938 4.298-3.413-5.775L3.755 31Z"/></symbol>
+  <!-- Firefox VPN's mark: Firefox's, from simple-icons (firefoxbrowser). -->
+  <symbol id="i-ff" viewBox="0 0 24 24"><path fill="currentColor" d="M8.824 7.287c.008 0 .004 0 0 0zm-2.8-1.4c.006 0 .003 0 0 0zm16.754 2.161c-.505-1.215-1.53-2.528-2.333-2.943.654 1.283 1.033 2.57 1.177 3.53l.002.02c-1.314-3.278-3.544-4.6-5.366-7.477-.091-.147-.184-.292-.273-.446a3.545 3.545 0 01-.13-.24 2.118 2.118 0 01-.172-.46.03.03 0 00-.027-.03.038.038 0 00-.021 0l-.006.001a.037.037 0 00-.01.005L15.624 0c-2.585 1.515-3.657 4.168-3.932 5.856a6.197 6.197 0 00-2.305.587.297.297 0 00-.147.37c.057.162.24.24.396.17a5.622 5.622 0 012.008-.523l.067-.005a5.847 5.847 0 011.957.222l.095.03a5.816 5.816 0 01.616.228c.08.036.16.073.238.112l.107.055a5.835 5.835 0 01.368.211 5.953 5.953 0 012.034 2.104c-.62-.437-1.733-.868-2.803-.681 4.183 2.09 3.06 9.292-2.737 9.02a5.164 5.164 0 01-1.513-.292 4.42 4.42 0 01-.538-.232c-1.42-.735-2.593-2.121-2.74-3.806 0 0 .537-2 3.845-2 .357 0 1.38-.998 1.398-1.287-.005-.095-2.029-.9-2.817-1.677-.422-.416-.622-.616-.8-.767a3.47 3.47 0 00-.301-.227 5.388 5.388 0 01-.032-2.842c-1.195.544-2.124 1.403-2.8 2.163h-.006c-.46-.584-.428-2.51-.402-2.913-.006-.025-.343.176-.389.206-.406.29-.787.616-1.136.974-.397.403-.76.839-1.085 1.303a9.816 9.816 0 00-1.562 3.52c-.003.013-.11.487-.19 1.073-.013.09-.026.181-.037.272a7.8 7.8 0 00-.069.667l-.002.034-.023.387-.001.06C.386 18.795 5.593 24 12.016 24c5.752 0 10.527-4.176 11.463-9.661.02-.149.035-.298.052-.448.232-1.994-.025-4.09-.753-5.844z"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></symbol>
   <!-- Filled by CSS rather than by a second symbol: a favourite is the same
@@ -433,6 +435,20 @@
       </button>
       <i class="pair__slide" aria-hidden="true"></i>
     </div>
+    <!-- Which servers are alive on this line, over the whole list: a TLS
+         handshake each, no account asked. The bolt on a country is its
+         second half - the real ping, signed in, and only to what this found
+         alive. -->
+    <button class="qpill" id="quickRun" type="button" aria-describedby="quickTip">
+      <span class="quick__ico" aria-hidden="true">
+        <svg class="ico quick__gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.34 19a10 10 0 1 1 17.32 0"/><path class="quick__needle" d="m12 14 4-4"/></svg>
+        <svg class="ico quick__tick"><use href="#i-check"/></svg>
+      </span>
+      <b id="quickRunName">Testing servers</b>
+    </button>
+    <span class="quick__tip" id="quickTip" role="tooltip">Shows which servers are alive
+      on your line. It signs in to nothing. For the real ping, press the bolt
+      icon on a country.</span>
     <i class="reach__bar" id="reachBar" aria-hidden="true"></i>
   </div>
   <!-- How a test is going, and what it found. Empty, and gone, until there
@@ -489,6 +505,24 @@
      Nothing here removes anything until the last button in it is pressed:
      opening this sheet is how you find out what would go, which is the half
      the sweep never had. -->
+<!-- Opened once, in the middle of the window, after an update: what changed in
+     the release this copy has just become. Filled from whatsnew.json. -->
+<dialog class="sheet sheet--notes" id="newsDlg" aria-labelledby="newsTitle">
+  <header class="sheet__top">
+    <span class="sheet__heading">
+      <span class="sheet__kicker">WHAT'S NEW</span>
+      <span class="sheet__title" id="newsTitle">Relay</span>
+    </span>
+    <button class="icon" id="newsClose" type="button" aria-label="Close">
+      <svg class="ico" aria-hidden="true"><use href="#i-x"/></svg>
+    </button>
+  </header>
+  <div class="sheet__body news" id="newsBody"></div>
+  <footer class="news__foot">
+    <button class="btn btn--quiet btn--auto" id="newsOk" type="button">Got it</button>
+  </footer>
+</dialog>
+
 <dialog class="sheet sheet--confirm" id="dropDlg">
   <header class="sheet__top">
     <span class="sheet__heading">
@@ -626,7 +660,7 @@
       <div class="setgroup">
         <button class="menu__row" type="button" data-goto="servers">
           <svg class="ico menu__ico menu__ico--teal" aria-hidden="true"><use href="#i-mappin"/></svg>
-          <span class="menu__copy"><span class="menu__name">Servers</span><span class="menu__note">folder, pinning, testing and timing exits</span></span>
+          <span class="menu__copy"><span class="menu__name">Servers</span><span class="menu__note">folder, pinning and pinging exits</span></span>
           <span class="setrow__tag" id="setServersTag"></span><svg class="ico menu__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
         </button>
         <button class="menu__row" type="button" data-goto="export">
@@ -686,11 +720,11 @@
            number and a bar, and the way to add another account. -->
       <div class="accthero">
         <div class="accthero__row">
-          <span class="accthero__n"><b id="acctReadyN">0</b> of 3</span>
+          <span class="accthero__n"><b id="acctReadyN">0</b> of <span id="acctOfN">4</span></span>
           <span class="pill" id="acctPill" data-state="off">none</span>
         </div>
         <h3 class="pane__title accthero__title" id="acctHeroSay">providers ready to connect</h3>
-        <div class="accthero__bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="accthero__bar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       </div>
       <p class="pane__why">Every account this app can use, one card per provider,
         and which providers the exit list is drawn from. Surfshark takes the
@@ -888,6 +922,32 @@
               </div>
               <p class="prov__cap">SERVERS</p>
               <div class="prov__group">
+                <!-- How many of each city's servers Get servers keeps. Nord lists
+                     about five thousand, so the number is the person's: a
+                     stepper for any count, and a switch for every one. -->
+                <div class="srow nordper">
+                  <svg class="ico srow__ico" aria-hidden="true"><use href="#i-pin"/></svg>
+                  <span class="srow__copy"><b id="nordPerName">Servers per city</b><small id="nordPerSay">how many Get servers keeps</small></span>
+                  <span class="stepper">
+                    <input class="field__in mono" id="nordPerNum" type="number"
+                           min="1" max="500" step="1" inputmode="numeric"
+                           aria-labelledby="nordPerName">
+                    <span class="stepper__keys">
+                      <button class="stepper__key" id="nordPerUp" type="button" aria-label="One more">
+                        <svg class="ico" aria-hidden="true"><use href="#i-chev-down"/></svg>
+                      </button>
+                      <button class="stepper__key" id="nordPerDown" type="button" aria-label="One fewer">
+                        <svg class="ico" aria-hidden="true"><use href="#i-chev-down"/></svg>
+                      </button>
+                    </span>
+                  </span>
+                </div>
+                <div class="srow">
+                  <svg class="ico srow__ico" aria-hidden="true"><use href="#i-layers"/></svg>
+                  <span class="srow__copy"><b id="nordPerAllName">Every server in each city</b><small>about five thousand in all</small></span>
+                  <button class="toggle" id="nordPerAll" type="button" role="switch" aria-checked="false"
+                          aria-labelledby="nordPerAllName"><span></span></button>
+                </div>
                 <button class="prov__act" type="button" data-step="fetch" id="useNordvpnGet">
                   <svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>
                   <span class="prov__actcopy"><b>Get servers</b><small id="useNordvpnGetSay"></small></span>
@@ -901,6 +961,63 @@
               </div>
               <div class="prov__foot">
                 <button class="prov__do" id="useNordvpnDo" type="button" hidden></button>
+              </div>
+            </div>
+            <div class="prov" data-provider="firefox">
+              <div class="prov__head">
+                <span class="prov__badge"><svg class="prov__mark" aria-hidden="true"><use href="#i-ff"/></svg></span>
+                <span class="prov__copy">
+                  <span class="prov__name">Firefox VPN</span>
+                  <span class="prov__n" id="useFirefoxN">—</span>
+                </span>
+                <span class="prov__state" aria-hidden="true"></span>
+                <!-- Whether exits are drawn from Firefox VPN at all: on its row, and
+                     on its page. -->
+                <label class="prov__use" title="Use Firefox VPN">
+                  <input class="prov__in" type="checkbox" id="useFirefox" value="firefox" aria-label="Use Firefox VPN">
+                  <span class="prov__switch" aria-hidden="true"></span>
+                  <svg class="prov__tick" aria-hidden="true"><use href="#i-check"/></svg>
+                </label>
+                <svg class="ico prov__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              </div>
+              <ol class="prov__steps" id="useFirefoxSteps">
+                <li data-step="account">Account</li>
+                <li data-step="servers">Servers</li>
+                <li data-step="pinned">Pinned</li>
+              </ol>
+              <!-- The rest is the provider's own page: opened from its row, and
+                   everything about this one provider in one place. -->
+              <p class="prov__cap">ACCOUNTS</p>
+              <div class="prov__group">
+                <div class="prov__accts" data-for="firefox"></div>
+                <button class="prov__act" type="button" data-step="signin">
+                  <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>
+                  <span class="prov__actcopy"><b class="prov__addword">Add an account</b></span>
+                </button>
+              </div>
+              <div class="prov__group prov__fail">
+                <div class="srow">
+                  <svg class="ico srow__ico" aria-hidden="true"><use href="#i-swap"/></svg>
+                  <span class="srow__copy"><b id="failFirefoxName">Try the next account</b><small>when this one is turned away</small></span>
+                  <button class="toggle" id="failFirefox" type="button" role="switch" aria-checked="true"
+                          aria-labelledby="failFirefoxName" data-provider="firefox"><span></span></button>
+                </div>
+              </div>
+              <p class="prov__cap">SERVERS</p>
+              <div class="prov__group">
+                <button class="prov__act" type="button" data-step="fetch" id="useFirefoxGet">
+                  <svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>
+                  <span class="prov__actcopy"><b>Get servers</b><small id="useFirefoxGetSay"></small></span>
+                  <svg class="ico prov__actchev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+                </button>
+                <button class="prov__act" type="button" data-step="pin" id="useFirefoxPin">
+                  <svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg>
+                  <span class="prov__actcopy"><b>Pin servers</b><small id="useFirefoxPinSay"></small></span>
+                  <svg class="ico prov__actchev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+                </button>
+              </div>
+              <div class="prov__foot">
+                <button class="prov__do" id="useFirefoxDo" type="button" hidden></button>
               </div>
             </div>
           </div>
@@ -944,6 +1061,13 @@
         <svg class="prov__ghost" aria-hidden="true"><use href="#i-nv"/></svg>
         <span class="srow__copy"><b>NordVPN</b><small>your login, on NordVPN's own page</small></span>
         <span class="pill" id="addProvNordvpn">none</span>
+        <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+      </button>
+      <button class="srow srow--go" type="button" data-pick="firefox">
+        <span class="prov__badge prov__badge--ff"><svg class="prov__mark" aria-hidden="true"><use href="#i-ff"/></svg></span>
+        <svg class="prov__ghost" aria-hidden="true"><use href="#i-ff"/></svg>
+        <span class="srow__copy"><b>Firefox VPN</b><small>your Firefox account, on Mozilla's own page</small></span>
+        <span class="pill" id="addProvFirefox">none</span>
         <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
       </button>
     </section>
@@ -1381,20 +1505,22 @@
 
     <!-- 5½ · the light one. One exit per country, timed by how quickly its
          proxy answers - what the list's Fastest first is made of. -->
-    <p class="setcap">TESTING</p>
+    <p class="setcap">PING</p>
     <section class="pane scard sv" id="prefQuick">
       <div class="srow">
         <svg class="ico srow__ico" aria-hidden="true"><use href="#i-bolt"/></svg>
-        <span class="srow__copy"><b id="quickTitle">Testing exits</b><small>what the bolt on a country does</small></span>
+        <span class="srow__copy"><b id="quickTitle">The bolt on a country</b><small>the real ping, by hand</small></span>
       </div>
-      <p class="help" data-help-at="quickTitle">The bolt on a country tests its exits. Each one it
-        asks is a login with that provider's account, and too many of those
-        at once from one address is what gets an account locked. This is how
-        many exits of one provider are asked at the same time; providers
-        still run side by side.</p>
+      <p class="help" data-help-at="quickTitle">The bolt signs in to a country's exits
+        with your account and times them, so what it shows is what connecting
+        will get. Each sign-in counts against the account, so it only asks the
+        exits that Testing servers (in the country list) found alive, a
+        few of each provider at a time. Run Testing servers first. The number
+        below is how many exits of one provider the handshake stage asks at
+        once; providers still run side by side.</p>
       <div class="srow">
         <span class="srow__copy"><b id="reachPerCap">At once, per provider</b></span>
-        <span class="help" data-help-at="reachPerCap">Fewer is gentler on the account, more is quicker.</span>
+        <span class="help" data-help-at="reachPerCap">Fewer is gentler on your line, more is quicker.</span>
         <span class="stepper">
             <input class="field__in mono" id="reachPer" type="number"
                    min="1" max="24" step="1" inputmode="numeric"
@@ -1729,6 +1855,7 @@
         <button type="button" data-who="surfshark" aria-pressed="false"><svg class="xp__logo xp__logo--surfshark" aria-hidden="true"><use href="#i-ss"/></svg>Surfshark <span class="xp__n mono"></span></button>
         <button type="button" data-who="windscribe" aria-pressed="false"><svg class="xp__logo xp__logo--windscribe" aria-hidden="true"><use href="#i-ws"/></svg>Windscribe <span class="xp__n mono"></span></button>
         <button type="button" data-who="nordvpn" aria-pressed="false"><svg class="xp__logo xp__logo--nordvpn" aria-hidden="true"><use href="#i-nv"/></svg>NordVPN <span class="xp__n mono"></span></button>
+        <button type="button" data-who="firefox" aria-pressed="false"><svg class="xp__logo xp__logo--firefox" aria-hidden="true"><use href="#i-ff"/></svg>Firefox VPN <span class="xp__n mono"></span></button>
       </div>
       <div class="xp__list" id="xpList" role="group" aria-label="Servers"></div>
       <p class="note snote xp__empty" id="xpEmpty" hidden>Nothing matches.</p>
@@ -1809,6 +1936,7 @@
         <button type="button" data-who="surfshark" aria-pressed="false"><svg class="xp__logo xp__logo--surfshark" aria-hidden="true"><use href="#i-ss"/></svg>Surfshark <span class="xp__n mono"></span></button>
         <button type="button" data-who="windscribe" aria-pressed="false"><svg class="xp__logo xp__logo--windscribe" aria-hidden="true"><use href="#i-ws"/></svg>Windscribe <span class="xp__n mono"></span></button>
         <button type="button" data-who="nordvpn" aria-pressed="false"><svg class="xp__logo xp__logo--nordvpn" aria-hidden="true"><use href="#i-nv"/></svg>NordVPN <span class="xp__n mono"></span></button>
+        <button type="button" data-who="firefox" aria-pressed="false"><svg class="xp__logo xp__logo--firefox" aria-hidden="true"><use href="#i-ff"/></svg>Firefox VPN <span class="xp__n mono"></span></button>
       </div>
       <div class="xp__list" id="mcList" role="list" aria-label="Servers"></div>
       <p class="note snote xp__empty" id="mcEmpty" hidden>Nothing matches.</p>
@@ -1873,7 +2001,7 @@
       </button>
       <button class="srow srow--go" type="button" id="updateOpen" hidden>
         <svg class="ico srow__ico" aria-hidden="true"><use href="#i-folder"/></svg>
-        <span class="srow__copy"><b>Open the release page</b><small id="updateTag"></small></span>
+        <span class="srow__copy"><b id="updateOpenText">Open the release page</b><small id="updateTag"></small></span>
         <svg class="ico srow__chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
       </button>
     </section>
@@ -1935,6 +2063,14 @@
         looks every server up over DNS-over-HTTPS and keeps the address that is
         really it.</p>
     </section>
+    <section class="intro__slide" data-tint="#7fd6ff">
+      <div class="intro__art"><span class="intro__badge"><svg class="ico" aria-hidden="true"><use href="#i-gauge"/></svg></span></div>
+      <h2 class="first__title">Test first, then ping</h2>
+      <p class="first__say">First press Testing servers, in the country list: it
+        finds which servers are alive on your line and signs in to nothing. Then
+        the bolt on a country gives the real ping, and asks only the live ones -
+        so an account is never spent on servers that do not answer.</p>
+    </section>
     <section class="intro__slide" data-tint="#ff8fb8">
       <div class="intro__art"><span class="intro__badge"><svg class="ico" aria-hidden="true"><use href="#i-star"/></svg></span></div>
       <h2 class="first__title">One click, anywhere</h2>
@@ -1973,6 +2109,7 @@
         <button class="btn first__go" type="button" data-provider="surfshark"><svg class="first__mark" aria-hidden="true"><use href="#i-ss"/></svg>Surfshark</button>
         <button class="btn first__go" type="button" data-provider="windscribe"><svg class="first__mark" aria-hidden="true"><use href="#i-ws"/></svg>Windscribe</button>
         <button class="btn first__go" type="button" data-provider="nordvpn"><svg class="first__mark" aria-hidden="true"><use href="#i-nv"/></svg>NordVPN</button>
+        <button class="btn first__go" type="button" data-provider="firefox"><svg class="first__mark" aria-hidden="true"><use href="#i-ff"/></svg>Firefox VPN</button>
       </div>
     </div>
   </div>

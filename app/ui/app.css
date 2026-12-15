@@ -5664,7 +5664,17 @@ canvas.blob__body {
 }
 .ask__keep input { margin: 1px 0 0; accent-color: var(--ok); }
 .ask__row { display: flex; justify-content: flex-end; gap: 8px; }
-.ask__row .btn { padding: 0 14px; }
+.ask__row { align-items: stretch; }
+/* One height, one weight, one corner. The quiet button is 52px tall and
+   left-aligned everywhere else, and the filled one 44px: side by side they
+   read as two different kinds of thing instead of two answers. The quiet
+   one is the narrower, so the way in stays the bigger target. */
+.ask__row .btn {
+  flex: 1 1 0; height: 44px; padding: 0 14px; gap: 0;
+  justify-content: center; text-align: center;
+  font-size: 14px; font-weight: 700; border-radius: 13px;
+}
+.ask__row .btn--quiet { flex: 0 0 auto; min-width: 112px; font-weight: 600; }
 
 /* Three answers, sharing the strip the ways out use. */
 .seg--close { margin-top: 10px; }
@@ -7133,6 +7143,62 @@ canvas.blob__body {
 }
 #prefs .srow + .srow, #prefs .split > * + * { border-top: 1px solid var(--set-line); }
 #prefs .srow--go { cursor: pointer; }
+/* Time every country: how far the run is, under its row. Nothing is drawn
+   until it runs. */
+/* Testing servers, in the country list: a pill beside the sort icons. At
+   rest it is a quiet chip; running, it is filled - a saturated teal that
+   leans green - with dark ink, so the state reads from across the room and
+   the numbers in it are the progress. Done is a tick for a moment. */
+#picker .qpill {
+  position: relative; flex: none; margin-left: auto;
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 30px; padding: 0 12px 0 10px; border: 0; border-radius: 999px;
+  background: rgb(var(--wash) / 0.07); color: var(--text);
+  box-shadow: inset 0 0 0 1px rgb(var(--wash) / 0.1);
+  font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  transition: background .35s ease, color .35s ease, box-shadow .35s ease;
+}
+#picker .qpill:hover { background: rgb(var(--wash) / 0.12); }
+#picker .qpill:disabled { opacity: .45; cursor: default; }
+#picker .qpill:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#picker .qpill[data-busy='1'], #picker .qpill[data-phase='done'] {
+  background: linear-gradient(135deg, #1fcf8f, #22bfae); color: #04201a;
+  box-shadow: none;
+}
+#picker .qpill b { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#picker .quick__ico { position: relative; flex: none; width: 15px; height: 15px; color: var(--set-teal); }
+#picker .qpill[data-busy='1'] .quick__ico, #picker .qpill[data-phase='done'] .quick__ico { color: #04201a; }
+#picker .quick__ico .ico { position: absolute; inset: 0; width: 15px; height: 15px; transition: opacity .25s, transform .25s; }
+#picker .quick__tick { opacity: 0; transform: scale(.6); }
+#picker .quick__tick path { stroke-dasharray: 24; stroke-dashoffset: 24; }
+#picker .qpill[data-phase='done'] .quick__gauge { opacity: 0; transform: scale(.6); }
+#picker .qpill[data-phase='done'] .quick__tick { opacity: 1; transform: none; }
+#picker .qpill[data-phase='done'] .quick__tick path { stroke-dashoffset: 0; transition: stroke-dashoffset .45s .1s ease-out; }
+/* Only the needle turns, and by how far the run has got: from the bottom
+   left of the dial at nothing to the bottom right at everything, in one
+   smooth move per step rather than a swing for its own sake. */
+#picker .quick__needle {
+  transform-origin: 12px 14px;
+  transform: rotate(calc(-165deg + 240deg * var(--p, 0)));
+  transition: transform .9s cubic-bezier(.22, 1, .36, 1);
+}
+#picker .qpill[data-reset='1'] .quick__needle { transition: none; }
+/* The note, after a beat of resting on the pill. */
+#picker .quick__tip {
+  position: absolute; right: 14px; top: 100%; z-index: 6; width: min(250px, calc(100% - 28px));
+  margin-top: -2px; padding: 9px 11px; border-radius: 10px; font-size: 11.5px; line-height: 1.45;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgb(0 0 0 / .35);
+  opacity: 0; transform: translateY(-3px); pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+}
+#picker .qpill:hover ~ .quick__tip, #picker .qpill:focus-visible ~ .quick__tip {
+  opacity: 1; transform: none; transition-delay: .45s;
+}
+@media (prefers-reduced-motion: reduce) {
+  #picker .quick__needle { transition: none; }
+}
+#prefs #quickSaid:empty { display: none; }
 #prefs .srow--go:hover { background: var(--set-card2); }
 #prefs .srow--go:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 #prefs .srow[hidden] { display: none; }
@@ -8349,7 +8415,7 @@ canvas.blob__body {
 :root[data-theme='white'] #prefs .xp__logo--windscribe { color: #2f6fc0; }
 #prefs .xp__row[hidden] { display: none; }
 #prefs .xp__who {
-  display: flex; gap: 6px; padding: 8px 12px;
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px;
   border-bottom: 1px solid var(--set-line, rgb(var(--wash) / 0.08));
 }
 #prefs .xp__who button {
@@ -8905,3 +8971,62 @@ canvas.blob__body {
   #prefs #addProv .srow:hover .prov__ghost,
   #prefs #addProv .srow:focus-visible .prov__ghost { transform: translateY(-50%) rotate(-9deg); }
 }
+
+/* ---------------------------------------------------------------- what's new */
+
+/* The one sheet that is a window rather than a screen: it opens once after an
+   update, in the middle, over the app, and is gone for good. `.sheet` is the
+   whole window, so each of its rules is undone here - and only for [open],
+   for the reason in the note above `.sheet`. */
+.sheet.sheet--notes[open] {
+  width: min(440px, calc(100% - 32px));
+  height: auto;
+  max-height: min(560px, calc(100% - 48px));
+  margin: auto;
+  border: 1px solid var(--set-line, rgb(var(--wash) / 0.1));
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.5);
+}
+.sheet--notes .sheet__top { min-height: 0; padding: 18px 20px 6px; }
+.sheet--notes .sheet__title { font-size: 20px; line-height: 26px; }
+.sheet--notes .news { padding: 4px 20px 6px; }
+.news__rel + .news__rel { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgb(var(--wash) / 0.07); }
+.news__ver {
+  display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px;
+  color: var(--text-muted); font-size: 12px; font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.news__date { font-weight: 400; opacity: 0.6; }
+.news__list { list-style: none; margin: 0; padding: 0; }
+.news__list li {
+  position: relative; padding: 6px 0 6px 16px;
+  font-size: 13.5px; line-height: 20px; color: var(--text);
+}
+/* A short rule rather than a bullet: the list is a few plain sentences. */
+.news__list li::before {
+  content: ''; position: absolute; left: 0; top: 16px; width: 7px; height: 1px;
+  background: var(--ok); opacity: 0.8;
+}
+.news__foot { display: flex; justify-content: flex-end; padding: 10px 20px 18px; }
+
+/* ------------------------------------------------------- Firefox VPN */
+/* Dressed as NordVPN is: the card's own grey tile with the mark in the text
+   colour, and on its own page the other cards step out of the way. Its
+   orange is kept for the list's tag and the add-account tile. */
+#prefs .screen[data-prov] .prov[data-provider="firefox"] .prov__badge { background: var(--set-card2); }
+#prefs .screen[data-prov] .prov[data-provider="firefox"] .prov__mark { color: var(--text); }
+#prefs .prov__badge--ff { background: var(--set-card2); }
+#prefs .prov__badge--ff .prov__mark { width: 24px; height: 24px; color: var(--text); }
+#prefs .screen[data-prov="firefox"] .prov:not([data-provider="firefox"]) { display: none; }
+#acctDlg .addacct__hero[data-provider='firefox'] .addacct__badge { background: var(--set-card2); }
+#acctDlg .addacct__hero[data-provider='firefox'] .addacct__mark { color: var(--text); }
+#prefs .xp__logo--firefox { color: var(--text-off); }
+:root { --brand-ff: #ff9a47; --tile-ff: #3b1f0c; --ink-ff: #ffab63; }
+:root[data-theme='white'] { --brand-ff: #c75a0a; }
+.prov[data-provider='firefox'], .addacct__hero[data-provider='firefox'],
+[data-provider='firefox'], [data-pick='firefox'] {
+  --brand: var(--brand-ff); --tile: var(--tile-ff); --ink: var(--ink-ff);
+}
+#prefs #addProv [data-pick='firefox'] .prov__mark { width: 33px; height: 33px; }
+#acctDlg .addacct__hero[data-provider='firefox'] .addacct__mark { width: 36px; height: 36px; }
+#prefs .xp__logo--firefox, :root[data-theme='white'] #prefs .xp__logo--firefox { color: var(--brand-ff); }

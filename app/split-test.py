@@ -351,6 +351,46 @@ def test_worker_carries_a_listed_connect_straight():
     assert b'hello from the site' in got, got
 
 
+def test_meter_counts_the_exit_not_the_line():
+    # A connection split tunnelling takes around the exit is still carried by
+    # the worker, and its bytes still show on the host list - but they never
+    # crossed the exit, so they are not in the meter that says how much of
+    # it has been used.
+    px = load_worker()
+    up, down = px.METER['up'], px.METER['down']
+
+    through = px.Carried(app='chrome.exe', pid=1)
+    through.going_to('example.com:443')
+    through.moved('up', 100)
+    through.moved('down', 1000)
+
+    around = px.Carried(app='chrome.exe', pid=1)
+    around.going_to('digikala.com:443')
+    around.straight()
+    around.moved('up', 5000)
+    around.moved('down', 90000)
+
+    assert px.METER['up'] - up == 100, px.METER
+    assert px.METER['down'] - down == 1000, px.METER
+    rows = {r['host']: r for r in px.LEDGER.snapshot(50)[0]}
+    assert rows['digikala.com']['down'] == 90000 and rows['digikala.com']['direct'] is True
+    assert rows['example.com']['down'] == 1000 and 'direct' not in rows['example.com']
+
+    # No row yet (no name to file the bytes under): still not the exit's.
+    anon = px.Carried()
+    anon.straight()
+    anon.moved('down', 777)
+    assert px.METER['down'] - down == 1000, px.METER
+
+    # A kept-alive connection that goes to another host is decided afresh.
+    ka = px.Carried(app='curl.exe', pid=2)
+    ka.going_to('digikala.com:443')
+    ka.straight()
+    ka.going_to('example.org:443')
+    ka.moved('up', 10)
+    assert px.METER['up'] - up == 110, px.METER
+
+
 def test_tells_an_iranian_server_address():
     # The notice beside "Checking the exits" asks this of the user's server.
     if not split.iran_lists()[1]:

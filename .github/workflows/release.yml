@@ -47,7 +47,10 @@ jobs:
       # answers 404 whenever an Android release is the latest.
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tunnel/install-server.sh
+          sparse-checkout: |
+            tunnel/install-server.sh
+            whatsnew.json
+            .github/release-notes.py
           sparse-checkout-cone-mode: false
       # A called workflow's artifacts belong to this run, so they are here to
       # be picked up rather than fetched across runs.
@@ -61,6 +64,26 @@ jobs:
       - name: name it after the tag
         run: mv apk/*.apk "relay-${GITHUB_REF_NAME}.apk"
 
+      # What changed, from the same list the app shows once after updating,
+      # above the fixed text. No entry for this version: the fixed text alone.
+      - name: release text
+        run: |
+          {
+            python3 .github/release-notes.py android "$GITHUB_REF_NAME"
+            echo
+            cat <<'TEXT'
+          On the phone: download, allow this browser to install unknown
+          apps, open it. Configs and the sign-in go in from inside the app;
+          no cable is needed.
+
+          Signed with the release key when one is configured for this
+          repository, and with the debug key otherwise - the build log says
+          which. A build signed with a different key cannot be installed
+          over this one; it has to be uninstalled first, and that takes the
+          pinned folder with it.
+          TEXT
+          } > release-text.md
+
       - uses: softprops/action-gh-release@v2
         with:
           # The relay server's installer rides on every release, so the
@@ -70,13 +93,4 @@ jobs:
           files: |
             relay-${{ github.ref_name }}.apk
             tunnel/install-server.sh
-          body: |
-            On the phone: download, allow this browser to install unknown
-            apps, open it. Configs and the sign-in go in from inside the app;
-            no cable is needed.
-
-            Signed with the release key when one is configured for this
-            repository, and with the debug key otherwise - the build log says
-            which. A build signed with a different key cannot be installed
-            over this one; it has to be uninstalled first, and that takes the
-            pinned folder with it.
+          body_path: release-text.md

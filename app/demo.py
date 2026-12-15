@@ -69,6 +69,17 @@ WINDSCRIBE = [
     ('ro', 'buc', 'Bucharest'), ('no', 'osl', 'Oslo'), ('hk', 'hkg', 'Hong Kong'),
     ('es', 'mad', 'Madrid'),
 ]
+# Firefox VPN: one server a country, as Mozilla publishes it. Some of them
+# are `locked`, which a free account is let through anyway.
+FIREFOX = [
+    ('de', 'Germany', 'Berlin', 'ber'), ('nl', 'Netherlands', 'Amsterdam', 'ams'),
+    ('fr', 'France', 'Paris', 'par'), ('gb', 'United Kingdom', 'London', 'lon'),
+    ('us', 'United States', 'New York', 'nyc'), ('ca', 'Canada', 'Toronto', 'tor'),
+    ('se', 'Sweden', 'Stockholm', 'sto'), ('ch', 'Switzerland', 'Zurich', 'zur'),
+    ('jp', 'Japan', 'Tokyo', 'tok'), ('sg', 'Singapore', 'Singapore', 'sng'),
+    ('au', 'Australia', 'Sydney', 'syd'), ('fi', 'Finland', 'Helsinki', 'hel'),
+    ('it', 'Italy', 'Milan', 'mil'), ('es', 'Spain', 'Madrid', 'mad'),
+]
 # Bumped when the fleet above changes: the demo's servers are written again.
 FLEET_VERSION = 2
 HOME_IP = '5.160.40.21'     # "your address" before connecting, an Iranian one
@@ -299,6 +310,60 @@ def _install_providers(surfshark, windscribe):
     windscribe.account_status = account_status
 
 
+def _install_firefox(firefox):
+    """Firefox VPN without Mozilla: a made-up list, addresses and pass."""
+    def servers(timeout=None, include_locked=True):
+        return [{'country': code, 'name': name, 'city': city,
+                 'host': f'{short}1.m1.fastly-masque.net', 'port': 2499,
+                 'locked': code not in ('de', 'nl', 'us')}
+                for code, name, city, short in FIREFOX]
+
+    def _fresh(force=False, margin=0):
+        quota = {'limit': 50 * 1024 ** 3, 'remaining': 41 * 1024 ** 3,
+                 'reset': '2027-01-01T00:00:00Z'}
+        firefox._write_private(firefox.AUTH_FILE, 'bearer\ndemo-pass\n')
+        firefox._save_state(exp=time.time() + 600, at=int(time.time()), quota=quota)
+        return firefox.state()
+
+    firefox.servers = servers
+    firefox.resolve = lambda host, timeout=8: fake_ip(host)
+    firefox.complete = lambda session: {'refresh': 'demo-refresh'}
+    firefox.activate = lambda refresh: (firefox.save_account(refresh), _fresh())[1]
+    firefox.ensure_pass = _fresh
+    firefox.touch = lambda: None
+
+
+def _seed_firefox(firefox, accounts, pin):
+    """One Firefox account, signed in and with its servers pinned, so the
+    demo opens with it. Once: the marker says it was done, and a person who
+    removed it is not given it back."""
+    import json
+    assert paths.DEMO, 'the demo seeds only its own folder'
+    mark = os.path.join(paths.STATE_DIR, 'demo-firefox.json')
+    if os.path.isfile(mark):
+        return
+    account = accounts.put(accounts.FIREFOX, 'Firefox demo',
+                           'demo-firefox@example.test',
+                           proxy=('refresh', 'demo-refresh'))
+    if accounts.is_active(account):
+        firefox.activate('demo-refresh')
+    firefox.write_configs(dest=pin.out_dir())
+    # A demo that has been used already remembers which providers the list
+    # is drawn from; the new one has to be among them to be seen.
+    path = os.path.join(paths.STATE_DIR, 'settings.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            saved = json.load(f)
+        if isinstance(saved.get('providers'), list) and 'firefox' not in saved['providers']:
+            saved['providers'].append('firefox')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(saved, f, indent=2)
+    except (OSError, ValueError):
+        pass
+    with open(mark, 'w', encoding='utf-8') as f:
+        json.dump({'version': 1}, f)
+
+
 # ---------------------------------------------------------------- pinning
 
 REMOTE = re.compile(r'^remote\s+\S+(\s+\d+)?', re.M)
@@ -375,6 +440,13 @@ def install_api(Api, accounts):
     def demoAccounts(self):
         return {'ok': True, 'accounts': ACCOUNTS}
 
+    def firefoxSignIn(self, label=''):
+        # Mozilla's page is a window of its own; the demo has nothing to show
+        # in it, so the sign-in is simply over.
+        time.sleep(0.8)
+        return self._fx_finish('0' * 64, 'demo-firefox@example.test', label)
+
+    Api.firefoxSignIn = firefoxSignIn
     Api.fixLanShareFirewall = fixLanShareFirewall
     Api.demoAccounts = demoAccounts
 
@@ -382,7 +454,9 @@ def install_api(Api, accounts):
 def install():
     """Swap the outward-facing parts for stand-ins. Called once, before the
     engine or the window exist."""
+    import accounts
     import engine
+    import firefox
     import oneinstance
     import pin
     import surfshark
@@ -402,8 +476,10 @@ def install():
     _install_providers(surfshark, windscribe)
     _install_pin(pin, sweep)
     _install_multi()
+    _install_firefox(firefox)
     os.makedirs(paths.STATE_DIR, exist_ok=True)
     _seed(surfshark, windscribe, pin, sweep)
+    _seed_firefox(firefox, accounts, pin)
 
 
 def _install_multi():

@@ -146,6 +146,10 @@ data class StateTone(val a: Color, val b: Color, val c: Color, val glow: Color, 
 private fun glow(r: Int, g: Int, b: Int, a: Float) = Color(r, g, b, (a * 255).toInt())
 
 /**
+ * Connected is the desktop's jade (app.css, `#hero[data-orb='old'][data-state='on']`):
+ * a pale crown, a deep green waist, a near-black green underneath. The mint
+ * into cyan it had before put a blue waist on the sphere.
+ *
  * The look per state. Two sets: the traffic light (silver off, yellow
  * working, green on, red failed - read at a glance, across a room) and the desktop's own app.css
  * colours, lavender at rest. Which one is Look and feel's choice, read from
@@ -158,7 +162,7 @@ fun toneOf(mode: Mode): StateTone = if (Tone.signal) when (mode) {
         glow(170, 178, 192, 0.30f), Color(0xFFB4BBC7))
     Mode.BUSY -> StateTone(Color(0xFFFFE27A), Color(0xFFFFC24B), Color(0xFFB9791A),
         glow(255, 200, 70, 0.42f), Color(0xFFFFD261))
-    Mode.ON -> StateTone(Color(0xFF71F1BD), Color(0xFF3DD4EE), Color(0xFF087E6A),
+    Mode.ON -> StateTone(Color(0xFF9FE6BF), Color(0xFF2F8F5F), Color(0xFF0F3B27),
         glow(48, 218, 171, 0.42f), Color(0xFF61EFBF))
     Mode.FAIL -> StateTone(Color(0xFFFF4D7A), Color(0xFFC2185B), Color(0xFF4E0A26),
         glow(220, 40, 90, 0.42f), Color(0xFFFF4D7A))
@@ -167,7 +171,7 @@ fun toneOf(mode: Mode): StateTone = if (Tone.signal) when (mode) {
         glow(102, 90, 231, 0.48f), Color(0xFF8C82FF))
     Mode.BUSY -> StateTone(Color(0xFFFFCB67), Color(0xFFFF778E), Color(0xFF9B4BDA),
         glow(255, 156, 83, 0.42f), Color(0xFFFFC761))
-    Mode.ON -> StateTone(Color(0xFF71F1BD), Color(0xFF3DD4EE), Color(0xFF087E6A),
+    Mode.ON -> StateTone(Color(0xFF9FE6BF), Color(0xFF2F8F5F), Color(0xFF0F3B27),
         glow(48, 218, 171, 0.42f), Color(0xFF61EFBF))
     Mode.FAIL -> StateTone(Color(0xFFFF8495), Color(0xFFB968E7), Color(0xFF8B2849),
         glow(223, 70, 106, 0.36f), Color(0xFFFF8F9B))

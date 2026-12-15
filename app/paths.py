@@ -55,6 +55,9 @@ ICON = os.path.join(RES_DIR, 'assets', 'app.ico')
 ICON_PNG = os.path.join(RES_DIR, 'assets', 'app.png')
 # Written by build.py from the release tag; absent when run from source.
 VERSION_TXT = os.path.join(RES_DIR, 'version.txt')
+# What changed in each release, for the window shown once after an update:
+# bundled beside version.txt, and at the top of the repository from source.
+WHATSNEW_JSON = os.path.join(RES_DIR if FROZEN else DATA_DIR, 'whatsnew.json')
 STATE_DIR = os.path.join(DATA_DIR, '.state')
 AUTH_FILE = os.path.join(DATA_DIR, '.ovpn-auth')
 SAVED_PROXY = os.path.join(STATE_DIR, 'system-proxy-before.json')
@@ -362,9 +365,17 @@ NORD_PROXY_SUFFIX = '.proxy.nordvpn.com'
 NORD_PROXY_PORT = 89
 
 
+# Firefox VPN's are Mozilla's, behind Fastly, on 2499 (app/firefox.py).
+FIREFOX_PROXY_SUFFIX = '.fastly-masque.net'
+FIREFOX_PROXY_PORT = 2499
+
+
 def exit_port(host):
-    if (host or '').lower().endswith(NORD_PROXY_SUFFIX):
+    host = (host or '').lower()
+    if host.endswith(NORD_PROXY_SUFFIX):
         return NORD_PROXY_PORT
+    if host.endswith(FIREFOX_PROXY_SUFFIX):
+        return FIREFOX_PROXY_PORT
     return 443
 
 

@@ -3,6 +3,7 @@ package relay
 import (
 	"encoding/json"
 	"errors"
+	"net"
 
 	"github.com/ERelay/ovpn-pin/mobile/core"
 )
@@ -90,4 +91,70 @@ func (c *Client) LANShareJSON() string {
 	}
 	b, _ := json.Marshal(st)
 	return string(b)
+}
+
+// StartPageProxy opens a proxy for one window of this app's own - a provider's
+// sign-in page - and answers its port: 127.0.0.1:port speaks HTTP and SOCKS5,
+// and whatever reaches it leaves by the way out that is carrying now.
+//
+// This is the one thing the app cannot do for itself. Android leaves this
+// process out of its own tunnel (it has to, or the socket to the exit would
+// loop), so a WebView here goes out on the bare line - the very line that
+// cannot reach NordVPN, which is why someone is using Relay to sign in. The
+// API calls already get through (core.Fetch goes via the live way); a page
+// has no such hook, so it is handed a proxy to point at instead.
+//
+// Loopback only, no password: nothing but this device can ask, and nothing of
+// the LAN share's settings (port, password, who may join) is touched, so
+// signing in does not depend on, or disturb, whether sharing is on.
+//
+// An error when no tunnel is up - there is nothing for a page to borrow - or
+// when this platform has no tunnel at all. Already open: the old one is
+// replaced, so a second window never inherits the first one's port.
+func (c *Client) StartPageProxy() (int, error) {
+	c.mu.Lock()
+	t, old := c.tunnel, c.page
+	c.page = nil
+	c.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	if t == nil {
+		return 0, errors.New("no tunnel is up")
+	}
+	be := t.LANBackend()
+	if be == nil {
+		return 0, errors.New("a page proxy needs a tunnel, which this platform does not have")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	p := core.NewLANProxy(be, "")
+	p.LoopbackOnly()
+	if err := p.Serve(ln); err != nil {
+		return 0, err
+	}
+
+	c.mu.Lock()
+	if c.tunnel != t {
+		// The tunnel went away while the port was being opened.
+		c.mu.Unlock()
+		p.Close()
+		return 0, errors.New("the tunnel stopped")
+	}
+	c.page = p
+	c.mu.Unlock()
+	return p.Port(), nil
+}
+
+// StopPageProxy closes the page's proxy. Safe when it is not open.
+func (c *Client) StopPageProxy() {
+	c.mu.Lock()
+	p := c.page
+	c.page = nil
+	c.mu.Unlock()
+	if p != nil {
+		p.Close()
+	}
 }

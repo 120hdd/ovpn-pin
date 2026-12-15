@@ -162,7 +162,8 @@ object Providers {
      * pinned, straight into the folder the app reads - there is no inbox and
      * no pin step after.
      */
-    fun nordvpn(): JSONObject = JSONObject(Relay.nordServersJSON(PATIENCE))
+    fun nordvpn(perCity: Int): JSONObject =
+        JSONObject(Relay.nordServersJSON(PATIENCE, perCity.toLong()))
 
     /**
      * Start a NordVPN sign-in: the page to open in the window, and the attempt

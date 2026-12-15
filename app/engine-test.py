@@ -475,6 +475,109 @@ def test_signin_budget():
         check('back to the first, it is still held', e._still(e.turned_away, auth))
 
 
+def test_timing_signs_in_to_nothing():
+    section('timing an exit is a handshake, not a sign-in')
+    names = [f'de-ber.nv.de{i}.proxy.nordvpn.com_1.2.3.{i}.ovpn' for i in range(3)]
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, name in enumerate(names):
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write(f'# pinned\n#   de{i}.proxy.nordvpn.com -> 1.2.3.{i}\n'
+                        f'client\nremote 1.2.3.{i} 89\n')
+        old = engine.REACH_PATH
+        engine.REACH_PATH = os.path.join(tmp, 'reach.json')
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            # Nothing may ask for a credential, spend a sign-in or say
+            # "turned away": a test run is not a connection.
+            def boom(*a, **k):
+                raise AssertionError('timing asked for a sign-in')
+            e.ask_exit = boom
+            e.with_credentials = boom
+            e.signins.take = boom
+            e._keep(e.turned_away, e.auth_file_for(e.servers()[0]))
+
+            dialled = []
+
+            class FakeTls:
+                def close(self):
+                    pass
+
+            def connect(self, timeout=20):
+                dialled.append((self.ip, self.port, self.host, timeout))
+                if self.ip.endswith('.2'):
+                    raise OSError('timed out')
+                return FakeTls()
+            was = px.Exit.connect
+            px.Exit.connect = connect
+            e.tcp_ping = lambda ip, port=443, timeout=4, bind=None: 0.05
+            try:
+                out = e.test_reach(lambda p: None, check='tls')
+            finally:
+                px.Exit.connect = was
+            rec = e.reach()
+            good = [n for n in names if rec.get(n, {}).get('ok')]
+            check('every exit was handshaken', len(dialled) == 3, str(dialled))
+            check('Nord is dialled on 89, with its own name',
+                  all(d[1] == 89 and d[2].endswith('.proxy.nordvpn.com') for d in dialled))
+            check('the two that answered are ok, marked as a TLS check',
+                  len(good) == 2 and all(rec[n].get('check') == 'tls' for n in good), str(rec))
+            check('the one that did not is not',
+                  rec[names[2]].get('ok') is False and 'timed out' in rec[names[2]].get('why', ''))
+            check('the run says how many answered', out['ok'] == 2 and out['refused'] == 0, str(out))
+        finally:
+            engine.REACH_PATH = old
+
+
+def test_the_bolt_only_signs_in_to_what_is_alive():
+    section('the bolt: alive first, then the account')
+    names = [f'de-ber.nv.de{i}.proxy.nordvpn.com_1.2.3.{i}.ovpn' for i in range(4)]
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, name in enumerate(names):
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write(f'# pinned\n#   de{i}.proxy.nordvpn.com -> 1.2.3.{i}\n'
+                        f'client\nremote 1.2.3.{i} 89\n')
+        old = engine.REACH_PATH
+        engine.REACH_PATH = os.path.join(tmp, 'reach.json')
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            # 0: found alive a minute ago, so believed. 1: never tested.
+            # 2: never tested and dead. 3: answers nothing at all.
+            e._save_reach({names[0]: {'ok': True, 'ms': 40, 'at': int(time.time()) - 60,
+                                      'check': 'tls'}})
+            handshaken, signed_in = [], []
+            e.with_credentials = lambda pool: (pool, {})
+
+            def tls_check(s, timeout=6):
+                handshaken.append(s.file)
+                if s.file == names[2]:
+                    raise OSError('timed out')
+                return 0.2, '1.2.3.1', 'h'
+
+            def ask_exit(s, creds, timeout=6):
+                signed_in.append(s.file)
+                return 0.3, '1.2.3.1', 'h'
+
+            e.tls_check, e.ask_exit = tls_check, ask_exit
+            e.tcp_ping = lambda ip, port=443, timeout=4, bind=None: (
+                (_ for _ in ()).throw(OSError('no answer')) if ip.endswith('.3') else 0.05)
+            out = e.test_reach(lambda p: None)
+            rec = e.reach()
+            check('only the ones that answered a handshake were signed in to',
+                  sorted(signed_in) == sorted([names[0], names[1]]), str(signed_in))
+            check('the one found alive a minute ago was not handshaken again',
+                  names[0] not in handshaken, str(handshaken))
+            check('the unknown ones were, and the dead one stopped there',
+                  names[1] in handshaken and names[2] in handshaken and names[2] not in signed_in)
+            check('the one that never answered a ping was neither',
+                  names[3] not in handshaken and names[3] not in signed_in)
+            check('marked as a login test, and the dead ones as dead',
+                  rec[names[1]].get('check') == 'login' and rec[names[2]].get('ok') is False
+                  and rec[names[3]].get('ok') is False, str(rec))
+            check('the run counts the ones that took the account', out['ok'] == 2, str(out))
+        finally:
+            engine.REACH_PATH = old
+
+
 def main():
     print(__doc__.strip().splitlines()[0])
     test_alive()
@@ -488,6 +591,8 @@ def main():
     test_race_says_why_and_learns()
     test_place_is_not_the_account()
     test_signin_budget()
+    test_timing_signs_in_to_nothing()
+    test_the_bolt_only_signs_in_to_what_is_alive()
     print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
     for name in FAIL:
         print(f'  failed: {name}')

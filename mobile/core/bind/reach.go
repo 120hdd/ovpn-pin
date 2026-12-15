@@ -43,7 +43,10 @@ var (
 // it with CancelReach. Returns the run in the shape onReachDone reads, minus
 // the country list - which the caller splices in, because it has to reload
 // the catalogue afterwards anyway and doing it twice would be two scans.
-func (c *Client) TestReach(code string, timeoutMs, width int, p ReachProgress) (out string) {
+//
+// `check` is "tls" for Testing servers - a handshake, nothing signed in to - or
+// "login" for the real ping, which signs in and only to exits found alive.
+func (c *Client) TestReach(code string, timeoutMs, width int, check string, p ReachProgress) (out string) {
 	defer said(&out)
 
 	c.mu.Lock()
@@ -82,7 +85,7 @@ func (c *Client) TestReach(code string, timeoutMs, width int, p ReachProgress) (
 	}
 
 	tested, total, ok, refusedBy, cancelled, err := core.TestReach(
-		pool, logins, core.LoadReach(), ms(timeoutMs), width, progress, stop)
+		pool, logins, core.LoadReach(), ms(timeoutMs), width, check, progress, stop)
 	if err != nil {
 		return refused(err.Error())
 	}

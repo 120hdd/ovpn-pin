@@ -201,10 +201,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
+          # What changed, from the same list the app shows once after
+          # updating, above the fixed text. No entry for this version: the
+          # fixed text alone.
+          $fixed = "Windows x64 portable desktop build. Extract the whole ZIP before running Relay.exe. The bundle includes credential-free starter servers for Surfshark and Windscribe; add your own provider account in the app. Relay stores accounts, settings and server data under %LOCALAPPDATA%\Relay, so it can run from Program Files without Administrator access. Existing data beside the EXE is imported on first run. Accounts and credentials are not included in the download. This executable is not code-signed, so Windows may show a SmartScreen warning. Verify the accompanying SHA-256 file before running it."
+          $what = (python .github/release-notes.py desktop "$env:GITHUB_REF_NAME") -join "`n"
+          $text = if ($what.Trim()) { "$what`n`n$fixed" } else { $fixed }
+          Set-Content -LiteralPath release-text.md -Value $text -Encoding utf8
           gh release create "$env:GITHUB_REF_NAME" `
             "$env:RELEASE_ZIP" `
             "${env:RELEASE_ZIP}.sha256" `
             tunnel/install-server.sh `
             --title "Relay $env:GITHUB_REF_NAME" `
             --generate-notes `
-            --notes "Windows x64 portable desktop build. Extract the whole ZIP before running Relay.exe. The bundle includes credential-free starter servers for Surfshark and Windscribe; add your own provider account in the app. Relay stores accounts, settings and server data under %LOCALAPPDATA%\Relay, so it can run from Program Files without Administrator access. Existing data beside the EXE is imported on first run. Accounts and credentials are not included in the download. This executable is not code-signed, so Windows may show a SmartScreen warning. Verify the accompanying SHA-256 file before running it."
+            --notes-file release-text.md

@@ -18,8 +18,15 @@ import java.net.URL
  */
 object Updates {
 
-    const val PAGE = "https://github.com/ERelay/ovpn-pin/releases"
-    private const val RELEASES = "https://api.github.com/repos/ERelay/ovpn-pin/releases?per_page=30"
+    const val PAGE = "https://github.com/120hdd/ovpn-pin/releases"
+
+    /**
+     * By the repository's number, not its name: the project has moved between
+     * owners (ERelay/ovpn-pin answers 301 to where it is now), and a copy
+     * that asks by name stops hearing of new versions the day the old name
+     * is taken by somebody else.
+     */
+    private const val RELEASES = "https://api.github.com/repositories/1338867525/releases?per_page=30"
     private val TAG = Regex("^android-v(\\d+(?:\\.\\d+){0,3})$")
 
     /** What the button says. [newer] is null when nothing could be compared. */

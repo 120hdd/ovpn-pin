@@ -261,6 +261,16 @@ class RelayCore(private val app: Application) {
     private val _events = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: kotlinx.coroutines.flow.SharedFlow<String> = _events
 
+    /** How many of each NordVPN city's servers to keep: any number, 0 for every one. */
+    private val _nordPerCity = MutableStateFlow(prefs.getInt("nordPerCity", 10).coerceIn(0, 500))
+    val nordPerCity: StateFlow<Int> = _nordPerCity.asStateFlow()
+
+    fun setNordPerCity(n: Int) {
+        val clean = if (n < 0) 10 else n.coerceAtMost(500)
+        prefs.edit().putInt("nordPerCity", clean).apply()
+        _nordPerCity.value = clean
+    }
+
     private val _quickAt = MutableStateFlow(prefs.getLong("quickAt", 0L))
     /** When one exit per country was last timed, in epoch milliseconds; 0 for never. */
     val quickAt: StateFlow<Long> = _quickAt.asStateFlow()
@@ -670,15 +680,21 @@ class RelayCore(private val app: Application) {
         }
     }
 
-    /** Summed from the same rows the log sheet lists, so the two never disagree. */
+    /**
+     * Summed from the same rows the log sheet lists, so the two never
+     * disagree - minus the rows split tunnelling took around the exit. They
+     * stay in the list, marked, but they are the line's bytes and not the
+     * exit's, and the meter is how much of the exit has been used.
+     */
     private fun readTraffic(): Traffic {
         var up = 0L
         var down = 0L
         var open = 0
         for (r in parseHosts(RelayVpnService.hostsJSON())) {
+            open += r.live
+            if (r.direct) continue
             up += r.up
             down += r.down
-            open += r.live
         }
         val now = System.nanoTime()
         val seconds = if (lastAt == 0L) 0.0 else (now - lastAt) / 1e9
@@ -1285,6 +1301,10 @@ class RelayCore(private val app: Application) {
      * connections and the answers stop being about the exits.
      */
     fun testReach(code: String, timeoutMs: Long = 5000L, width: Long = 12L): Said {
+        // Testing servers (the whole list) is a handshake and signs in to
+        // nothing. A country's bolt is the real ping: it signs in, and only to
+        // the exits found alive.
+        val check = if (code == QUICK) "tls" else "login"
         if (_reach.value.running) return Said.no("A test is already running.")
         if (otherVpn()) {
             return Said.no("Another VPN is on. Its tunnel would answer for every server - " +
@@ -1296,12 +1316,30 @@ class RelayCore(private val app: Application) {
         val total = pool.lines().count { it.isNotBlank() }
         _reach.value = ReachRun(code = code, total = total, running = true)
         scope.launch {
+            var againFrom = 0
             val answer = try {
-                JSONObject(c.testReach(code, timeoutMs, width, object : ReachProgress {
+                JSONObject(c.testReach(code, timeoutMs, width, check, object : ReachProgress {
                     override fun onReach(payload: String) {
                         val p = try { JSONObject(payload) } catch (e: Exception) { return }
-                        _reach.update { it.copy(done = p.optInt("done", it.done),
-                            total = p.optInt("total", it.total)) }
+                        val phase = p.optString("phase")
+                        val again = p.optInt("again", 0)
+                        if (again > againFrom) againFrom = again
+                        _reach.update {
+                            val done = p.optInt("done", it.done)
+                            val all = p.optInt("total", it.total)
+                            val part = if (all > 0) done.toFloat() / all else 0f
+                            // Three stages weighed by what they cost on a real
+                            // line - about 35% pinging, 10% the second look,
+                            // 55% handshakes - and never backwards.
+                            val at = when {
+                                again > 0 -> 0.35f + 0.10f * (1f - again.toFloat() / againFrom.coerceAtLeast(1))
+                                phase == "pinging" -> 0.35f * part
+                                else -> 0.45f + 0.55f * part
+                            }
+                            it.copy(done = done, total = all, phase = phase, again = again,
+                                login = p.optBoolean("login", it.login),
+                                progress = maxOf(it.progress, at.coerceIn(0f, 1f)))
+                        }
                     }
                 }))
             } catch (e: Exception) {
@@ -1314,7 +1352,7 @@ class RelayCore(private val app: Application) {
                         "Settings → Accounts." else it
                 }
                 answer.optBoolean("cancelled") -> "Stopped."
-                code == QUICK -> "${answer.optInt("answered")} of ${answer.optInt("tested")} countries answered."
+                code == QUICK -> "${answer.optInt("answered")} of ${answer.optInt("total")} servers alive."
                 // Of every server in the test, not only the ones that answered a
                 // ping - otherwise a city where nothing got through says "0 of 0".
                 else -> answer.optInt("total").let { n ->
@@ -1327,7 +1365,12 @@ class RelayCore(private val app: Application) {
                 prefs.edit().putLong("quickAt", now).apply()
                 _quickAt.value = now
             }
-            _reach.value = ReachRun(code = code, running = false, said = said)
+            val finished = code == QUICK && answer.optBoolean("ok") && !answer.optBoolean("cancelled") &&
+                answer.optInt("answered") > 0
+            _reach.value = ReachRun(code = code, running = false, said = said,
+                progress = if (finished) 1f else 0f,
+                doneAt = if (finished) System.currentTimeMillis() else 0L,
+                answered = if (finished) answer.optInt("answered") else 0)
             refreshList()
             refreshDead()
         }
@@ -1335,9 +1378,11 @@ class RelayCore(private val app: Application) {
     }
 
     /**
-     * One exit per country, so every row of the list has a time. Six at a
-     * time with a short wait: a few dozen small requests, gentle on the line
-     * and on the providers' logins.
+     * Testing servers: which exits are alive on this line, over the whole
+     * list. A ping and a TLS handshake each, nothing signed in to - so it can
+     * be pressed as often as it is wanted and counts against no account. The
+     * bolt on a country is its second half: the real ping, with the account,
+     * and only to what this found alive.
      *
      * Only with the tunnel down. Through it, every exit would be timed from
      * wherever the tunnel comes out, which says nothing about this line.
@@ -1346,7 +1391,7 @@ class RelayCore(private val app: Application) {
         if (_conn.value.mode == Mode.ON || _conn.value.mode == Mode.BUSY) {
             return Said.no("Disconnect first: through the tunnel, the times would be the tunnel's.")
         }
-        return testReach(QUICK, 3500L, 6L)
+        return testReach(QUICK, 3500L, 24L)
     }
 
     /**
@@ -1543,6 +1588,21 @@ class RelayCore(private val app: Application) {
     }
 
     /**
+     * Points the sign-in page at the connection that is up, so someone who
+     * cannot reach NordVPN can sign in through the Relay they already have
+     * running. False when nothing is connected (or this WebView cannot be
+     * redirected): the page then loads on the line, as it always did.
+     */
+    suspend fun lendPageProxy(): Boolean = PageProxy.lend()
+
+    /**
+     * Ends [lendPageProxy]. Run on the core's own scope: it is called as the
+     * window leaves the screen, and a scope tied to the window would be
+     * cancelled before the proxy was taken back.
+     */
+    fun returnPageProxy() { scope.launch { PageProxy.giveBack() } }
+
+    /**
      * The exchange token out of wherever the window landed - its address, the
      * Continue button's nordvpn:// link, or the token alone. Empty when there
      * is none yet, which is how the window knows the sign-in is not done.
@@ -1648,7 +1708,7 @@ class RelayCore(private val app: Application) {
      * server Nord no longer lists is taken away.
      */
     suspend fun nordServers(): Said = withContext(io) {
-        val o = Providers.nordvpn()
+        val o = Providers.nordvpn(_nordPerCity.value)
         if (!o.optBoolean("ok")) return@withContext Said.no(o.optString("error", "NordVPN did not answer."))
         refreshList()
         refreshPinPlan()
@@ -2739,6 +2799,26 @@ class RelayCore(private val app: Application) {
                     error = e.message ?: "The download failed.")
             }
         }
+    }
+
+    /**
+     * What changed since the last version shown (WhatsNew), for the window
+     * opened once after an update. [fresh] is a first run, which has nothing
+     * to catch up on: it only records the version. Recorded as seen as it is
+     * handed out, so however the window goes away it does not come back.
+     */
+    fun whatsNew(fresh: Boolean): List<WhatsNew.Entry> {
+        val current = appVersion
+        if (current.isEmpty()) return emptyList()
+        val seen = prefs.getString("seenVersion", null)
+        val found = if (fresh) emptyList() else try {
+            val text = app.assets.open(WhatsNew.ASSET).bufferedReader().use { it.readText() }
+            WhatsNew.pick(WhatsNew.parse(text), seen, current)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (seen != current) prefs.edit().putString("seenVersion", current).apply()
+        return found
     }
 
     val dataFolder: String get() = AppFiles.root(app).absolutePath

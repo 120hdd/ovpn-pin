@@ -18,14 +18,16 @@ import (
 // NordServersJSON fetches NordVPN's fleet and makes the pinned folder's Nord
 // exits exactly that list - writing what is new, taking away what Nord no
 // longer lists. The addresses come with the list, so nothing is pinned after.
-func NordServersJSON(timeoutMs int) (out string) {
+//
+// perCity is how many of each city's servers to keep: any number, or 0 for all.
+func NordServersJSON(timeoutMs, perCity int) (out string) {
 	defer said(&out)
 
 	ctx, cancel := context.WithTimeout(context.Background(), ms(timeoutMs))
 	defer cancel()
 
 	folder, total, countries, written, removed, kept, err := core.WriteNordConfigs(
-		ctx, core.PinnedDir(), ms(timeoutMs))
+		ctx, core.PinnedDir(), ms(timeoutMs), perCity)
 	if err != nil {
 		return apiRefusal(err)
 	}
