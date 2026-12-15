@@ -228,7 +228,9 @@ class RelayCore(private val app: Application) {
 
     suspend fun setProviderOn(provider: String, on: Boolean): Said = withContext(io) {
         val off = (prefs.getStringSet("providersOff", emptySet()) ?: emptySet()).toMutableSet()
-        if (!on && PROVIDERS.all { it == provider || it in off }) {
+        // Counted among the providers there is an account for: the others
+        // are not shown, so "on" says nothing about them.
+        if (!on && PROVIDERS.filter { credentials(it) != null }.all { it == provider || it in off }) {
             return@withContext Said.no("Keep one provider on: with the others off there is " +
                 "nothing to connect through.")
         }

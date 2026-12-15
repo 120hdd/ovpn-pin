@@ -383,7 +383,9 @@ private fun AccountsList(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("CONNECT THROUGH", style = Type.cap, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
-        PROVIDERS.forEach { p ->
+        // Only the providers there is an account for: one with none has
+        // nothing to switch on, and Add account below is how it joins.
+        PROVIDERS.filter { p -> accounts.any { it.provider == p } }.forEach { p ->
             val card = cards[p] ?: ProviderCard()
             ProviderTile(
                 provider = p, line = providerLine(card, accounts.filter { it.provider == p }),
