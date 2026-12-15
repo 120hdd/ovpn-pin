@@ -52,7 +52,7 @@ def proxy_argument(port):
     return f'--proxy-server=http://127.0.0.1:{int(port)}' if port else ''
 
 
-def command(url, port, out, profile):
+def command(url, port, out, profile, flag=None):
     """argv for the window's process. Frozen, this exe is the app and takes the
     flag; from source, main.py does."""
     if paths.FROZEN:
@@ -61,7 +61,7 @@ def command(url, port, out, profile):
         head = [sys.executable,
                 os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              'main.py')]
-    return head + [FLAG, url, str(int(port or 0)), out, profile]
+    return head + [flag or FLAG, url, str(int(port or 0)), out, profile]
 
 
 # -- the window's side -------------------------------------------------------
@@ -149,15 +149,19 @@ def run(argv):
 class Window:
     """One sign-in window, started and waited for."""
 
+    # What a subclass for another provider's page changes.
+    FLAG = FLAG
+    PREFIX = 'relay-nord-'
+
     def __init__(self, url, port=None):
-        self.folder = tempfile.mkdtemp(prefix='relay-nord-')
+        self.folder = tempfile.mkdtemp(prefix=self.PREFIX)
         self.out = os.path.join(self.folder, 'answer.json')
         profile = os.path.join(self.folder, 'profile')
         self.via_relay = bool(port)
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         try:
             self.proc = subprocess.Popen(
-                command(url, port, self.out, profile),
+                command(url, port, self.out, profile, self.FLAG),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, creationflags=flags)
         except OSError:

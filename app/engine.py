@@ -29,6 +29,7 @@ import urllib.request
 import accounts
 import guard
 import nordvpn
+import firefox
 import paths
 import surfshark
 import split
@@ -67,7 +68,10 @@ px = load_proxy_module()
 #
 # `nv` is NordVPN, written already pinned from a list that carries addresses
 # - "de-ber.nv.de1665.proxy.nordvpn.com_187.13.7.17" (app/nordvpn.py).
-CONFIG = re.compile(r'^(?:(\d+\.\d+)s-)?([a-z]{2})-([a-z]{3})\.(?:prod|ws|nv)\.',
+#
+# `fx` is Firefox VPN, written the same way - "de-muc.fx.muc139.m1.fastly-
+# masque.net_23.235.42.8" (app/firefox.py).
+CONFIG = re.compile(r'^(?:(\d+\.\d+)s-)?([a-z]{2})-([a-z]{3})\.(?:prod|ws|nv|fx)\.',
                     re.I)
 
 # The port the proxy sits on. 8877 rather than 8899, which is what the command
@@ -183,7 +187,8 @@ def place_names():
     """
     files = (('surfshark', surfshark.META_PATH),
              ('windscribe', windscribe.META_PATH),
-             ('nordvpn', nordvpn.META_PATH))
+             ('nordvpn', nordvpn.META_PATH),
+             ('firefox', firefox.META_PATH))
     stamp = []
     for _, path in files:
         try:
@@ -302,6 +307,8 @@ def provider_of(name):
         return accounts.WINDSCRIBE
     if nordvpn.is_nordvpn(name):
         return accounts.NORDVPN
+    if firefox.is_firefox(name):
+        return accounts.FIREFOX
     return accounts.SURFSHARK
 
 
@@ -311,6 +318,8 @@ def auth_file_of(provider, default):
         return windscribe.AUTH_FILE
     if provider == accounts.NORDVPN:
         return nordvpn.AUTH_FILE
+    if provider == accounts.FIREFOX:
+        return firefox.AUTH_FILE
     return default
 
 
@@ -801,6 +810,11 @@ class Engine:
         # last found. The account is _which_account() of its file.
         self.turned_away = {}
         self.taken_at = {}
+        # Firefox VPN's pass lasts ten minutes; a connection through its
+        # exits keeps it renewed for as long as it is up.
+        firefox.IN_USE = lambda: str(
+            (self.exit_info or {}).get('host') or ''
+        ).endswith(paths.FIREFOX_PROXY_SUFFIX)
 
     @property
     def via(self):
@@ -1065,6 +1079,15 @@ class Engine:
         path = self.auth_file_for(server)
         if path == self.auth_file:
             return self.credentials()
+        if path == firefox.AUTH_FILE:
+            # A pass lasts ten minutes, so there is one to buy before there
+            # is anything to read. Raises no-firefox-credentials when nobody
+            # has signed in.
+            try:
+                firefox.touch()
+                firefox.ensure_pass()
+            except firefox.ApiError as e:
+                raise RuntimeError(f'firefox-pass: {e}')
         try:
             return self.read_auth(path)
         except RuntimeError:
@@ -1072,6 +1095,8 @@ class Engine:
             # this credential is signed in for, not typed.
             if path == nordvpn.AUTH_FILE:
                 raise RuntimeError('no-nordvpn-credentials')
+            if path == firefox.AUTH_FILE:
+                raise RuntimeError('no-firefox-credentials')
             raise RuntimeError('no-windscribe-credentials')
 
     def username(self):

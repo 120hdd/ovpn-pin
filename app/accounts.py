@@ -49,10 +49,15 @@ WINDSCRIBE = 'windscribe'
 # proxy credential uses. Nothing else - not the password, which this app
 # never sees, and not the token, which is spent and signed out.
 NORDVPN = 'nordvpn'
-PROVIDERS = (SURFSHARK, WINDSCRIBE, NORDVPN)
+# Signed in to through Mozilla's own page (app/firefox.py). What is kept is
+# the OAuth refresh token it hands back, in the same `proxy` slot as
+# ('refresh', token). Never the password, and not the session token, which is
+# spent as soon as the refresh token exists.
+FIREFOX = 'firefox'
+PROVIDERS = (SURFSHARK, WINDSCRIBE, NORDVPN, FIREFOX)
 
 LABELS = {SURFSHARK: 'Surfshark', WINDSCRIBE: 'Windscribe',
-          NORDVPN: 'NordVPN'}
+          NORDVPN: 'NordVPN', FIREFOX: 'Firefox VPN'}
 
 
 def _seal(value):
@@ -169,7 +174,7 @@ def _usable(account, is_active):
     """
     if account['provider'] == WINDSCRIBE:
         return bool(account.get('session'))
-    if account['provider'] == NORDVPN:
+    if account['provider'] in (NORDVPN, FIREFOX):
         proxy = account.get('proxy') or [None, None]
         return bool(proxy[0] and proxy[1])
     if account.get('password'):
@@ -315,7 +320,7 @@ def spares(provider, skip=()):
     for a in state['accounts']:
         if a['provider'] != provider or a['id'] == current or a['id'] in skip:
             continue
-        if provider in (WINDSCRIBE, NORDVPN):
+        if provider in (WINDSCRIBE, NORDVPN, FIREFOX):
             proxy = a.get('proxy') or [None, None]
             if not (proxy[0] and proxy[1]):
                 continue

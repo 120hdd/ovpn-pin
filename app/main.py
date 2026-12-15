@@ -140,6 +140,12 @@ if '--nord-window' in sys.argv:
     nordwindow.run(sys.argv[sys.argv.index(nordwindow.FLAG) + 1:])
     raise SystemExit(0)
 
+# Firefox's, the same way (app/firefoxwindow.py).
+if '--firefox-window' in sys.argv:
+    import firefoxwindow
+    firefoxwindow.run(sys.argv[sys.argv.index(firefoxwindow.FLAG) + 1:])
+    raise SystemExit(0)
+
 
 def _diagnostics_to_file(name):
     """A --noconsole build has no stdout at all, so a diagnostic that prints
@@ -557,6 +563,8 @@ if paths.DEMO:
 import windscribe                                            # noqa: E402
 import nordvpn                                               # noqa: E402
 import nordwindow                                            # noqa: E402
+import firefox                                               # noqa: E402
+import firefoxwindow                                         # noqa: E402
 from engine import Engine                                    # noqa: E402
 
 
@@ -686,6 +694,7 @@ class Api:
         # page to hand back an exchange token. The window it is open in.
         self._nv_pending = None
         self._nv_window = None
+        self._fx_window = None
         # One reachability test at a time. It is eight connections wide
         # already; two of them racing would measure each other.
         self._testing = False
@@ -785,6 +794,7 @@ class Api:
         # NordVPN's arrive pinned - its list carries the addresses - so none
         # of them is ever waiting.
         out[accounts.NORDVPN] = 0
+        out[accounts.FIREFOX] = 0
         return out
 
     def _usable_providers(self):
@@ -889,6 +899,8 @@ class Api:
             return windscribe.forget()
         if provider == accounts.NORDVPN:
             return nordvpn.forget()
+        if provider == accounts.FIREFOX:
+            return firefox.forget()
         gone = []
         try:
             os.remove(paths.AUTH_FILE)
@@ -2027,6 +2039,17 @@ class Api:
             return None
 
         user, password = secrets['proxy']
+        if account['provider'] == accounts.FIREFOX:
+            if not password:
+                return ('That Firefox VPN account has no sign-in stored - '
+                        'remove it and sign in again.')
+            try:
+                firefox.activate(password)
+            except firefox.ApiError as e:
+                return str(e)
+            except OSError as e:
+                return str(e)
+            return None
         if account['provider'] == accounts.NORDVPN:
             if not (user and password):
                 return ('That NordVPN account has no credential stored - '
@@ -2064,6 +2087,10 @@ class Api:
             return {'ok': False,
                     'error': 'NordVPN is signed in to on its own page - '
                              'press Sign in with NordVPN.'}
+        if provider == accounts.FIREFOX:
+            return {'ok': False,
+                    'error': 'Firefox VPN is signed in to on Mozilla\'s own '
+                             'page - press Sign in with Firefox.'}
         if not username:
             return {'ok': False, 'error': 'Enter the username.'}
         if not password:
@@ -2531,6 +2558,81 @@ class Api:
                     'error': f'Could not write into {pin.out_dir()}: {e}'}
         out['ok'] = True
         return out
+
+    # -- Firefox VPN -------------------------------------------------------
+    #
+    # Mozilla's page in a window of its own (app/firefoxwindow.py); what it
+    # hands back is the session token the page kept, which is traded for a
+    # refresh token and spent (app/firefox.py). The email, password, captcha
+    # and codes are typed into Mozilla's page and never pass through here.
+
+    def firefoxSignIn(self, label=''):
+        """Open Mozilla's sign-in in a window and wait for it to finish.
+        Blocks this call until the account is signed in, the window is
+        closed, or fifteen minutes pass."""
+        if self._fx_window is not None:
+            return {'ok': False,
+                    'error': 'A Firefox sign-in window is already open.'}
+        try:
+            win = firefoxwindow.Window(firefox.SIGN_IN_URL, self._relay_port())
+        except OSError as e:
+            return {'ok': False, 'error': f'Could not open a window ({e}).'}
+        self._fx_window = win
+        answer = win.wait()
+        self._fx_window = None
+        if answer.get('unavailable'):
+            return {'ok': False,
+                    'error': f'Could not open a window ({answer["unavailable"]}).'}
+        if not answer.get('session'):
+            return {'ok': False, 'cancelled': True,
+                    'error': 'The Firefox window was closed before the '
+                             'sign-in finished.'}
+        return self._fx_finish(answer['session'], answer.get('email') or '',
+                               label)
+
+    def _fx_finish(self, session, email, label):
+        try:
+            got = firefox.complete(session)
+        except firefox.ApiError as e:
+            return {'ok': False, 'error': str(e)}
+        username = email or 'Firefox account'
+        account = accounts.put(accounts.FIREFOX, (label or '').strip() or username,
+                               username, proxy=('refresh', got['refresh']))
+        in_use = accounts.is_active(account)
+        problem = self._write_active(account) if in_use else None
+        self._sync_providers()
+        if problem:
+            return {'ok': False, 'error': problem}
+        return {'ok': True, 'username': username, 'label': account['label'],
+                'spare': not in_use,
+                'quota': (firefox.state().get('quota') or {}) if in_use else {}}
+
+    def firefoxCancel(self):
+        win = self._fx_window
+        if win is not None:
+            threading.Thread(target=win.close, daemon=True).start()
+        return {'ok': True}
+
+    def firefoxServers(self):
+        """Fetch Mozilla's proxy servers and write them, already pinned, into
+        the pinned folder. Each name has one address and the list is short
+        - about a dozen countries for a free account."""
+        try:
+            out = firefox.write_configs(dest=pin.out_dir())
+        except firefox.ApiError as e:
+            return {'ok': False, 'error': str(e)}
+        except OSError as e:
+            return {'ok': False,
+                    'error': f'Could not write into {pin.out_dir()}: {e}'}
+        out['ok'] = True
+        return out
+
+    def firefoxStatus(self):
+        """What the pass last said, for the account row: the quota, and that
+        a pass exists. No secret in it."""
+        st = firefox.state()
+        return {'ok': True, 'signedIn': firefox.have_credentials(),
+                'quota': st.get('quota') or {}, 'exp': st.get('exp') or 0}
 
     # -- measuring the servers properly ------------------------------------
 
@@ -3151,6 +3253,10 @@ class Api:
         if provider == accounts.NORDVPN:
             return {'ok': False,
                     'error': 'NordVPN servers arrive pinned - there is '
+                             'nothing to pin.'}
+        if provider == accounts.FIREFOX:
+            return {'ok': False,
+                    'error': 'Firefox VPN servers arrive pinned - there is '
                              'nothing to pin.'}
         folder = (windscribe.CONFIG_DIR if provider == accounts.WINDSCRIBE
                   else pin.source_dir())
@@ -4294,7 +4400,8 @@ class Api:
             # through as it was, it reached the page as "Could not connect:
             # <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] ...>".
             if str(e) in ('no-servers',) or str(e).startswith(
-                    ('no-windscribe', 'no-nordvpn')):
+                    ('no-windscribe', 'no-nordvpn', 'no-firefox',
+                     'firefox-pass')):
                 raise
             raise RuntimeError(f'relay-api: {_relay_said(e)}') from e
         return self._engine.connect_tunnel(

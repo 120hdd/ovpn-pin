@@ -365,9 +365,17 @@ NORD_PROXY_SUFFIX = '.proxy.nordvpn.com'
 NORD_PROXY_PORT = 89
 
 
+# Firefox VPN's are Mozilla's, behind Fastly, on 2499 (app/firefox.py).
+FIREFOX_PROXY_SUFFIX = '.fastly-masque.net'
+FIREFOX_PROXY_PORT = 2499
+
+
 def exit_port(host):
-    if (host or '').lower().endswith(NORD_PROXY_SUFFIX):
+    host = (host or '').lower()
+    if host.endswith(NORD_PROXY_SUFFIX):
         return NORD_PROXY_PORT
+    if host.endswith(FIREFOX_PROXY_SUFFIX):
+        return FIREFOX_PROXY_PORT
     return 443
 
 

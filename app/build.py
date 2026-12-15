@@ -91,11 +91,15 @@ KEEP = (
     '.state/windscribe-meta.json',
     '.state/surfshark-meta.json',
     '.state/nordvpn-meta.json',
+    '.state/firefox-meta.json',
+    '.state/firefox-state.json',
     '.state/reach.json',           # what the last timing run measured
     '.state/owners.tsv',           # fallback only, as with .ovpn-auth below
     '.state/tunnel',               # which CDN addresses answered, and when
     '.windscribe-auth',            # what opens Windscribe's exits
     '.nordvpn-auth',               # and NordVPN's
+    '.firefox-auth',               # Firefox VPN's pass, and what renews it
+    '.firefox-account',
     '.ovpn-auth',                  # fallback only - see restore_user_data
     '.state/dropped.json',         # where each set-aside exit came from
     'pinned',                      # what a pin run resolved - minutes of it
@@ -462,8 +466,10 @@ def audit_public_output(out):
     """Stop before packaging if user data somehow crossed into the build."""
     forbidden = (
         '.env', '.ovpn-auth', '.windscribe-auth', '.nordvpn-auth', '.state',
+        '.firefox-auth', '.firefox-account',
         'accounts.json', 'settings.json', 'windscribe.json',
         'windscribe-meta.json', 'surfshark-meta.json', 'nordvpn-meta.json',
+        'firefox-meta.json', 'firefox-state.json',
         'owners.tsv', 'reach.json', 'dropped.json',
         'pinned', 'success', 'dropped', 'windscribe',
     )
@@ -494,7 +500,8 @@ def audit_public_output(out):
 DEMO_NAME = 'RelayDemo'
 # Never copied into the demo: anything that is somebody's data rather than
 # part of the program. The demo keeps its own under LocalAppData\RelayDemo.
-DEMO_SKIP = {'.ovpn-auth', '.windscribe-auth', '.nordvpn-auth', '.env', '.state', 'servers',
+DEMO_SKIP = {'.ovpn-auth', '.windscribe-auth', '.nordvpn-auth', '.firefox-auth',
+             '.firefox-account', '.env', '.state', 'servers',
              'pinned', 'configs', 'windscribe', 'dropped', 'accounts.json',
              'settings.json'}
 
@@ -612,6 +619,8 @@ def main():
         '--hidden-import', 'windscribe',
         '--hidden-import', 'nordvpn',
         '--hidden-import', 'nordwindow',
+        '--hidden-import', 'firefox',
+        '--hidden-import', 'firefoxwindow',
         '--hidden-import', 'engine',
         '--hidden-import', 'countries',
         '--hidden-import', 'paths',
