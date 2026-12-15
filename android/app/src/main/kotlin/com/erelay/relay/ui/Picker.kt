@@ -619,6 +619,7 @@ fun ProviderTag(provider: String, tested: Boolean = false, ok: Boolean = false) 
             "windscribe" -> Icon(Glyph.windscribe, "Windscribe", Modifier.size(17.dp), tint = c)
             "surfshark" -> Icon(Glyph.surfshark, "Surfshark", Modifier.size(17.dp), tint = c)
             "nordvpn" -> Icon(Glyph.nordvpn, "NordVPN", Modifier.size(17.dp), tint = c)
+            "firefox" -> Icon(Glyph.firefox, "Firefox VPN", Modifier.size(17.dp), tint = c)
             else -> Text(provider.take(1).uppercase(),
                 style = Type.mono.copy(fontSize = 10.sp, color = c, fontWeight = FontWeight.Medium))
         }

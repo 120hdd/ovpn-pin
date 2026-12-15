@@ -181,7 +181,7 @@ private fun Menu(
     }
     SetCap("Connection")
     SetGroup {
-        SRow(Screen.ACCOUNTS.title, "Surfshark, Windscribe and NordVPN", Glyph.user,
+        SRow(Screen.ACCOUNTS.title, "Surfshark, Windscribe, NordVPN and Firefox VPN", Glyph.user,
             tag = if (accounts.isNotEmpty()) "${accounts.size}" else null, tagTeal = true) { go(Screen.ACCOUNTS) }
         RowLine()
         SRow(Screen.ROUTING.title, Screen.ROUTING.note, Glyph.route) { go(Screen.ROUTING) }
@@ -363,6 +363,7 @@ private fun AccountsList(
                 "servers" -> when (provider) {
                     Accounts.SURFSHARK -> core.surfsharkServers()
                     Accounts.NORDVPN -> core.nordServers()
+                    Accounts.FIREFOX -> core.firefoxServers()
                     else -> core.windscribeServers()
                 }
                 "refresh" -> core.windscribeRefresh()
@@ -504,6 +505,7 @@ private fun ProviderPage(
                 "servers" -> when (provider) {
                     Accounts.SURFSHARK -> core.surfsharkServers()
                     Accounts.NORDVPN -> core.nordServers()
+                    Accounts.FIREFOX -> core.firefoxServers()
                     else -> core.windscribeServers()
                 }
                 "pin" -> core.pinFor(provider).let { if (it.ok) core.startPin().takeIf { s -> !s.ok } else it }
@@ -589,7 +591,14 @@ private fun ProviderPage(
         }
         // NordVPN's list carries each server's own address, so its configs are
         // written already pinned - there is no separate pin step for it.
-        if (provider != Accounts.NORDVPN) {
+        if (provider == Accounts.FIREFOX) {
+            RowLine()
+            SRow("What Firefox VPN carries", "web ports only (80, 443, 8080, 8443); 50 GB a month " +
+                "on each Firefox account", Glyph.shield)
+        }
+        // Mozilla's names are Fastly's own, with one address each, so its
+        // configs are written pinned as well.
+        if (provider != Accounts.NORDVPN && provider != Accounts.FIREFOX) {
             RowLine()
             SRow("Pin servers",
                 when {

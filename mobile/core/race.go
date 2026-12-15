@@ -89,6 +89,10 @@ func providerTitle(p string) string {
 	switch p {
 	case "windscribe":
 		return "Windscribe"
+	case "nordvpn":
+		return "NordVPN"
+	case "firefox":
+		return "Firefox VPN"
 	case "", "surfshark":
 		return "Surfshark"
 	}

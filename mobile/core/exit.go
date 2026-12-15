@@ -33,6 +33,13 @@ type Exit struct {
 	Port int
 	auth string // base64 of user:password, precomputed
 
+	// Firefox VPN takes a pass, not a password: `Proxy-Authorization:
+	// Bearer <pass>`, and the pass is replaced every ten minutes. token is
+	// the one this exit was made with; authz prefers whatever SetFirefoxPass
+	// has been given since, so a tunnel that is already up keeps working.
+	bearer bool
+	token  string
+
 	// Via, when set, is how the exit is reached: the user's own server in
 	// single mode, asked for a tunnel to Addr:Port, with the TLS to the exit
 	// run inside it. The server then dials the exit and the line sees only
@@ -41,12 +48,33 @@ type Exit struct {
 }
 
 func NewExit(addr, name, user, password string) *Exit {
+	if user == FirefoxBearer {
+		return &Exit{Addr: addr, Name: name, Port: ProxyPort, bearer: true, token: password}
+	}
 	return &Exit{
 		Addr: addr,
 		Name: name,
 		Port: ProxyPort,
 		auth: base64.StdEncoding.EncodeToString([]byte(user + ":" + password)),
 	}
+}
+
+// authz is the Proxy-Authorization value.
+func (e *Exit) authz() string {
+	if e.bearer {
+		if p := firefoxPass.Load(); p != nil && *p != "" {
+			return "Bearer " + *p
+		}
+		return "Bearer " + e.token
+	}
+	return "Basic " + e.auth
+}
+
+// behindFastly is an exit Mozilla runs: it picks its certificate by the name
+// it is asked for and speaks h2 unless told otherwise, so these - and only
+// these - announce the name and ask for HTTP/1.1.
+func (e *Exit) behindFastly() bool {
+	return strings.HasSuffix(strings.ToLower(e.Name), fastlySuffix)
 }
 
 // ErrFiltered is the third outcome, and worth telling apart from the other
@@ -104,11 +132,16 @@ func (e *Exit) Dial(timeout time.Duration) (*tls.Conn, error) {
 		_ = tcp.SetNoDelay(true)
 	}
 
-	conn := tls.Client(raw, &tls.Config{
+	cfg := &tls.Config{
 		ServerName:            "",
 		InsecureSkipVerify:    true,
 		VerifyPeerCertificate: e.verify,
-	})
+	}
+	if e.behindFastly() {
+		cfg.ServerName = e.Name
+		cfg.NextProtos = []string{"http/1.1"}
+	}
+	conn := tls.Client(raw, cfg)
 	_ = conn.SetDeadline(deadline)
 	if err := conn.Handshake(); err != nil {
 		conn.Close()
@@ -186,8 +219,12 @@ func (e *Exit) verify(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 	for _, c := range certs[1:] {
 		inter.AddCert(c)
 	}
+	roots := exitRoots()
+	if e.behindFastly() {
+		roots = fastlyRoots()
+	}
 	if _, err := certs[0].Verify(x509.VerifyOptions{
-		Roots:         exitRoots(),
+		Roots:         roots,
 		Intermediates: inter,
 		// Deliberately empty. The name is checked below instead, so that a
 		// chain failure and a name failure arrive as different sentences.
@@ -242,7 +279,7 @@ func (e *Exit) Open(target string, timeout time.Duration) (net.Conn, []byte, err
 func (e *Exit) connect(conn *tls.Conn, target string) ([]byte, error) {
 	req := "CONNECT " + target + " HTTP/1.1\r\n" +
 		"Host: " + target + "\r\n" +
-		"Proxy-Authorization: Basic " + e.auth + "\r\n\r\n"
+		"Proxy-Authorization: " + e.authz() + "\r\n\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
 		return nil, err
 	}

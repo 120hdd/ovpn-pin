@@ -212,6 +212,8 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
     var relaySheet by rememberSaveable { mutableStateOf(false) }
     // NordVPN's sign-in window: opened from Add account, over everything else.
     var nordSheet by rememberSaveable { mutableStateOf(false) }
+    // Firefox VPN's, the same way.
+    var firefoxSheet by rememberSaveable { mutableStateOf(false) }
     val gate = when {
         !loaded -> Gate.LOADING
         usable -> Gate.READY
@@ -383,6 +385,7 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
             cancelWindscribe = { core.cancelWindscribe() },
             finishWindscribe = { token, solution, xs, ys, code -> core.finishWindscribe(token, solution, xs, ys, code) },
             onNordLogin = { over2 = Over2.NONE; nordSheet = true },
+            onFirefoxLogin = { over2 = Over2.NONE; firefoxSheet = true },
             counts = accounts.groupingBy { it.provider }.eachCount(),
             onDone = { msg, added ->
                 // A new account is fetched and pinned at once. On a first run
@@ -391,6 +394,20 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
                 notice = msg
                 over2 = Over2.NONE
                 scope.launch { core.prepareServers(added) }
+            })
+
+        FirefoxLoginWindow(
+            open = firefoxSheet,
+            lend = { core.lendPageProxy() },
+            giveBack = { core.returnPageProxy() },
+            session = { core.firefoxSession(it) },
+            finish = { session, email -> core.finishFirefox(session, email) },
+            onClose = { firefoxSheet = false },
+            onDone = { msg ->
+                firefoxSheet = false
+                notice = msg
+                prefsStart = "accounts"
+                over = Over.PREFS
             })
 
         NordLoginWindow(

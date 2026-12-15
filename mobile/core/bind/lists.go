@@ -154,11 +154,7 @@ func (c *Client) FileInfoJSON(name string) (out string) {
 		OK: true, File: name,
 		Base: core.BaseName(name), Stem: core.ConfigStem(name),
 	}
-	if core.IsWindscribe(name) {
-		info.Provider = "windscribe"
-	} else {
-		info.Provider = "surfshark"
-	}
+	info.Provider = core.ProviderOfFile(name)
 	if country, city, found := core.NameParts(name); found {
 		info.Country, info.City = country, city
 		info.CityName = core.CityName(city)

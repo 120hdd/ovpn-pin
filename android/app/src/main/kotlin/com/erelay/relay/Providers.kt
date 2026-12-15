@@ -205,6 +205,96 @@ object Providers {
         }
     }
 
+    // -- Firefox VPN ------------------------------------------------------------
+
+    /**
+     * Mozilla's fleet. The names are Fastly's own and carry one address each,
+     * so the configs are written already pinned, straight into the folder the
+     * app reads - no inbox, no pin step.
+     */
+    fun firefox(): JSONObject = JSONObject(Relay.firefoxServersJSON(PATIENCE))
+
+    /**
+     * The account out of what Mozilla's sign-in page keeps in its own storage
+     * (a JSON string, or the page's raw text). `ok` is false until the page
+     * has one.
+     */
+    fun firefoxSessionFrom(storage: String): JSONObject =
+        JSONObject(Relay.firefoxSessionFromJSON(storage))
+
+    /**
+     * Finish a Firefox sign-in and keep what came of it: the session token the
+     * page left becomes a refresh token for the VPN and is then spent, so
+     * nothing is left as a login on the Mozilla account. Then the first pass
+     * is bought, which is also how a refusal is found now rather than at the
+     * first connect.
+     */
+    fun firefoxComplete(ctx: Context, session: String, email: String): JSONObject {
+        val got = JSONObject(Relay.firefoxCompleteJSON(session, PATIENCE))
+        if (!got.optBoolean("ok")) return got
+
+        val label = email.ifEmpty { "Firefox account" }
+        val account = Accounts.put(
+            ctx, Accounts.FIREFOX, label, label, session = got.optString("refresh"))
+        val id = account.optString("id")
+        Secrets.put(ctx, "fxAccess:$id", got.optString("access"))
+        Secrets.put(ctx, "fxAccessExp:$id", got.optLong("accessExp").toString())
+
+        val pass = firefoxPass(ctx, force = true)
+        if (!pass.optBoolean("ok")) {
+            // A sign-in that cannot buy a pass is an account that looks signed
+            // in and cannot connect: it is not kept.
+            Accounts.remove(ctx, id)
+            return pass
+        }
+        return JSONObject().put("ok", true).put("username", label).put("error", "")
+    }
+
+    /**
+     * A pass good for a while longer, for the account in use; bought when the
+     * last one is within its margin of ending (or [force]). Hands it to the
+     * core so every Firefox exit - the one a tunnel is already carrying
+     * through included - sends the newest. Blocks: call off the main thread.
+     */
+    @Synchronized
+    fun firefoxPass(ctx: Context, force: Boolean = false): JSONObject {
+        val account = Accounts.active(ctx, Accounts.FIREFOX)
+            ?: return JSONObject().put("ok", false)
+                .put("error", "No Firefox VPN account is signed in.")
+        val id = account.optString("id")
+        val refresh = Secrets.get(ctx, "session:$id")
+        if (refresh.isNullOrEmpty()) {
+            return JSONObject().put("ok", false)
+                .put("error", "Sign in to Firefox VPN again.")
+        }
+        val now = System.currentTimeMillis() / 1000
+        val margin = Relay.firefoxPassMarginSeconds()
+        val have = AppFiles.firefoxAuth(ctx).takeIf { it.isFile }?.readLines()
+            ?.map { it.trim() }?.filter { it.isNotEmpty() }
+        val exp = Secrets.get(ctx, "fxPassExp:$id")?.toLongOrNull() ?: 0L
+        if (!force && have != null && have.size >= 2 && exp - now > margin) {
+            Relay.setFirefoxPass(have[1])
+            return JSONObject().put("ok", true).put("exp", exp).put("pass", have[1])
+        }
+
+        val got = JSONObject(Relay.firefoxPassJSON(
+            refresh, Secrets.get(ctx, "fxAccess:$id").orEmpty(),
+            Secrets.get(ctx, "fxAccessExp:$id")?.toLongOrNull() ?: 0L, PATIENCE))
+        if (!got.optBoolean("ok")) return got
+
+        // Whatever the account now holds, kept; the pass in the slot every
+        // other provider's credential is read from.
+        Secrets.put(ctx, "session:$id", got.optString("refresh"))
+        Secrets.put(ctx, "fxAccess:$id", got.optString("access"))
+        Secrets.put(ctx, "fxAccessExp:$id", got.optLong("accessExp").toString())
+        Secrets.put(ctx, "fxPassExp:$id", got.optLong("exp").toString())
+        Secrets.put(ctx, "proxyUser:$id", "bearer")
+        Secrets.put(ctx, "proxyPass:$id", got.optString("pass"))
+        Accounts.writeActive(ctx, Accounts.FIREFOX)
+        Relay.setFirefoxPass(got.optString("pass"))
+        return got
+    }
+
     /**
      * The trail the puzzle piece was dragged along, as the core wants it.
      *

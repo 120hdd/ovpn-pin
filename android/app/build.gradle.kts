@@ -38,7 +38,7 @@ android {
         minSdk = 24
         targetSdk = 36
         // Above the Flutter build's 1, or Android refuses the upgrade.
-        versionCode = 13
+        versionCode = 14
         versionName = "0.4.0"
     }
 

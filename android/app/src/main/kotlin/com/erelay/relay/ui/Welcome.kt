@@ -101,8 +101,13 @@ fun Welcome(
                     Btn("Windscribe", { onProvider(Accounts.WINDSCRIBE) }, Modifier.weight(1f),
                         strong = true, icon = Glyph.windscribe)
                 }
-                Btn("NordVPN", { onProvider(Accounts.NORDVPN) },
-                    Modifier.fillMaxWidth().padding(top = 8.dp), strong = true, icon = Glyph.nordvpn)
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Btn("NordVPN", { onProvider(Accounts.NORDVPN) }, Modifier.weight(1f),
+                        strong = true, icon = Glyph.nordvpn)
+                    Btn("Firefox VPN", { onProvider(Accounts.FIREFOX) }, Modifier.weight(1f),
+                        strong = true, icon = Glyph.firefox)
+                }
             } }
             if (onServer != null) {
                 Spacer(Modifier.height(12.dp))

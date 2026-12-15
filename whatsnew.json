@@ -17,6 +17,7 @@
     "version": "0.4.0",
     "date": "2026-12-16",
     "items": [
+      "Firefox VPN is a provider: sign in on Mozilla's own page inside Relay, and its 33 locations (50 GB a month) join the list. With Relay already connected, the sign-in page and its calls go through it - useful where Mozilla is out of reach.",
       "Testing servers, in the exit list: it opens a secure connection to every server and shows which are alive on your line. It signs in to nothing, so it cannot count against an account or get one locked.",
       "The bolt on a country is the real ping: it signs in with your account, and only to the servers Testing servers found alive, a few of each provider at a time. Run Testing servers first.",
       "NordVPN: choose how many servers per city to keep - any number, or every one of them (about 5,100). Ten is the default; it was three.",
