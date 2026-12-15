@@ -500,7 +500,7 @@ def _accounts_plan(p):
 def _testing_running(p):
     """Testing servers part way through, on the pill in the country list."""
     _picker(p)
-    p.do("state.testing = 'quick'; state.quickShort = '1,204/2,141'; paintQuick();"
+    p.do("state.testing = 'quick'; state.quickShort = '1,204/2,141'; state.quickP = 0.7; paintQuick();"
          "said(document.getElementById('reachSaid'), 'Handshake 1,204 of 2,141…');", 0.9)
 
 

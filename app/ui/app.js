@@ -7389,6 +7389,7 @@ function paintQuick() {
   run.disabled = !!state.testing && !on;
   $('quickRunName').textContent = on ? `Testing ${state.quickShort || '…'}`
     : state.quickResult || 'Testing servers';
+  run.style.setProperty('--p', String(on || state.quickResult ? state.quickP || 0 : 0));
   run.title = on ? 'Press to stop'
     : state.quickAt ? `Last run ${quickAgo(state.quickAt)}. The list is ordered by it.`
       : 'Never run. Run it once before using the bolt.';
@@ -7403,11 +7404,16 @@ function finishQuick(done, text) {
   run.dataset.phase = '';
   if (!done) { paintQuick(); return; }
   state.quickResult = text;
+  state.quickP = 1;
   run.dataset.phase = 'done';
   paintQuick();
   state.quickTick = setTimeout(() => {
     run.dataset.phase = '';
-    state.quickTick = setTimeout(() => { state.quickResult = ''; paintQuick(); }, 450);
+    state.quickTick = setTimeout(() => {
+      state.quickResult = ''; state.quickP = 0;
+      run.dataset.reset = '1'; paintQuick();
+      requestAnimationFrame(() => requestAnimationFrame(() => { run.dataset.reset = '0'; }));
+    }, 450);
   }, 2400);
 }
 
@@ -7422,6 +7428,8 @@ $('quickRun').addEventListener('click', async () => {
   if (!r || !r.ok) { said($('reachSaid'), (r && r.error) || 'Could not start.', 'bad'); return; }
   state.testing = 'quick';
   state.quickShort = '…';
+  state.quickP = 0;
+  state.quickAgain = 0;
   clearTimeout(state.quickTick);
   state.quickResult = '';
   $('quickRun').dataset.phase = '';
@@ -7572,6 +7580,15 @@ window.onReach = (p) => {
   if (p.file && p.result) patchRow(p.file, p.result);
   if (state.testing === 'quick') {
     state.quickShort = p.again ? `${n(p.again)} left` : `${n(p.done)}/${n(p.total)}`;
+    // The needle: the three stages weighed by what they cost on a real line
+    // (about 35% pinging, 10% the second look, 55% handshakes), and never
+    // backwards - each stage counts from nothing.
+    const part = p.total ? p.done / p.total : 0;
+    const at = p.again ? 0.35 + 0.10 * (1 - Math.min(1, p.again / Math.max(1, state.quickAgain || p.again)))
+      : p.phase === 'pinging' ? 0.35 * part
+      : 0.45 + 0.55 * part;
+    if (p.again && !state.quickAgain) state.quickAgain = p.again;
+    state.quickP = Math.max(state.quickP || 0, Math.min(1, at));
     paintQuick();
   }
 };

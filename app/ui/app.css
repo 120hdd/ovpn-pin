@@ -7174,8 +7174,15 @@ canvas.blob__body {
 #picker .qpill[data-phase='done'] .quick__gauge { opacity: 0; transform: scale(.6); }
 #picker .qpill[data-phase='done'] .quick__tick { opacity: 1; transform: none; }
 #picker .qpill[data-phase='done'] .quick__tick path { stroke-dashoffset: 0; transition: stroke-dashoffset .45s .1s ease-out; }
-#picker .qpill[data-busy='1'] .quick__gauge { animation: quick-sweep 1.6s ease-in-out infinite; transform-origin: 50% 70%; }
-@keyframes quick-sweep { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(14deg); } }
+/* Only the needle turns, and by how far the run has got: from the bottom
+   left of the dial at nothing to the bottom right at everything, in one
+   smooth move per step rather than a swing for its own sake. */
+#picker .quick__needle {
+  transform-origin: 12px 14px;
+  transform: rotate(calc(-165deg + 240deg * var(--p, 0)));
+  transition: transform .9s cubic-bezier(.22, 1, .36, 1);
+}
+#picker .qpill[data-reset='1'] .quick__needle { transition: none; }
 /* The note, after a beat of resting on the pill. */
 #picker .quick__tip {
   position: absolute; right: 14px; top: 100%; z-index: 6; width: min(250px, calc(100% - 28px));
@@ -7189,7 +7196,7 @@ canvas.blob__body {
   opacity: 1; transform: none; transition-delay: .45s;
 }
 @media (prefers-reduced-motion: reduce) {
-  #picker .qpill[data-busy='1'] .quick__gauge { animation: none; }
+  #picker .quick__needle { transition: none; }
 }
 #prefs #quickSaid:empty { display: none; }
 #prefs .srow--go:hover { background: var(--set-card2); }
