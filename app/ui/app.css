@@ -7145,7 +7145,7 @@ canvas.blob__body {
 #prefs .srow--go { cursor: pointer; }
 /* Time every country: how far the run is, under its row. Nothing is drawn
    until it runs. */
-#prefTesting { position: relative; overflow: visible; }
+#prefs #prefTesting { position: relative; overflow: visible; }
 #prefs #quickRun { position: relative; overflow: hidden; border-radius: 12px; isolation: isolate; }
 #prefs #quickRun::before {
   content: ''; position: absolute; inset: 0; z-index: -1;

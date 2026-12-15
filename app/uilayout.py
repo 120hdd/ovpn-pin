@@ -512,6 +512,16 @@ def _testing_done(p):
     p.do("state.quickAt = Date.now() / 1000; finishQuick(true);", 1.4)
 
 
+def _testing_tip(p):
+    """The note under Testing servers. The real one shows after the pointer
+    rests on the button; a scene has no pointer, so it is shown the way the
+    stylesheet would."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("const t = document.getElementById('quickTip');"
+         "t.style.opacity = '1'; t.style.transform = 'none';", 0.5)
+
+
 def _shut_testing(p):
     p.do("clearTimeout(state.quickTick); state.testing = null; state.quickDone = false;"
          "state.quickAt01 = 0; document.getElementById('quickRun').dataset.phase = '';"
@@ -707,6 +717,7 @@ SCENES = [
     ('accounts-plan', _accounts_plan, _shut_accounts_plan),
     ('testing-running', _testing_running, _shut_testing),
     ('testing-done', _testing_done, _shut_testing),
+    ('testing-tip', _testing_tip, lambda p: (p.do("const t = document.getElementById('quickTip'); t.style.opacity = ''; t.style.transform = '';"), _shut_testing(p))),
     ('accounts-nordvpn', _accounts_nordvpn, _shut_accounts_plan),
     ('add-picker', _add_picker, _shut_accounts_plan),
     ('add-nordvpn', _add_nordvpn, _shut_add_nordvpn),
