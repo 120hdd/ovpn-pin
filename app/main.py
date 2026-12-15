@@ -2616,7 +2616,7 @@ class Api:
     def firefoxServers(self):
         """Fetch Mozilla's proxy servers and write them, already pinned, into
         the pinned folder. Each name has one address and the list is short
-        - about a dozen countries for a free account."""
+        - one server a country, about thirty countries."""
         try:
             out = firefox.write_configs(dest=pin.out_dir())
         except firefox.ApiError as e:

@@ -479,13 +479,15 @@ def _city_code(host):
     return ((letters.group(0) if letters else 'xxx') + 'xxx')[:3]
 
 
-def servers(timeout=TIMEOUT, include_locked=False):
+def servers(timeout=TIMEOUT, include_locked=True):
     """The published list, one entry per server worth writing:
     {country, code, name, host, port, locked}.
 
-    `locked` countries are the ones Mozilla keeps for paying customers; the
-    free allowance covers the others. Quarantined servers are the ones
-    Mozilla itself has taken out of rotation.
+    Mozilla marks most countries `locked`, which reads as paid-only, but a
+    free account's pass was accepted by every one of them (all 33 answered
+    on 2026-12-15), so they are kept; `include_locked=False` leaves them
+    out. Quarantined servers are the ones Mozilla itself has taken out of
+    rotation.
     """
     status, _, raw = _request(SERVER_LIST, 'GET', None,
                               {'Accept': 'application/json'}, timeout)
@@ -544,7 +546,7 @@ def is_firefox(name):
     return MARK in (name or '')
 
 
-def write_configs(dest=None, timeout=TIMEOUT, include_locked=False,
+def write_configs(dest=None, timeout=TIMEOUT, include_locked=True,
                   lookup=None):
     """Make the folder's Firefox exits exactly the published list, already
     pinned. Every `.fx.` file is this module's own, so one Mozilla no longer

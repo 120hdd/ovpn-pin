@@ -205,11 +205,12 @@ def main():
         try:
             fleet = fx.servers()
             hosts = [s['host'] for s in fleet]
-            check('free list: unlocked countries only, no test pool, no quarantined, no repeats',
-                  hosts == ['muc139.m1.fastly-masque.net', 'us.m1.fastly-masque.net'], hosts)
-            check('...and the locked one when asked for',
-                  'eglc860.m1.fastly-masque.net' in
-                  [s['host'] for s in fx.servers(include_locked=True)])
+            check('the list: locked countries too, no test pool, no quarantined, no repeats',
+                  hosts == ['muc139.m1.fastly-masque.net', 'us.m1.fastly-masque.net',
+                            'eglc860.m1.fastly-masque.net'], hosts)
+            check('...and without the locked one when asked',
+                  [s['host'] for s in fx.servers(include_locked=False)] ==
+                  ['muc139.m1.fastly-masque.net', 'us.m1.fastly-masque.net'])
             dest = os.path.join(tmp, 'pinned')
             os.makedirs(dest)
             stale = os.path.join(dest, 'de-old.fx.old139.m1.fastly-masque.net_1.2.3.4.ovpn')
@@ -218,10 +219,11 @@ def main():
                 open(p, 'w').write('x')
             ips = {'muc139.m1.fastly-masque.net': '23.235.42.8',
                    'us.m1.fastly-masque.net': '23.235.42.1'}
+            ips['eglc860.m1.fastly-masque.net'] = '23.235.42.10'
             out = fx.write_configs(dest, lookup=ips.get)
             names = sorted(os.listdir(dest))
             check('written pinned, stale one taken away, others left alone',
-                  out['written'] == 2 and out['removed'] == 1
+                  out['written'] == 3 and out['removed'] == 1
                   and os.path.exists(other) and not os.path.exists(stale), (out, names))
             de = os.path.join(dest, 'de-muc.fx.muc139.m1.fastly-masque.net_23.235.42.8.ovpn')
             us = os.path.join(dest, 'us-usx.fx.us.m1.fastly-masque.net_23.235.42.1.ovpn')
@@ -241,7 +243,7 @@ def main():
             note = fx.meta().get('de-muc.fx.muc139.m1.fastly-masque.net', {})
             check('the notes file names the place', note.get('city') == 'Munich', note)
             out = fx.write_configs(dest, lookup=ips.get)
-            check('again: nothing rewritten', out['written'] == 0 and out['kept'] == 2, out)
+            check('again: nothing rewritten', out['written'] == 0 and out['kept'] == 3, out)
             try:
                 fx.write_configs(dest, lookup=lambda h: None)
                 check('no name resolves: says so', False)
