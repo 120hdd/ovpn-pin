@@ -424,8 +424,8 @@ class Exit:
         self._gate = threading.Semaphore(OUT_MAX)
         self.tally = collections.Counter()
 
-    def connect(self):
-        raw = dial(self.ip, self.port, 20, self.bind)
+    def connect(self, timeout=20):
+        raw = dial(self.ip, self.port, timeout, self.bind)
         raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         try:
             tls = self.ctx.wrap_socket(raw)      # no server_hostname: no SNI
@@ -1142,11 +1142,15 @@ class Carried:
     fixed when the connection was accepted.
     """
 
-    __slots__ = ('app', 'pid', 'host', 'row')
+    __slots__ = ('app', 'pid', 'host', 'row', 'around')
 
     def __init__(self, app=None, pid=0):
         self.app, self.pid = app, pid
         self.host, self.row = None, None
+        # Set once split tunnelling takes this connection around the exit.
+        # Its bytes are then the line's, not the exit's: the host list still
+        # shows them (on a row marked `direct`), the meter does not add them.
+        self.around = False
 
     def going_to(self, target):
         """`example.com:443`, `[::1]:80`, or a bare host. The port is dropped:
@@ -1161,6 +1165,9 @@ class Carried:
             return
         self.leave()
         self.host = host
+        # A kept-alive connection can go to another host next, and that one
+        # is decided afresh: around the exit, or through it.
+        self.around = False
         with METER_LOCK:
             self.row = LEDGER.find(host, self.app, self.pid)
             self.row['hits'] += 1
@@ -1169,11 +1176,16 @@ class Carried:
 
     def moved(self, direction, n):
         """The one place bytes are counted. Both totals move together under
-        one lock, so the ledger always adds up to the meter."""
+        one lock, so the ledger always adds up to the meter - except for what
+        went around the exit. Those bytes never crossed it, and a meter that
+        counts them says how much of the exit's transfer is spent when it is
+        not (a provider with a monthly cap, a server with a bill). They go on
+        the row, which is marked `direct`, and nowhere else."""
         if not n:
             return
         with METER_LOCK:
-            METER[direction] += n
+            if not self.around:
+                METER[direction] += n
             if self.row is not None:
                 self.row[direction] += n
                 self.row['last'] = time.time()
@@ -1193,6 +1205,9 @@ class Carried:
     def straight(self):
         """This connection went around the exit, by split tunnelling. Said on
         the row, so the list can show which destinations never touched it."""
+        # The connection, before the row: a straight connection with no row
+        # yet (no name to file it under) is still not the exit's traffic.
+        self.around = True
         if self.row is None:
             return
         with METER_LOCK:

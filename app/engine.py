@@ -614,13 +614,13 @@ def change_firewall(action, port, timeout=180):
 
 
 
-# How many exits of one provider a test asks at the same time, at most.
-# Every ask past the ping is a login with that provider's account, and a
-# few dozen of those from one address at once is what a provider reads as
-# the account being shared or attacked - which is how a test of the whole
-# list once got accounts locked. Across providers they still run side by
-# side: the limit is per account, not per test.
-REACH_PER_PROVIDER = 4
+# How many exits of one provider a test handshakes with at the same time, at
+# most. A test no longer signs in (Engine.tls_check), so this is no longer
+# about the account - it is about the line, which starts dropping new
+# connections when a few hundred open in a burst, and about not putting a
+# provider's whole fleet in the air at once. Across providers they still run
+# side by side: the limit is per provider, not per test.
+REACH_PER_PROVIDER = 12
 REACH_PER_PROVIDER_MAX = 24
 
 
@@ -1463,6 +1463,35 @@ class Engine:
                 timeout)
         return took, ip, host
 
+    def tls_check(self, server, timeout=6):
+        """Whether this exit answers a TLS handshake, and how long that took.
+
+        The first half of what ask_exit does, and the half that needs no
+        account: open a TCP connection, complete TLS, check the chain, check
+        that the certificate is for the name the exit was pinned from. An
+        exit that gets through this is up, reachable on this line and
+        serving the right certificate - which is what a timing run is for.
+
+        Nothing is sent after the handshake, so no credential is offered and
+        nothing counts against the account. NordVPN locks one after about a
+        dozen sign-ins in a few minutes, so asking five thousand exits to
+        sign in was never an option; asking them to complete a handshake is.
+        What it cannot say is whether the account would be taken - only
+        connecting finds that out.
+        """
+        ip, host = px.read_config(server.path)
+        if not host:
+            raise OSError('not pinned')
+        began = time.monotonic()
+        exit_ = px.Exit(ip, paths.exit_port(host), host, '', '')
+        tls = exit_.connect(timeout)
+        took = time.monotonic() - began
+        try:
+            tls.close()
+        except OSError:
+            pass
+        return took, ip, host
+
     # -- which of them are actually reachable -----------------------------
 
     def reach(self):
@@ -1492,16 +1521,9 @@ class Engine:
                 if not only or s.file in only]
         if not pool:
             raise RuntimeError('no-servers')
-        pool, creds = self.with_credentials(pool)
-        # The same hold as connecting: a test is as many sign-ins as a race.
-        pool = [s for s in pool
-                if not self._still(self.turned_away, self.auth_file_for(s))]
-        if not pool:
-            raise RuntimeError(
-                'This account was turned away everywhere just now. It is '
-                'left alone for a few minutes so the provider does not lock '
-                'it - put another account in use, or test again later.')
-
+        # No credentials and no turned-away hold: a test is a handshake and
+        # nothing more, so it neither needs an account nor spends one. Only
+        # connecting signs in (see tls_check).
         self.cancelled.clear()
         found = self.reach()
         done, total = 0, len(pool)
@@ -1575,7 +1597,7 @@ class Engine:
             with held(s):
                 if self.cancelled.is_set():
                     raise OSError('cancelled')
-                return self.ask_exit(s, creds, timeout)
+                return self.tls_check(s, timeout)
 
         done = 0
         # Wide, and measured that way: narrowing this to twelve made each
@@ -1593,6 +1615,7 @@ class Engine:
                     took, _ip, _host = fut.result()
                     rec['ok'] = True
                     rec['opened'] = round(took, 3)
+                    rec['check'] = 'tls'
                 except Exception as e:
                     rec['ok'] = False
                     rec['why'] = str(e).strip()[:60] or 'no answer'

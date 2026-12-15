@@ -3519,6 +3519,8 @@ function paintPrefs(info) {
   state.serverCount = info.serverCount || 0;
   if (info.reachPerProvider) state.reachPer = info.reachPerProvider;
   paintReachPer();
+  if (info.nordPerCity !== undefined) state.nordPer = info.nordPerCity;
+  paintNordPer();
   paintAbout(info);
   paintSafety(info);
   paintPrivacy(info.privacy);
@@ -5106,7 +5108,7 @@ $('pinPort').addEventListener('keydown', (e) => {
 async function commitPinMax() {
   const n = parseInt($('pinMax').value, 10);
   paintPinPlan(await window.pywebview.api.setPinRoute(
-    null, null, Number.isFinite(n) ? n : 4));
+    null, null, Number.isFinite(n) ? n : 12));
 }
 
 $('pinMax').addEventListener('change', commitPinMax);
@@ -6554,6 +6556,39 @@ async function fetchSurfshark(btn) {
   await refreshPrefs();
 }
 
+/* How many of each city's NordVPN servers Get servers keeps. Nord lists about
+   five thousand; the app used to keep three a city because timing signed in
+   to every one. It no longer does (a TLS handshake each), so the choice is
+   the person's: 3, 10, or all of them. */
+function paintNordPer() {
+  const seg = $('nordPer');
+  if (!seg) return;
+  const now = state.nordPer === undefined ? 10 : state.nordPer;
+  seg.dataset.per = String(now);
+  for (const b of seg.querySelectorAll('.seg__opt')) {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.per) === now));
+  }
+  $('nordPerSay').textContent = now === 0
+    ? 'every server NordVPN lists in each city'
+    : `the ${now} least loaded in each city`;
+}
+
+for (const b of $('nordPer').querySelectorAll('.seg__opt')) {
+  b.addEventListener('click', async () => {
+    const want = Number(b.dataset.per);
+    if (want === state.nordPer) return;
+    const r = await window.pywebview.api.setNordPerCity(want);
+    if (!r || !r.ok) return;
+    state.nordPer = r.nordPerCity;
+    paintNordPer();
+    // Servers already fetched are re-fetched to the new count, so the strip
+    // never says one thing while the folder holds another.
+    const got = $('useNordvpnGet');
+    if (got && !got.disabled && got.dataset.step === 'update') fetchNordvpn(got);
+    else said($('provSaid'), `Saved. Get servers will keep ${want === 0 ? 'all' : want} per city.`, 'good');
+  });
+}
+
 async function fetchNordvpn(btn) {
   busy(btn, true);
   acctBusy(true);
@@ -7140,19 +7175,18 @@ async function startReach(code) {
   said($('reachSaid'), `Asking ${r.total} in ${nameOf(code)}…`);
 }
 
-/* How many exits of one provider a test asks at once. Every ask is a login
-   with that provider's account; a whole-list test that asked dozens at once
-   is what got accounts locked, so the list is no longer timed as a whole,
-   and a country's test asks this many of one provider at a time. */
+/* How many exits of one provider a test asks at once. A test is a TLS
+   handshake and signs in to nothing, so this protects the line, not the
+   account: a country's test asks this many of one provider at a time. */
 function paintReachPer() {
-  if (document.activeElement !== $('reachPer')) $('reachPer').value = String(state.reachPer || 4);
+  if (document.activeElement !== $('reachPer')) $('reachPer').value = String(state.reachPer || 12);
 }
 
 async function commitReachPer() {
   const n = parseInt($('reachPer').value, 10);
   let r = null;
   try {
-    r = await window.pywebview.api.setReachPerProvider(Number.isFinite(n) ? n : 4);
+    r = await window.pywebview.api.setReachPerProvider(Number.isFinite(n) ? n : 12);
   } catch (err) {
     r = null;
   }
@@ -7169,7 +7203,7 @@ async function commitReachPer() {
 
 function stepReachPer(by) {
   const now = parseInt($('reachPer').value, 10);
-  const from = Number.isFinite(now) ? now : (state.reachPer || 4);
+  const from = Number.isFinite(now) ? now : (state.reachPer || 12);
   $('reachPer').value = String(Math.min(24, Math.max(1, from + by)));
   commitReachPer();
 }

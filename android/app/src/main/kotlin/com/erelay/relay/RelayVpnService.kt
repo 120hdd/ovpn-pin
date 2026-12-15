@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import android.os.PowerManager
 import android.os.SystemClock
 import com.erelay.relay.data.SplitMode
+import com.erelay.relay.data.parseHosts
 import java.net.Inet4Address
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1237,32 +1238,29 @@ class RelayVpnService : VpnService() {
 
     // -- speed in the notification ----------------------------------------------
     //
-    // Android's own count of this app's bytes, every two seconds. The core
-    // keeps no counter of its own, and does not need one: every socket the
-    // tunnel opens to its exit is this app's, so the app's traffic is the
-    // tunnel's (with the Wi-Fi share and multi connection ports in it too,
-    // which are carried the same way). TLS adds a few percent; nobody reads a
-    // speed to the percent.
+    // The core's own count of what went through the exit, every two seconds:
+    // the host rows the log sheet lists, less the ones split tunnelling took
+    // around the exit. It used to be Android's count of this app's bytes,
+    // which is every socket the app opens - and a connection that goes around
+    // the exit is a socket of this app too, so a download on the phone's own
+    // line showed up as the tunnel's speed.
 
     @Volatile private var speedLine = ""
     private var speedJob: Job? = null
 
     private fun startSpeed() {
         if (speedJob?.isActive == true) return
-        val uid = android.os.Process.myUid()
         speedJob = scope.launch {
-            var rx = android.net.TrafficStats.getUidRxBytes(uid)
-            var tx = android.net.TrafficStats.getUidTxBytes(uid)
-            // UNSUPPORTED (-1) on a phone that does not count per app: no line.
-            if (rx < 0 || tx < 0) return@launch
+            var (rx, tx) = exitBytes()
             var at = android.os.SystemClock.elapsedRealtime()
             while (isActive) {
                 delay(2000)
-                val r = android.net.TrafficStats.getUidRxBytes(uid)
-                val t = android.net.TrafficStats.getUidTxBytes(uid)
+                val (r, t) = exitBytes()
                 val now = android.os.SystemClock.elapsedRealtime()
                 val secs = ((now - at).coerceAtLeast(1)) / 1000.0
-                val line = "↓ ${rate((r - rx) / secs)}   ↑ ${rate((t - tx) / secs)}"
+                // A row evicted from the core's capped list takes its bytes
+                // with it, so the total can step down; that is not a speed.
+                val line = "↓ ${rate((r - rx).coerceAtLeast(0) / secs)}   ↑ ${rate((t - tx).coerceAtLeast(0) / secs)}"
                 rx = r; tx = t; at = now
                 if (line != speedLine && status.startsWith("connected")) {
                     speedLine = line
@@ -1270,6 +1268,18 @@ class RelayVpnService : VpnService() {
                 }
             }
         }
+    }
+
+    /** (down, up) through the exit so far: every row but the ones that went around it. */
+    private fun exitBytes(): Pair<Long, Long> {
+        var down = 0L
+        var up = 0L
+        for (r in parseHosts(hostsJSON())) {
+            if (r.direct) continue
+            down += r.down
+            up += r.up
+        }
+        return down to up
     }
 
     /** Bytes a second, said the way a speed is: 0 B/s, 840 KB/s, 4.2 MB/s. */

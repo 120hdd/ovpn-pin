@@ -929,6 +929,8 @@ class Api:
                 'reachPerProvider': engine.clean_per_provider(
                     self._settings.get('reachPerProvider',
                                        engine.REACH_PER_PROVIDER)),
+                'nordPerCity': nordvpn.clean_per_city(
+                    self._settings.get('nordPerCity', nordvpn.PER_CITY)),
                 'connected': bool(self._engine.running()),
                 'keepOnClose': bool(self._settings.get('keepOnClose')),
                 'window': self._window_options(),
@@ -2505,7 +2507,10 @@ class Api:
         the pinned folder. Its list carries each server's address, so there
         is no Pin step after it."""
         try:
-            out = nordvpn.write_configs(dest=pin.out_dir())
+            out = nordvpn.write_configs(
+                dest=pin.out_dir(),
+                per_city=nordvpn.clean_per_city(
+                    self._settings.get('nordPerCity', nordvpn.PER_CITY)))
         except nordvpn.ApiError as e:
             return {'ok': False, 'error': str(e)}
         except OSError as e:
@@ -3858,6 +3863,15 @@ class Api:
         self._settings['reachPerProvider'] = n
         save_settings(self._settings)
         return {'ok': True, 'reachPerProvider': n}
+
+    def setNordPerCity(self, n=None):
+        """How many of each city's NordVPN servers Get servers keeps: 3, 10
+        or 0 for all of them. Read by the next fetch; what is on disk now is
+        left as it is until then."""
+        n = nordvpn.clean_per_city(n)
+        self._settings['nordPerCity'] = n
+        save_settings(self._settings)
+        return {'ok': True, 'nordPerCity': n}
 
     def markIntroSeen(self):
         """The intro is shown once, the first time this copy opens."""

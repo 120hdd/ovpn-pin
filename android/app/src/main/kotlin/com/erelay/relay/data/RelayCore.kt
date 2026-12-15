@@ -670,15 +670,21 @@ class RelayCore(private val app: Application) {
         }
     }
 
-    /** Summed from the same rows the log sheet lists, so the two never disagree. */
+    /**
+     * Summed from the same rows the log sheet lists, so the two never
+     * disagree - minus the rows split tunnelling took around the exit. They
+     * stay in the list, marked, but they are the line's bytes and not the
+     * exit's, and the meter is how much of the exit has been used.
+     */
     private fun readTraffic(): Traffic {
         var up = 0L
         var down = 0L
         var open = 0
         for (r in parseHosts(RelayVpnService.hostsJSON())) {
+            open += r.live
+            if (r.direct) continue
             up += r.up
             down += r.down
-            open += r.live
         }
         val now = System.nanoTime()
         val seconds = if (lastAt == 0L) 0.0 else (now - lastAt) / 1e9

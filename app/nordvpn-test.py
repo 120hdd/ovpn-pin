@@ -104,6 +104,24 @@ def main():
     check('the certificate name is the proxy one',
           all(s['proxyHost'].endswith('.proxy.nordvpn.com') for s in got))
 
+    print('how many a city keeps')
+    real = nv._call
+    nv._call = lambda *a, **k: FLEET
+    try:
+        every = nv.servers(per_city=0)
+        two = nv.servers(per_city=2)
+    finally:
+        nv._call = real
+    check('0 keeps every server a city has',
+          len([s for s in every if s['city'] == 'Berlin']) == 4)
+    check('a number keeps that many',
+          [s['hostname'] for s in two if s['city'] == 'Berlin']
+          == ['de1666.nordvpn.com', 'de1668.nordvpn.com'])
+    check('untouched, ten a city', nv.PER_CITY == 10)
+    check('Settings can only ask for 3, 10 or all',
+          [nv.clean_per_city(x) for x in (3, '10', 0, 7, None, 'x', -1)]
+          == [3, 10, 0, 10, 10, 10, 10])
+
     print('configs, read back the way the engine reads them')
     with tempfile.TemporaryDirectory() as dest:
         real = nv._call

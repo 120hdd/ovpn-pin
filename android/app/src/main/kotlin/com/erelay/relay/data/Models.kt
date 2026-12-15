@@ -180,6 +180,8 @@ data class HostRow(
     val hits: Int,
     val live: Int,
     val last: Long,
+    /** Went around the exit by split tunnelling: listed, but not the exit's traffic. */
+    val direct: Boolean = false,
 )
 
 data class Account(
@@ -546,6 +548,7 @@ fun parseHosts(json: String): List<HostRow> = try {
             hits = r.optInt("hits"),
             live = r.optInt("live"),
             last = r.optLong("last"),
+            direct = r.optBoolean("direct", false),
         )
     }
 } catch (e: Exception) {

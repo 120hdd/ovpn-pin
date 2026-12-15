@@ -6034,8 +6034,10 @@ canvas.blob__body {
 #shareKind[data-proto='vmess'] .seg__slide,
 .qr__kind[data-proto='vmess'] .seg__slide { transform: translateX(calc(100% + 2px)); }
 #splitMode[data-split='bypass'] .seg__slide,
+#nordPer[data-per='10'] .seg__slide,
 .qr__kind.seg--three[data-proto='vmess'] .seg__slide { transform: translateX(calc(100% + 2.7px)); }
 #splitMode[data-split='only'] .seg__slide,
+#nordPer[data-per='0'] .seg__slide,
 .qr__kind.seg--three[data-proto='ss'] .seg__slide { transform: translateX(calc(200% + 5.4px)); }
 
 #prefRouteWith .seg,
