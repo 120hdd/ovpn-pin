@@ -3886,6 +3886,26 @@ class Api:
         save_settings(self._settings)
         return {'ok': True, 'nordPerCity': n}
 
+    def whatsNew(self, fresh=False):
+        """What changed since the last version this copy showed the person,
+        for the window opened once after an update (whatsnew.py).
+
+        `fresh` is a first run, which has nothing to catch up on: it only
+        records the version, so the next update starts from here. Anything
+        else is shown once - it is recorded as seen as it is handed out, so
+        closing the window any way at all does not bring it back."""
+        import whatsnew
+        current = app_version()
+        if whatsnew.updates.parse(current) is None:
+            return {'ok': True, 'entries': [], 'version': current}
+        seen = self._settings.get('seenVersion')
+        found = [] if fresh else whatsnew.pick(
+            whatsnew.load(paths.WHATSNEW_JSON), 'desktop', seen, current)
+        if seen != current:
+            self._settings['seenVersion'] = current
+            save_settings(self._settings)
+        return {'ok': True, 'entries': found, 'version': current}
+
     def markIntroSeen(self):
         """The intro is shown once, the first time this copy opens."""
         self._settings['introSeen'] = True

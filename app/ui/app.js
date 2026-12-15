@@ -4445,9 +4445,11 @@ async function bootSteps() {
   // on screen for that moment, Connect button and all.
   const welcome = !info.hasCredentials;
   if (welcome) openWelcome();
-  if (!info.introSeen) await runIntro();
+  const fresh = !info.introSeen;
+  if (fresh) await runIntro();
   ready();
   showUpdateResult();
+  showWhatsNew(fresh);
 
   if (!info.hasCredentials) {
     setStatus('NOT SET UP', 'fail', 'No sign-in details yet', '');
@@ -4783,6 +4785,48 @@ async function runUpdate() {
   return r;
 }
 $('barUpdate').addEventListener('click', runUpdate);
+
+/* The window shown once after an update: what changed, from whatsnew.json.
+   The copy records that it has been shown as it hands it over, so closing it
+   any way at all - the button, Escape, the window - does not bring it back. A
+   first run is only recorded; there is nothing for it to catch up on. */
+async function showWhatsNew(fresh) {
+  let got = null;
+  try { got = await window.pywebview.api.whatsNew(fresh); } catch (e) { return; }
+  const entries = (got && got.entries) || [];
+  if (!entries.length) return;
+  const body = $('newsBody');
+  body.replaceChildren();
+  for (const e of entries) {
+    const rel = document.createElement('section');
+    rel.className = 'news__rel';
+    if (entries.length > 1) {
+      const head = document.createElement('p');
+      head.className = 'news__ver';
+      head.textContent = e.version;
+      if (e.date) {
+        const when = document.createElement('span');
+        when.className = 'news__date';
+        when.textContent = e.date;
+        head.appendChild(when);
+      }
+      rel.appendChild(head);
+    }
+    const list = document.createElement('ul');
+    list.className = 'news__list';
+    for (const item of e.items) {
+      const li = document.createElement('li');
+      li.textContent = item;
+      list.appendChild(li);
+    }
+    rel.appendChild(list);
+    body.appendChild(rel);
+  }
+  $('newsTitle').textContent = `Relay ${entries[0].version}`;
+  $('newsDlg').showModal();
+}
+$('newsClose').addEventListener('click', () => shut($('newsDlg')));
+$('newsOk').addEventListener('click', () => shut($('newsDlg')));
 
 /* How the update that started this copy went. The swap runs after the old
    copy exits and opens the new one - or, when Windows would not let a file be

@@ -8907,3 +8907,40 @@ canvas.blob__body {
   #prefs #addProv .srow:hover .prov__ghost,
   #prefs #addProv .srow:focus-visible .prov__ghost { transform: translateY(-50%) rotate(-9deg); }
 }
+
+/* ---------------------------------------------------------------- what's new */
+
+/* The one sheet that is a window rather than a screen: it opens once after an
+   update, in the middle, over the app, and is gone for good. `.sheet` is the
+   whole window, so each of its rules is undone here - and only for [open],
+   for the reason in the note above `.sheet`. */
+.sheet.sheet--notes[open] {
+  width: min(440px, calc(100% - 32px));
+  height: auto;
+  max-height: min(560px, calc(100% - 48px));
+  margin: auto;
+  border: 1px solid var(--set-line, rgb(var(--wash) / 0.1));
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.5);
+}
+.sheet--notes .sheet__top { min-height: 0; padding: 18px 20px 6px; }
+.sheet--notes .sheet__title { font-size: 20px; line-height: 26px; }
+.sheet--notes .news { padding: 4px 20px 6px; }
+.news__rel + .news__rel { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgb(var(--wash) / 0.07); }
+.news__ver {
+  display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px;
+  color: var(--text-muted); font-size: 12px; font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.news__date { font-weight: 400; opacity: 0.6; }
+.news__list { list-style: none; margin: 0; padding: 0; }
+.news__list li {
+  position: relative; padding: 6px 0 6px 16px;
+  font-size: 13.5px; line-height: 20px; color: var(--text);
+}
+/* A short rule rather than a bullet: the list is a few plain sentences. */
+.news__list li::before {
+  content: ''; position: absolute; left: 0; top: 16px; width: 7px; height: 1px;
+  background: var(--ok); opacity: 0.8;
+}
+.news__foot { display: flex; justify-content: flex-end; padding: 10px 20px 18px; }

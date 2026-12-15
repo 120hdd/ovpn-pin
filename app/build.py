@@ -603,6 +603,9 @@ def main():
         # once frozen; paths.py knows the difference.
         '--add-data', f'{proxy_source}{sep}.',
         '--add-data', f'{version_txt}{sep}.',
+        # What changed in each release: the window shown once after updating.
+        '--add-data', f'{os.path.join(ROOT, "whatsnew.json")}{sep}.',
+        '--hidden-import', 'whatsnew',
         '--hidden-import', 'winproxy',
         '--hidden-import', 'winwindow',
         '--hidden-import', 'oneinstance',

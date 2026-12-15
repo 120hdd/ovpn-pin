@@ -406,6 +406,27 @@ def _shut_dropped(p):
     p.do("document.getElementById('dropDlg').close()")
 
 
+def _whats_new(p):
+    """The window shown once after an update, with two releases in it - the
+    longer of the two cases a copy that skipped a version reads."""
+    p.do("""(() => {
+      window.pywebview.api.__real_whatsNew = window.pywebview.api.whatsNew;
+      window.pywebview.api.whatsNew = async () => ({ ok: true, version: '0.4.0', entries: [
+        { version: '0.4.0', date: '2026-12-16', items: [
+          'Timing the servers no longer signs in to anything. It opens a secure connection to each one and measures it, so it cannot count against an account.',
+          'NordVPN: pick how many servers per city to keep - 3, 10 or all of them.',
+          'Updating from About now updates in place and restarts Relay.'] },
+        { version: '0.3.62', date: '2026-12-12', items: [
+          'NordVPN sign-in page goes through Relay.'] }] });
+      showWhatsNew(false);
+    })()""", 1.0)
+
+
+def _shut_whats_new(p):
+    p.do("""(() => { document.getElementById('newsDlg').close();
+      window.pywebview.api.whatsNew = window.pywebview.api.__real_whatsNew; })()""")
+
+
 def _captcha_2fa(p):
     """Windscribe's puzzle for an account with two-factor on: the code
     field above the picture, the piece over the gap.
@@ -630,6 +651,7 @@ SCENES = [
      lambda p: p.do('proxyAskGone()')),
     ('source', _source, _shut_source),
     ('dropped', _dropped, _shut_dropped),
+    ('whats-new', _whats_new, _shut_whats_new),
     ('captcha-2fa', _captcha_2fa, _shut_captcha_2fa),
     ('accounts-plan', _accounts_plan, _shut_accounts_plan),
     ('accounts-nordvpn', _accounts_nordvpn, _shut_accounts_plan),

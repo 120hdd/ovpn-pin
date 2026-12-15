@@ -489,6 +489,24 @@
      Nothing here removes anything until the last button in it is pressed:
      opening this sheet is how you find out what would go, which is the half
      the sweep never had. -->
+<!-- Opened once, in the middle of the window, after an update: what changed in
+     the release this copy has just become. Filled from whatsnew.json. -->
+<dialog class="sheet sheet--notes" id="newsDlg" aria-labelledby="newsTitle">
+  <header class="sheet__top">
+    <span class="sheet__heading">
+      <span class="sheet__kicker">WHAT'S NEW</span>
+      <span class="sheet__title" id="newsTitle">Relay</span>
+    </span>
+    <button class="icon" id="newsClose" type="button" aria-label="Close">
+      <svg class="ico" aria-hidden="true"><use href="#i-x"/></svg>
+    </button>
+  </header>
+  <div class="sheet__body news" id="newsBody"></div>
+  <footer class="news__foot">
+    <button class="btn btn--quiet btn--auto" id="newsOk" type="button">Got it</button>
+  </footer>
+</dialog>
+
 <dialog class="sheet sheet--confirm" id="dropDlg">
   <header class="sheet__top">
     <span class="sheet__heading">

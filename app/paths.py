@@ -55,6 +55,9 @@ ICON = os.path.join(RES_DIR, 'assets', 'app.ico')
 ICON_PNG = os.path.join(RES_DIR, 'assets', 'app.png')
 # Written by build.py from the release tag; absent when run from source.
 VERSION_TXT = os.path.join(RES_DIR, 'version.txt')
+# What changed in each release, for the window shown once after an update:
+# bundled beside version.txt, and at the top of the repository from source.
+WHATSNEW_JSON = os.path.join(RES_DIR if FROZEN else DATA_DIR, 'whatsnew.json')
 STATE_DIR = os.path.join(DATA_DIR, '.state')
 AUTH_FILE = os.path.join(DATA_DIR, '.ovpn-auth')
 SAVED_PROXY = os.path.join(STATE_DIR, 'system-proxy-before.json')
