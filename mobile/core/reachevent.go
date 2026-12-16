@@ -10,13 +10,16 @@ import "encoding/json"
 // that did not answer once more", and an `again: 0` on every event would
 // print that sentence through the whole run.
 type reachEvent struct {
-	Phase  string    `json:"phase"`
-	Done   int       `json:"done"`
-	Total  int       `json:"total"`
-	Again  int       `json:"again,omitempty"`
-	Login  bool      `json:"login,omitempty"`
-	File   string    `json:"file,omitempty"`
-	Result *ReachRec `json:"result,omitempty"`
+	Phase string `json:"phase"`
+	Done  int    `json:"done"`
+	Total int    `json:"total"`
+	Again int    `json:"again,omitempty"`
+	Login bool   `json:"login,omitempty"`
+	File  string `json:"file,omitempty"`
+	// The file's country, so the list can lift the row it belongs to as the
+	// answer lands, without a lookup from file to place on the phone's side.
+	Country string    `json:"country,omitempty"`
+	Result  *ReachRec `json:"result,omitempty"`
 }
 
 func (e reachEvent) json() string {

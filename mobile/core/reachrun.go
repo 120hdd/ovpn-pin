@@ -287,7 +287,7 @@ func TestReach(
 
 			n := atomic.AddInt64(&done, 1)
 			say(reachEvent{Phase: "testing", Done: int(n), Total: len(answered),
-				Login: login, File: s.File, Result: &rec}.json())
+				Login: login, File: s.File, Country: s.Country, Result: &rec}.json())
 		}(s)
 	}
 	wg.Wait()
@@ -378,7 +378,7 @@ func aliveFirst(
 			write(s.File, rec)
 			n := atomic.AddInt64(&done, 1)
 			say(reachEvent{Phase: "checking", Done: int(n), Total: len(need),
-				File: s.File, Result: &rec}.json())
+				File: s.File, Country: s.Country, Result: &rec}.json())
 		}(s)
 	}
 	wg.Wait()
@@ -425,7 +425,7 @@ func secondLook(
 			back = append(back, s)
 			mu.Unlock()
 			say(reachEvent{Phase: "pinging", Done: total, Total: total,
-				Again: remaining, File: s.File, Result: &rec}.json())
+				Again: remaining, File: s.File, Country: s.Country, Result: &rec}.json())
 		}(s)
 	}
 	wg.Wait()
@@ -494,7 +494,7 @@ func ping(
 				at = from
 			}
 			say(reachEvent{Phase: "pinging", Done: at, Total: total,
-				File: s.File, Result: &rec}.json())
+				File: s.File, Country: s.Country, Result: &rec}.json())
 		}(s)
 	}
 	wg.Wait()

@@ -155,6 +155,11 @@ private val LocalNarrow = staticCompositionLocalOf { false }
 /** The closest two scroll ticks may come: a fling past ten rows is a run of ticks, not a hum. */
 private const val TICK_GAP_MS = 45L
 
+/** How a row travels to its new place: quick to leave, soft to settle, no bounce. */
+private val LAND_SPRING = androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntOffset>(
+    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)
+
 @Composable
 private fun narrowScreen(): Boolean {
     val density = LocalDensity.current
@@ -177,20 +182,33 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
 
     Sheet(open, "Relay network", "Choose an exit", onClose, scroll = false) {
         val q = query.trim().lowercase()
-        // The order is laid out once - on opening, on a new sort or search -
-        // and not again when results arrive, so a row never moves out from
-        // under a finger. The rows themselves still show the newest numbers.
-        val order = remember(open, m.sort, m.favourites, q, resort, m.countries.size) {
+        // The order is laid out once - on opening, on a new sort or search,
+        // and when a test run ends - and not again as single results arrive,
+        // so a row never jumps out from under a finger. The end of a run is
+        // the exception because it is the answer the run was for, and every
+        // move is animated (animateItem). The core refreshes the times before
+        // it marks the run over, so this lays out the new ones.
+        val order = remember(open, m.sort, m.favourites, q, resort, m.countries.size, m.reach.running) {
             val hits = m.countries.mapNotNull { c -> score(c, q)?.let { c to it } }
             val laid = if (q.isEmpty()) ordered(hits.map { it.first }, m.sort, m.favourites)
                 else hits.sortedBy { it.second }.map { it.first }
             laid.map { it.code to (it.tested > 0) }
         }
         val byCode = remember(m.countries) { m.countries.associateBy { it.code } }
-        val shown = order.mapNotNull { (code, _) -> byCode[code] }
+        // A Testing servers run in progress: each country that answers comes
+        // to the top as it lands and the ones before it step down, the way
+        // the pin log took each new server in at its head. The rest keep the
+        // order they were in until the run ends and the list sorts itself.
+        val landing = m.reach.running && m.reach.code == "quick" && q.isEmpty() &&
+            m.reach.landed.isNotEmpty()
+        val live = if (landing) {
+            val head = m.reach.landed.filter { it in byCode }
+            head + order.map { it.first }.filter { it !in m.reach.landed }
+        } else null
+        val shown = live?.mapNotNull { byCode[it] } ?: order.mapNotNull { (code, _) -> byCode[code] }
         // Ping order is only honest about the countries that were timed; the
         // rest go below, under their own heading, in alphabetical order.
-        val split = m.sort == Sort.PING && q.isEmpty()
+        val split = m.sort == Sort.PING && q.isEmpty() && live == null
         val timed = if (split) order.filter { it.second }.mapNotNull { byCode[it.first] } else shown
         val untimed = if (split) order.filterNot { it.second }.mapNotNull { byCode[it.first] }
             .sortedWith(compareBy<Country>({ !it.starredIn(m.favourites) }, { it.name })) else emptyList()
@@ -277,10 +295,18 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp))
                 }
             }
-            items(timed, key = { it.code }, contentType = { "country" }) { c -> CountryItem(c, m, expanded) }
+            // Moved rather than redrawn: a row that changes place slides there,
+            // which is what makes a landing or the closing sort readable.
+            items(timed, key = { it.code }, contentType = { "country" }) { c ->
+                Box(Modifier.animateItem(placementSpec = LAND_SPRING)) { CountryItem(c, m, expanded) }
+            }
             if (untimed.isNotEmpty()) {
-                item(key = "head-untimed") { Heading("NOT TESTED YET", untimed.size) }
-                items(untimed, key = { it.code }, contentType = { "country" }) { c -> CountryItem(c, m, expanded) }
+                item(key = "head-untimed") {
+                    Box(Modifier.animateItem(placementSpec = LAND_SPRING)) { Heading("NOT TESTED YET", untimed.size) }
+                }
+                items(untimed, key = { it.code }, contentType = { "country" }) { c ->
+                    Box(Modifier.animateItem(placementSpec = LAND_SPRING)) { CountryItem(c, m, expanded) }
+                }
             }
             // The way back out of the favourites. The source chip does switch
             // it, but a list of two with nothing saying the rest is only
@@ -320,6 +346,8 @@ private fun CountryItem(c: Country, m: PickerModel, expanded: MutableMap<String,
         c, starred = c.code in m.favourites,
         picked = m.picked != "auto" && countryOfPick(m.picked).lowercase() == c.code.lowercase(),
         reach = m.reach.takeIf { it.code == c.code },
+        fresh = m.reach.takeIf { it.running && it.code == "quick" }?.landedMs?.get(c.code),
+        newest = m.reach.running && m.reach.landed.firstOrNull() == c.code,
         expandable = c.count > 1 || c.cities.size > 1, expanded = open,
         onChoose = { m.onChoose(c.code) },
         onStar = { m.onStar(c.code) },
@@ -477,10 +505,23 @@ private fun CountryCard(
     c: Country, starred: Boolean, picked: Boolean, reach: ReachRun?,
     expandable: Boolean, expanded: Boolean,
     onChoose: () -> Unit, onStar: () -> Unit, onTest: () -> Unit, onExpand: () -> Unit,
+    /** The time this run has just found for it, while Testing servers runs. */
+    fresh: Int? = null,
+    /** It is the one that landed last, at the top of the list. */
+    newest: Boolean = false,
     inside: @Composable () -> Unit,
 ) {
     val testing = reach?.running == true
     val shape = RoundedCornerShape(16.dp)
+    // The row that has just landed warms in teal and settles, so the eye
+    // finds what moved without the list blinking.
+    val wash = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(fresh, newest) {
+        if (newest && fresh != null) {
+            wash.snapTo(1f)
+            wash.animateTo(0f, androidx.compose.animation.core.tween(1200))
+        }
+    }
     val tenG = c.cities.any { (it.gbps ?: 0) >= 10 }
     val p2p = c.cities.any { it.p2p == true }
     // The desktop's row: no box of its own, a hairline under it, and the one
@@ -491,8 +532,10 @@ private fun CountryCard(
             .padding(vertical = 2.dp)
             .clip(shape)
             .background(if (picked) Tone.ok.copy(alpha = 0.07f) else Color.Transparent)
-            .border(1.dp, if (picked) Tone.ok.copy(alpha = 0.5f) else Color.Transparent, shape)
-            .alpha(if (c.blocked) 0.6f else 1f),
+            .background(Tone.ok.copy(alpha = 0.10f * wash.value))
+            .border(1.dp, if (picked) Tone.ok.copy(alpha = 0.5f)
+                else Tone.ok.copy(alpha = 0.45f * wash.value), shape)
+            .alpha(if (c.blocked && fresh == null) 0.6f else 1f),
     ) {
         Row(
             Modifier.fillMaxWidth().tap(onClick = onChoose).padding(start = 10.dp, end = 0.dp, top = 12.dp, bottom = 12.dp),
@@ -513,6 +556,10 @@ private fun CountryCard(
                     when {
                         testing -> withStyle(SpanStyle(fontFamily = com.erelay.relay.ui.theme.Sans, color = Tone.work, fontWeight = FontWeight.W700)) {
                             append("Testing ${reach.done}/${reach.total}") }
+                        // Just answered in this run: its new time, over
+                        // whatever the last run said about it.
+                        fresh != null -> withStyle(SpanStyle(fontFamily = com.erelay.relay.ui.theme.Sans, color = pingTone(fresh), fontWeight = FontWeight.W700)) {
+                            append("● $fresh ms") }
                         c.blocked -> withStyle(SpanStyle(fontFamily = com.erelay.relay.ui.theme.Sans, color = Tone.fail, fontWeight = FontWeight.W700)) {
                             append("● Blocked") }
                         c.ping != null -> withStyle(SpanStyle(fontFamily = com.erelay.relay.ui.theme.Sans, color = pingTone(c.ping), fontWeight = FontWeight.W700)) {

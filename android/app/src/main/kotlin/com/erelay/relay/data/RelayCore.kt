@@ -1408,6 +1408,11 @@ class RelayCore(private val app: Application) {
                         val phase = p.optString("phase")
                         val again = p.optInt("again", 0)
                         if (again > againFrom) againFrom = again
+                        // A time is an answer: the country it is for goes to
+                        // the head of the list (Picker), the latest first.
+                        val country = p.optString("country")
+                        val ms = p.optJSONObject("result")?.intOrNull("ms")
+                        val lands = code == QUICK && phase == "pinging" && country.isNotEmpty() && ms != null
                         _reach.update {
                             val done = p.optInt("done", it.done)
                             val all = p.optInt("total", it.total)
@@ -1422,7 +1427,9 @@ class RelayCore(private val app: Application) {
                             }
                             it.copy(done = done, total = all, phase = phase, again = again,
                                 login = p.optBoolean("login", it.login),
-                                progress = maxOf(it.progress, at.coerceIn(0f, 1f)))
+                                progress = maxOf(it.progress, at.coerceIn(0f, 1f)),
+                                landed = if (lands) listOf(country) + (it.landed - country) else it.landed,
+                                landedMs = if (lands) it.landedMs + (country to ms!!) else it.landedMs)
                         }
                     }
                 }))
@@ -1450,11 +1457,18 @@ class RelayCore(private val app: Application) {
             }
             val finished = code == QUICK && answer.optBoolean("ok") && !answer.optBoolean("cancelled") &&
                 answer.optInt("answered") > 0
+            // The new times first, then the run marked over: the list lays
+            // itself out again when a run ends (Picker), and laid out before
+            // the times were in it took the old ones - the order only came
+            // right after leaving the app and coming back.
+            refreshList()
+            // A whole run ends in the order it was for. Set before the run
+            // is marked over, so the list moves once, into fastest first.
+            if (finished && _sort.value != Sort.PING) setSort(Sort.PING)
             _reach.value = ReachRun(code = code, running = false, said = said,
                 progress = if (finished) 1f else 0f,
                 doneAt = if (finished) System.currentTimeMillis() else 0L,
                 answered = if (finished) answer.optInt("answered") else 0)
-            refreshList()
             refreshDead()
         }
         return Said.OK

@@ -467,6 +467,11 @@ data class ReachRun(
     val doneAt: Long = 0L,
     /** How many of that run's servers were alive. */
     val answered: Int = 0,
+    /** A Testing servers run: the countries that have answered so far, the
+     *  latest first - the list lifts each to the top as it lands. */
+    val landed: List<String> = emptyList(),
+    /** And the time each of those answered in. */
+    val landedMs: Map<String, Int> = emptyMap(),
 )
 
 // -- parsing ---------------------------------------------------------------
