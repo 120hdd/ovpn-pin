@@ -165,7 +165,7 @@ def start_upstream(refuse_connect=False, dawdle=0, stingy=None):
     return s.getsockname()[1]
 
 
-def start_proxy(up_port, exit_timeout=5):
+def start_proxy(up_port, exit_timeout=5, connect_only=False):
     """The real serve_one, with the TLS-to-the-exit part stubbed out. Only
     Exit.connect is replaced: everything the test exercises is the shipped
     code.
@@ -183,6 +183,7 @@ def start_proxy(up_port, exit_timeout=5):
                                             timeout=exit_timeout)
 
     exit_ = FakeExit()
+    exit_.connect_only = connect_only
     s = socket.socket()
     s.bind(('127.0.0.1', 0))
     s.listen(8)
@@ -295,6 +296,66 @@ def test_connect():
     c.close()
 
 
+def test_connect_asks_the_exit_plainly():
+    print('\nCONNECT reaches the exit in its plain form, whatever the client sent')
+    del asked[:]
+    port = start_proxy(start_upstream())
+    for raw, want in (
+            # Windows' own HTTP stacks (Office, system-proxy apps).
+            (b'CONNECT substrate.office.com:443 HTTP/1.1\r\n'
+             b'Host: substrate.office.com:443\r\nContent-Length: 0\r\n'
+             b'Proxy-Connection: Keep-Alive\r\nPragma: no-cache\r\n\r\n',
+             'CONNECT substrate.office.com:443 HTTP/1.1'),
+            # Telegram over an HTTP proxy.
+            (b'CONNECT 149.154.167.41:443 HTTP/1.0\r\n'
+             b'Host: 149.154.167.41\r\n\r\n',
+             'CONNECT 149.154.167.41:443 HTTP/1.1'),
+            (b'CONNECT [2001:db8::1]:443 HTTP/1.1\r\n\r\n',
+             'CONNECT [2001:db8::1]:443 HTTP/1.1')):
+        c = socket.create_connection(('127.0.0.1', port), timeout=5)
+        c.settimeout(5)
+        c.sendall(raw)
+        time.sleep(0.3)
+        check(f'{want.split(" ")[1]}: the client gets its 200',
+              first_line(c.recv(4096)), 'HTTP/1.1 200 Connection established')
+        check('and the exit was asked in HTTP/1.1, with our credentials',
+              asked[-1], (want, True))
+        c.close()
+
+    # What went on the wire, header by header: only the plain form.
+    upstream_heads = []
+
+    def recording_upstream():
+        s = socket.socket()
+        s.bind(('127.0.0.1', 0))
+        s.listen(4)
+
+        def one():
+            conn, _ = s.accept()
+            buf = b''
+            while b'\r\n\r\n' not in buf:
+                buf += conn.recv(4096)
+            upstream_heads.append(buf.split(b'\r\n\r\n')[0])
+            conn.sendall(b'HTTP/1.1 200 Connection established\r\n\r\n')
+            time.sleep(0.5)
+            conn.close()
+        threading.Thread(target=one, daemon=True).start()
+        return s.getsockname()[1]
+    port = start_proxy(recording_upstream())
+    c = socket.create_connection(('127.0.0.1', port), timeout=5)
+    c.settimeout(5)
+    c.sendall(b'CONNECT example.com:443 HTTP/1.1\r\nHost: example.com\r\n'
+              b'Content-Length: 0\r\nUser-Agent: x\r\n\r\n')
+    time.sleep(0.4)
+    c.close()
+    names = sorted(l.split(b':', 1)[0].lower()
+                   for l in upstream_heads[0].split(b'\r\n')[1:])
+    check('nothing of the client\'s headers is passed on',
+          names, [b'host', b'proxy-authorization'])
+    check('and Host carries the port',
+          b'Host: example.com:443' in upstream_heads[0], True)
+
+
 def test_connect_refused():
     print('\nCONNECT the exit refuses')
     port = start_proxy(start_upstream(refuse_connect=True))
@@ -328,6 +389,112 @@ def test_connect_407():
     time.sleep(0.4)
     check('a 407 that stays is a 502 to the browser, never a password prompt',
           first_line(c.recv(4096)), 'HTTP/1.1 502 Bad Gateway')
+    c.close()
+
+
+def start_tunnel_only_exit(seen):
+    """Firefox VPN's proxies behind Fastly: CONNECT and nothing else, and a
+    plain request answered 405 - what they did on 2026-12-16. Inside a
+    tunnel it plays the site, and records what the site was sent."""
+    s = socket.socket()
+    s.bind(('127.0.0.1', 0))
+    s.listen(8)
+
+    def one(conn):
+        conn.settimeout(5)
+        buf = b''
+        try:
+            while b'\r\n\r\n' not in buf:
+                more = conn.recv(4096)
+                if not more:
+                    return
+                buf += more
+            head, _, buf = buf.partition(b'\r\n\r\n')
+            line = head.split(b'\r\n', 1)[0].decode('latin-1')
+            seen.append(('exit', line))
+            if not line.startswith('CONNECT'):
+                conn.sendall(b'HTTP/1.1 405 Method Not Allowed\r\n'
+                             b'Content-Length: 19\r\n\r\nmethod not allowed')
+                return
+            conn.sendall(b'HTTP/1.1 200 Connection established\r\n\r\n')
+            while b'\r\n\r\n' not in buf:
+                more = conn.recv(4096)
+                if not more:
+                    return
+                buf += more
+            head, _, body = buf.partition(b'\r\n\r\n')
+            size = next((int(l.split(b':', 1)[1]) for l in head.split(b'\r\n')
+                         if l.lower().startswith(b'content-length:')), 0)
+            while len(body) < size:
+                more = conn.recv(4096)
+                if not more:
+                    break
+                body += more
+            seen.append(('site', head, body))
+            conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 4\r\n'
+                         b'Connection: close\r\n\r\npage')
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def loop():
+        while True:
+            conn, _ = s.accept()
+            threading.Thread(target=one, args=(conn,), daemon=True).start()
+    threading.Thread(target=loop, daemon=True).start()
+    return s.getsockname()[1]
+
+
+def test_plain_http_through_a_tunnel_only_exit():
+    print('\nplain HTTP through an exit that only takes CONNECT (Firefox VPN)')
+    seen = []
+    port = start_proxy(start_tunnel_only_exit(seen), connect_only=True)
+
+    def ask(raw):
+        c = socket.create_connection(('127.0.0.1', port), timeout=5)
+        c.settimeout(5)
+        c.sendall(raw)
+        got = b''
+        try:
+            while True:
+                more = c.recv(4096)
+                if not more:
+                    break
+                got += more
+        except OSError:
+            pass
+        c.close()
+        return got
+
+    got = ask(b'GET http://example.com/a?b=1 HTTP/1.1\r\nHost: example.com\r\n'
+              b'Proxy-Connection: keep-alive\r\n\r\n')
+    check('the page comes back, not 405', first_line(got), 'HTTP/1.1 200 OK')
+    check('and its body', got.endswith(b'page'), True)
+    check('the exit was asked for a tunnel to port 80',
+          seen[0], ('exit', 'CONNECT example.com:80 HTTP/1.1'))
+    site = seen[1]
+    check('the site got the path, not the whole URL',
+          site[1].split(b'\r\n', 1)[0], b'GET /a?b=1 HTTP/1.1')
+    check('and no Proxy- header',
+          any(l.lower().startswith(b'proxy-') for l in site[1].split(b'\r\n')),
+          False)
+
+    seen.clear()
+    got = ask(b'POST http://example.com:8080/form HTTP/1.1\r\n'
+              b'Host: example.com:8080\r\nContent-Length: 5\r\n\r\nhello')
+    check('a POST goes the same way, to its own port',
+          seen[0], ('exit', 'CONNECT example.com:8080 HTTP/1.1'))
+    check('with its body', seen[1][2], b'hello')
+
+    seen.clear()
+    plain = start_proxy(start_tunnel_only_exit(seen))
+    c = socket.create_connection(('127.0.0.1', plain), timeout=5)
+    c.settimeout(5)
+    c.sendall(b'GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n')
+    time.sleep(0.4)
+    check('every other exit is still handed the request as it is',
+          seen[0][1], 'GET http://example.com/ HTTP/1.1')
     c.close()
 
 
@@ -701,7 +868,9 @@ def test_share_password():
 
 def main():
     for test in (test_keepalive, test_body, test_pipelining, test_connect,
-                 test_connect_refused, test_connect_407, test_long_poll,
+                 test_connect_asks_the_exit_plainly,
+                 test_connect_refused, test_connect_407,
+                 test_plain_http_through_a_tunnel_only_exit, test_long_poll,
                  test_dead_exit,
                  test_chunked, test_socks5, test_socks5_refused, test_meter,
                  test_exit_health,

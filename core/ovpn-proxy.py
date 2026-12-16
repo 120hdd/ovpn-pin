@@ -466,6 +466,14 @@ class Exit:
         # h2 unless told otherwise, so these two - and only these - send the
         # name and ask for HTTP/1.1.
         self.sni = (host or '').lower().endswith(FASTLY_SUFFIX)
+        # And they take CONNECT and nothing else: a plain request handed on
+        # as it is ("GET http://example.com/") is answered 405 method not
+        # allowed. Measured 2026-12-16 on muc139; CONNECT example.com:80 to
+        # the same exit served the page. With the Windows proxy set, every
+        # http:// page and Windows' own connectivity check arrive that way,
+        # so the machine said "No internet" while Tunnel mode, which CONNECTs
+        # everything, went on working. See serve_plain_via_connect.
+        self.connect_only = self.sni
         self.ctx = ssl.create_default_context()
         if self.sni:
             self.ctx.load_verify_locations(cadata=FASTLY_ROOT)
@@ -2371,9 +2379,19 @@ def serve_http(client, exit_, quiet, first, note):
         # tunnel and not to the proxy. Sent before the 200 arrives, a refusal
         # would leave those bytes in front of the exit's parser to be read as
         # a second request.
+        #
+        # And the exit is asked in a CONNECT of our own, not the client's
+        # with our credentials put in: the request line, a Host with its
+        # port, the credentials, nothing else - what SOCKS5 has always sent
+        # every exit. Measured 2026-12-16, Firefox VPN's exits answer 400 to
+        # a CONNECT carrying "Content-Length: 0" (which Windows' own HTTP
+        # stacks add - Office, and everything else that follows the system
+        # proxy), a Host without its port, or HTTP/1.0 (Telegram). Tunnel
+        # mode never showed it: sing-box sends the plain form. Nothing else
+        # in a client's CONNECT head means anything to the exit.
+        target = f'[{host}]:{port}' if ':' in host else f'{host}:{port}'
         try:
-            upstream, reply, spare = open_tunnel(
-                exit_, target, with_our_auth(head, exit_))
+            upstream, reply, spare = open_tunnel(exit_, target)
         except (OSError, ssl.SSLError) as e:
             EXIT_HEALTH.miss(target)
             log('FAIL', f'CONNECT {target}: {e}')
@@ -2443,6 +2461,10 @@ def serve_http(client, exit_, quiet, first, note):
         serve_straight(client, note, host, port, quiet, f'{verb} {host}',
                        origin_form(head), rest, to_site=True)
         return
+    if host and getattr(exit_, 'connect_only', False):
+        serve_plain_via_connect(client, exit_, note, host, port, quiet, verb,
+                                head, rest)
+        return
 
     try:
         upstream, warm = exit_.take()
@@ -2498,6 +2520,64 @@ def serve_http(client, exit_, quiet, first, note):
 
     note.leave()
     shut(client, upstream)
+
+
+def serve_plain_via_connect(client, exit_, note, host, port, quiet, verb,
+                            head, rest):
+    """A plain-HTTP request through an exit that only tunnels (Exit.
+    connect_only): a CONNECT to the site's port, and the request sent inside
+    it the way it would go to the site itself - origin_form, one request per
+    connection, as serve_straight sends it on this machine's own line.
+
+    The same one connection to the exit as forwarding would have taken, from
+    the same pool, so nothing is slower for it.
+    """
+    target = f'[{host}]:{port}' if ':' in host else f'{host}:{port}'
+    what = f'{verb} {target}'
+    note.going_to(target)
+
+    def refuse(said):
+        log('FAIL', f'{what}: {said}')
+        if not quiet:
+            print(f'  {verb:<8} {said}', file=sys.stderr, flush=True)
+        try:
+            client.sendall(b'HTTP/1.1 502 Bad Gateway\r\n'
+                           b'Connection: close\r\n'
+                           b'Content-Length: 0\r\n\r\n')
+        except OSError:
+            pass
+
+    try:
+        upstream, reply, spare = open_tunnel(exit_, target)
+    except (OSError, ssl.SSLError) as e:
+        EXIT_HEALTH.miss(target)
+        refuse(e)
+        client.close()
+        return
+    EXIT_HEALTH.answer()
+    if not status_of(reply).startswith('2'):
+        # A 407 included: to the browser that is a gateway that failed, not
+        # a request for a password Relay does not have (see serve_http).
+        refuse('the exit said '
+               + reply.split(b'\r\n', 1)[0].decode('latin-1', 'replace'))
+        shut(client, upstream)
+        return
+    try:
+        said = origin_form(head)
+        upstream.sendall(said)
+        note.moved('up', len(said))
+        if rest:
+            upstream.sendall(rest)
+            note.moved('up', len(rest))
+        if spare:
+            # Pipelined behind the exit's 200: already the site's answer.
+            client.sendall(spare)
+            note.moved('down', len(spare))
+    except (OSError, ssl.SSLError) as e:
+        log('FAIL', f'{what}: {e}')
+        shut(client, upstream)
+        return
+    relay(client, upstream, note)
 
 
 def serve_straight(client, note, host, port, quiet, what, said, rest,
