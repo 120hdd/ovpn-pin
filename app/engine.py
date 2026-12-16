@@ -797,6 +797,10 @@ class Engine:
         # (host, port), or None to dial them straight. Set by the window from
         # the upstream-proxy settings; see the via property.
         self._via = None
+        # Where the exits are being judged from: None for this line, or a
+        # word naming the upstream relay ('relay-<host>') while it is on.
+        # Each has its own reach file - see reach_path.
+        self.vantage = None
         # gost, while a connection goes through the upstream relay: the
         # program the adapter has to leave alone. None otherwise.
         self.relay_carrier = None
@@ -1214,7 +1218,7 @@ class Engine:
 
     # -- choosing one ------------------------------------------------------
 
-    def fresh_reach(self):
+    def fresh_reach(self, here=False):
         """What the last tests found, less what has stopped being true.
 
         Two kinds of "no" go. A failure older than FORGET_FAILURES_AFTER,
@@ -1229,7 +1233,7 @@ class Engine:
         now = time.time()
         since = {}
         out = {}
-        for name, rec in self.reach().items():
+        for name, rec in self.reach(here).items():
             if not isinstance(rec, dict):
                 continue
             if rec.get('ok') is False:
@@ -1535,10 +1539,51 @@ class Engine:
 
     # -- which of them are actually reachable -----------------------------
 
-    def reach(self):
-        """What the last test found, by config filename."""
+    @property
+    def reach_path(self):
+        """The reach file for where the exits are judged from now.
+
+        Two, because they are two different questions. From this line,
+        whether the exit answers here; through the upstream relay, whether
+        it answers the server - and the server's network is not this one.
+        On 2026-12-16 every NordVPN exit answered this PC in half a second
+        and not one of them completed a handshake with the server, so a
+        list timed from here said "alive" over exits the relay could not
+        carry a byte to. Kept apart, turning the relay off brings this
+        line's times back instead of the server's having written over them.
+        """
+        if not self.vantage:
+            return REACH_PATH
+        root, ext = os.path.splitext(REACH_PATH)
+        word = re.sub(r'[^A-Za-z0-9.-]+', '_', str(self.vantage))
+        return f'{root}-{word}{ext}'
+
+    def said(self, e):
+        """Why an exit failed, short enough to keep. "filtered here" is
+        about wherever the exit was dialled from, and through the relay
+        that is the server, not this line."""
+        text = str(e).strip()
+        if self.vantage:
+            text = text.replace('filtered here', 'filtered at your server')
+        return text[:60] or 'no answer'
+
+    def note_reach(self, records):
+        """Write verdicts that no test produced, by filename - an exit the
+        relay cannot carry, one a connection found dead - into the reach
+        file for where they are true."""
+        if not records:
+            return
+        found = self.reach()
+        found.update(records)
+        self._save_reach(found)
+
+    def reach(self, here=False):
+        """What the last test found, by config filename. here=True is this
+        line's file whatever the vantage: deleting an exit is a judgement
+        about the exit, and one the server cannot reach may be fine here."""
         try:
-            with open(REACH_PATH, encoding='utf-8') as f:
+            with open(REACH_PATH if here else self.reach_path,
+                      encoding='utf-8') as f:
                 got = json.load(f)
             return got if isinstance(got, dict) else {}
         except (OSError, ValueError):
@@ -1639,7 +1684,7 @@ class Engine:
                     # slow pass and does not wait out a TLS timeout that was
                     # never going to complete.
                     rec = {'ok': False, 'ms': None,
-                           'why': str(e).strip()[:60] or 'no answer',
+                           'why': self.said(e),
                            'at': int(time.time())}
                     if not self.cancelled.is_set():
                         missed.append(s)
@@ -1697,7 +1742,7 @@ class Engine:
                     rec['check'] = 'login' if login else 'tls'
                 except Exception as e:
                     rec['ok'] = False
-                    rec['why'] = str(e).strip()[:60] or 'no answer'
+                    rec['why'] = self.said(e)
                 rec['at'] = int(time.time())
                 found[s.file] = rec
                 progress({'phase': 'testing', 'done': done, 'login': login,
@@ -1762,7 +1807,7 @@ class Engine:
                     alive.append(s)
                 except Exception as e:
                     rec['ok'] = False
-                    rec['why'] = str(e).strip()[:60] or 'no answer'
+                    rec['why'] = self.said(e)
                 rec['at'] = int(time.time())
                 found[s.file] = rec
                 progress({'phase': 'checking', 'done': done,
@@ -1851,14 +1896,14 @@ class Engine:
             self._save_reach(found)
         return back
 
-    @staticmethod
-    def _save_reach(found):
-        os.makedirs(paths.STATE_DIR, exist_ok=True)
-        tmp = f'{REACH_PATH}.{os.getpid()}'
+    def _save_reach(self, found):
+        path = self.reach_path
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f'{path}.{os.getpid()}'
         try:
             with open(tmp, 'w', encoding='utf-8') as f:
                 json.dump(found, f)
-            os.replace(tmp, REACH_PATH)
+            os.replace(tmp, path)
         except OSError:
             pass
 
@@ -2253,7 +2298,11 @@ class Engine:
         return bool(self.tun.held_by_kill_switch())
 
     def connect(self, country, progress, provider=None, only=None,
-                city=None):
+                city=None, relay=None):
+        """`relay` is (carrier, keep) when self.via is the upstream relay's
+        port that leaves at the server: the worker then dials the exit
+        through the server, end to end, and the adapter has to leave the
+        relay client (carrier) and the server's addresses (keep) alone."""
         with self.lock:
             # A switch from one exit to another. With the kill switch on, the
             # machine stays pointed at the port while the old worker goes and
@@ -2267,20 +2316,26 @@ class Engine:
             progress({'phase': 'starting', 'country': server.country,
                       'city': server.city})
 
-            self.relay_carrier = None
-            self.relay_keep = []
+            carrier, keep = relay or (None, [])
+            self.relay_carrier = carrier
+            self.relay_keep = list(keep or [])
             child, out_path = self._spawn(ip, host,
                                           self.auth_file_for(server))
             self._wait_listening(child, out_path)
             self.child = child
 
-            self._engage(progress, keep=ip, watch=child.pid)
+            self._engage(progress, keep=[ip] + self.relay_keep,
+                         watch=child.pid)
 
             self.exit_info = {'ip': ip, 'host': host, 'country': server.country,
                               'city': server.city, 'provider': server.provider,
                               'file': server.file,
                               'answered': round(took, 2),
                               'pid': child.pid, 'since': time.time()}
+            if relay:
+                # Through the relay, though not by its exit chain: what
+                # "the relay is carrying this" asks (Api._relay_carrying).
+                self.exit_info['relayed'] = True
             self.expected_up = True
             # Deliberately NOT verified here. The connection is live the
             # moment the machine is pointed at a listening proxy; asking a
@@ -2291,7 +2346,7 @@ class Engine:
             return self.status()
 
     def connect_tunnel(self, address, label, progress, carrier=None,
-                       exit_ip=None, provider=None, keep=None):
+                       exit_ip=None, provider=None, keep=None, file=None):
         """Come up on the relay client, whose local end is already listening.
 
         The half of connect() that chooses an exit has nothing to do here:
@@ -2320,7 +2375,10 @@ class Engine:
                               'city': '', 'answered': 0.0,
                               'provider': provider, 'exitIp': exit_ip,
                               'pid': child.pid, 'since': time.time(),
-                              'tunnel': True}
+                              'tunnel': True,
+                              # The exit the server was set to, by config:
+                              # what the exit watch moves away from.
+                              'exitFile': file}
             self.expected_up = True
             return self.status()
 

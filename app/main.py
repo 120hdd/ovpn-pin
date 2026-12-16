@@ -23,6 +23,7 @@ in a box:
 
 import atexit
 import base64
+import concurrent.futures as cf
 import ctypes
 # Up here rather than inside the two functions that want it. Imported in a
 # function body, `ctypes` becomes a local name for that whole body - and the
@@ -222,6 +223,28 @@ EXIT_TARGETS = 3         # to this many different places
 # often this line as the exits, and racing the country every few seconds
 # while the line is down would only be noise on a line that has none to spare.
 EXIT_BACKOFF = (60, 180, 600)
+
+# Connecting through the upstream relay (Api._through_relay). Of a country's
+# candidates, at most RELAY_CHECK_MOST are asked for a handshake from the
+# server, RELAY_CHECK_WIDTH at once with RELAY_CHECK_WAIT seconds each, until
+# RELAY_CHECK have answered; of those, RELAY_UPLOAD_TRIES are set on the
+# server in turn and asked to carry an upload. One that carries none is asked
+# for a plain request within RELAY_PROBE_WAIT before it is called dead.
+RELAY_CHECK = 6
+RELAY_CHECK_MOST = 36
+RELAY_CHECK_WIDTH = 12
+RELAY_CHECK_WAIT = 6
+RELAY_UPLOAD_TRIES = 6
+RELAY_PROBE_WAIT = 8
+
+
+def _try(fn, *args):
+    """(result, None), or (None, the exception) - for a pool map that has to
+    keep every answer, failures included, in order."""
+    try:
+        return fn(*args), None
+    except Exception as e:
+        return None, e
 
 
 def exit_stalled(health):
@@ -714,6 +737,7 @@ class Api:
         self._sweep = sweep.Sweep()
         self._pin = pin.Pin()
         self._apply_upstream()
+        self._sync_vantage()
         self._apply_sources()
         self._sync_providers()
         self._rename_city_picks()
@@ -973,7 +997,7 @@ class Api:
                 'reachPerProvider': engine.clean_per_provider(
                     self._settings.get('reachPerProvider',
                                        engine.REACH_PER_PROVIDER)),
-                'quickAt': int(self._settings.get('quickAt') or 0),
+                'quickAt': int(self._settings.get(self._quick_key()) or 0),
                 'nordPerCity': nordvpn.clean_per_city(
                     self._settings.get('nordPerCity', nordvpn.PER_CITY)),
                 'connected': bool(self._engine.running()),
@@ -3281,6 +3305,12 @@ class Api:
                         pin.clean_port(self._settings.get('pinPort')))
         # And through Relay itself first, whenever it is connected.
         upstream.relay_through(self._relay_port)
+        info = self._engine.exit_info or {}
+        if info.get('relayed') and self._engine.running():
+            # A connection up through the relay by this PC's worker: its
+            # exits are dialled through the server, the exit watch's race
+            # included, whatever the person's own proxy setting says.
+            return
         self._engine.via = self._upstream_via()
 
     def _upstream_via(self):
@@ -3623,8 +3653,10 @@ class Api:
 
         Only while disconnected. Through a connection, every exit would be
         timed from wherever it comes out, which says nothing about this line.
+        With the relay on it is asked from the server, through the relay's
+        own client rather than the connection - so connected is fine then.
         """
-        if self._engine.running():
+        if self._engine.running() and not self._relay_on():
             return {'ok': False,
                     'error': "Disconnect first: through a connection, the "
                              "times would be the connection's."}
@@ -3658,9 +3690,12 @@ class Api:
         pool = self._pool_for(code)
         if not pool:
             return {'ok': False, 'error': 'Nothing to test.'}
+        relayed = self._relay_on()
+        self._sync_vantage()
         only = {s.file for s in pool}
         quick = code == 'quick'
         self._testing = True
+        before = self._engine.via
 
         def work():
             try:
@@ -3668,9 +3703,30 @@ class Api:
                 # waits, so a minute of it does not read as an attack.
                 # And the handshake-only kind, because nothing is signed in to.
                 kw = {'width': 24, 'timeout': 3.5, 'check': 'tls'} if quick else {}
-                # The way connecting would go, asked fresh for the same
-                # reason connect() asks it.
-                self._engine.via = self._upstream_via()
+                if relayed:
+                    # From the server: every exit is dialled through the
+                    # relay port that leaves there, so the time, the
+                    # handshake and the sign-in are the server's. The
+                    # handshake has the Shadowsocks leg in front of it, so
+                    # the waits are a little longer.
+                    if quick:
+                        kw['timeout'] = 6
+                    try:
+                        self._engine.via = self._relay_via()
+                    except tunnel.ClientBlocked as e:
+                        raise RuntimeError(
+                            f'Windows security blocked '
+                            f'{os.path.basename(e.exe)}, so the relay could '
+                            'not start and nothing could be tested '
+                            'through it.') from e
+                    except Exception as e:
+                        raise RuntimeError('Your relay did not come up, so '
+                                           'nothing could be tested through '
+                                           f'it: {_relay_said(e)}') from e
+                else:
+                    # The way connecting would go, asked fresh for the same
+                    # reason connect() asks it.
+                    self._engine.via = self._upstream_via()
                 out = self._engine.test_reach(
                     lambda p: self._emit('Reach', p), only=only,
                     per_provider=engine.clean_per_provider(
@@ -3678,9 +3734,9 @@ class Api:
                                            engine.REACH_PER_PROVIDER)),
                     **kw)
                 if quick and not out.get('cancelled'):
-                    self._settings['quickAt'] = int(time.time())
+                    self._settings[self._quick_key()] = int(time.time())
                     save_settings(self._settings)
-                    out['quickAt'] = self._settings['quickAt']
+                    out['quickAt'] = self._settings[self._quick_key()]
                 # Moved out of the way of `ok`, which every call in this
                 # class uses for "the call worked" and which was being set
                 # over the top of it here - so the count reached the page as
@@ -3689,6 +3745,7 @@ class Api:
                 out['answered'] = out.pop('ok', 0)
                 out['ok'] = True
                 out['code'] = code
+                out['relay'] = relayed
                 out['countries'] = self._engine.catalogue()
                 self._emit('ReachDone', out)
             except Exception as e:
@@ -3696,9 +3753,13 @@ class Api:
                            {'ok': False, 'code': code, 'error': str(e)})
             finally:
                 self._testing = False
+                if relayed:
+                    # Back to how the connection that is up dials, which
+                    # the exit watch's race uses between tests.
+                    self._engine.via = before
 
         threading.Thread(target=work, daemon=True).start()
-        return {'ok': True, 'total': len(only)}
+        return {'ok': True, 'total': len(only), 'relay': relayed}
 
     def cancelReach(self):
         self._engine.cancelled.set()
@@ -3718,7 +3779,9 @@ class Api:
         # and the exit that turned one account away may let the next one in.
         # Offering to delete it for that was offering to delete the fleet
         # every time an account went bad.
-        return {f: rec for f, rec in self._engine.fresh_reach().items()
+        # And from this line, never the relay's: an exit the server cannot
+        # reach can be one this PC reaches in half a second.
+        return {f: rec for f, rec in self._engine.fresh_reach(here=True).items()
                 if rec.get('ok') is False
                 and engine.REFUSED not in (rec.get('why') or '')}
 
@@ -3989,6 +4052,14 @@ class Api:
             if s is None:
                 return {'ok': False, 'error': f'{f} is no longer in the list. '
                                               'Open the screen again.'}
+            if s.provider == accounts.FIREFOX:
+                # Its pass is a bearer token renewed every few minutes, and
+                # a phone's file (or the relay, for "through") can only hold
+                # a username and password sent as Basic: it would be refused
+                # from the start, or ten minutes later.
+                return {'ok': False, 'error': f"{f} is Firefox VPN, which "
+                        "can't be put in a phone's file: its pass runs out in "
+                        'minutes. Leave it out.'}
             try:
                 ip, host = engine.px.read_config(s.path)
             except SystemExit:
@@ -4382,7 +4453,53 @@ class Api:
 
     def _relay_carrying(self):
         info = self._engine.exit_info or {}
-        return bool(self._engine.running() and info.get('tunnel'))
+        return bool(self._engine.running()
+                    and (info.get('tunnel') or info.get('relayed')))
+
+    # -- judging the exits from the relay's side ----------------------------
+    #
+    # With the relay on, the exit is reached by the server, not by this PC,
+    # and the two are on different networks with different filters. The
+    # times on the list, Testing servers, the bolt and the choice made when
+    # connecting all have to be asked from the server, or they describe a
+    # road the connection does not take. 2026-12-16: every NordVPN exit
+    # answered this PC in half a second and timed out from the server, and
+    # the relay connected to one, said Connected, and carried nothing.
+
+    def _sync_vantage(self):
+        """Point the engine's reach file at where the exits are judged from:
+        the relay's own while it is on, this line's otherwise."""
+        host = self._settings.get('relayHost')
+        self._engine.vantage = f'relay-{host}' if self._relay_on() and host else None
+
+    def _quick_key(self):
+        """When Testing servers last ran from where the exits are judged
+        now: a run from this line says nothing about how stale the relay's
+        times are, and the list would not time them on its own."""
+        return 'quickAtRelay' if self._relay_on() else 'quickAt'
+
+    def _relay_via(self):
+        """The relay client's port that leaves at the server, up, as
+        (host, port): an exit dialled through it is dialled by the server,
+        as the connection itself will be. Raises what _relay_client and
+        start raise."""
+        client = self._relay_client()
+        client.start()
+        return ('127.0.0.1', tunnel.PORTS['single'])
+
+    @staticmethod
+    def chain_holds(server):
+        """Whether the server's exit chain can be set to this exit.
+
+        The chain signs in to the exit itself, with a username and password
+        sent as Basic - the way Surfshark, Windscribe and NordVPN want it.
+        Firefox VPN's proxy takes a bearer pass replaced every few minutes,
+        which the chain cannot be given. It still goes through the relay,
+        another way: this PC's worker dials it through the relay port that
+        leaves at the server, and the pass never leaves this PC - the server
+        carries a TCP connection to a Fastly address and nothing else
+        (Api._relay_by_via)."""
+        return server.provider != accounts.FIREFOX
 
     def relayInfo(self):
         """What the chip and the settings screen draw. The passwords never
@@ -4440,6 +4557,7 @@ class Api:
         # Saving a key is asking to use it.
         st['relayOn'] = True
         save_settings(st)
+        self._sync_vantage()
         # A server set up again has a new certificate, and the key's pin is
         # the authority on which one is real.
         try:
@@ -4463,6 +4581,7 @@ class Api:
         for k in self.RELAY_KEYS + ('relayOn',):
             self._settings.pop(k, None)
         save_settings(self._settings)
+        self._sync_vantage()
         return {'ok': True, **self.relayInfo()}
 
     def setRelay(self, on):
@@ -4475,6 +4594,7 @@ class Api:
             return {'ok': False, 'error': 'relay-no-client', **self.relayInfo()}
         self._settings['relayOn'] = on
         save_settings(self._settings)
+        self._sync_vantage()
         up = self._engine.running() and not self._busy
         return {'ok': True, 'reconnect': bool(up and on != self._relay_carrying()),
                 **self.relayInfo()}
@@ -4509,14 +4629,30 @@ class Api:
     def _through_relay(self, country, provider=None, only=None, city=None):
         """Connect by way of the upstream relay to the exit that was picked.
 
-        The exit is set on the server before the worker comes up. For a
-        country or a city, each candidate is set in turn and asked to carry
-        an upload end to end, and the first that does is kept: from a server
-        in Iran, upload is throttled per foreign exit address, and most in a
-        city carry next to nothing up. One server picked by hand is used as
-        it is.
+        The exit is set on the server before the worker comes up, and only
+        one the server has been seen to reach is set. Three steps:
+
+          1. the candidates in the order the relay's own tests left them -
+             alive from the server first, by time; dead from it last;
+          2. a handshake with each of the first few, asked from the server
+             all at once, so an exit the server cannot reach costs a few
+             seconds together rather than a timeout each;
+          3. for a country or a city, each survivor set on the server in
+             turn and asked to carry an upload end to end, and the first
+             that does is kept: from a server in Iran, upload is throttled
+             per foreign exit address, and most in a city carry next to
+             nothing up. One server picked by hand is asked to carry a
+             request, and refused if it carries nothing.
+
+        Never Connected over an exit nothing came back through: on
+        2026-12-16 the server was pointed at a NordVPN exit it could not
+        complete a handshake with, the window said Connected, and no byte
+        went anywhere.
         """
         progress = lambda p: self._emit('Progress', p)
+        # As find_exit does for a connection from this line: a Stop pressed
+        # during an earlier test is not a Stop of this.
+        self._engine.cancelled.clear()
         try:
             client = self._relay_client()
             progress({'phase': 'relay', 'country': '', 'city': ''})
@@ -4530,9 +4666,54 @@ class Api:
             provider=provider, only=only, city=city)
         if not ordered:
             raise RuntimeError('no-servers')
+        chained = [s for s in ordered if self.chain_holds(s)]
+        # Firefox VPN: through the relay by this PC's own worker (see
+        # chain_holds). Asked for by itself - a Firefox city, server or
+        # "fr:firefox" - it is the only way; in a country with others it is
+        # the way left when the server's chain found nothing.
+        by_via = len(chained) < len(ordered)
+        if not chained:
+            return self._relay_by_via(client, country, progress,
+                                      provider=provider, only=only, city=city)
+        try:
+            return self._relay_by_chain(client, chained, progress, only)
+        except RuntimeError as e:
+            if not (by_via and str(e).startswith('relay-exit')):
+                raise
+            try:
+                return self._relay_by_via(client, country, progress,
+                                          provider=accounts.FIREFOX,
+                                          only=only, city=city)
+            except Exception:
+                raise e from None
+
+    def _relay_by_chain(self, client, chained, progress, only=None):
+        """The server's exit chain set to the best of `chained` that it
+        reaches and carries through; the worker on the relay client's port
+        that leaves by that chain."""
+        try:
+            alive = self._relay_alive(
+                self._relay_order(chained)[:RELAY_CHECK_MOST], progress,
+                want=1 if only else RELAY_CHECK)
+        finally:
+            # The worker is started with --tunnel, and a via beside it would
+            # send it round the relay twice.
+            self._engine.via = None
+        if not alive:
+            raise RuntimeError(
+                'relay-exit: ' + (
+                    "your server can't reach that exit - it does not "
+                    'complete a handshake with it from there, though it may '
+                    'from here. Pick another, or turn the relay off for it'
+                    if only else
+                    f"your server can't reach any of the "
+                    f"{min(len(chained), RELAY_CHECK_MOST)} "
+                    "exits it was asked to - from there they do not complete "
+                    'a handshake. Run Testing servers with the relay on to '
+                    'see which do'))
         try:
             server, ip, _u, _p, _rate = self._best_exit(
-                client, ordered, 1 if only else 6,
+                client, alive, 1 if only else RELAY_UPLOAD_TRIES,
                 lambda s: progress({
                     'phase': 'starting', 'country': s.country,
                     'city': f'testing upload via {s.file.split("_")[0]}'}))
@@ -4542,18 +4723,90 @@ class Api:
             # <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] ...>".
             if str(e) in ('no-servers',) or str(e).startswith(
                     ('no-windscribe', 'no-nordvpn', 'no-firefox',
-                     'firefox-pass')):
+                     'firefox-pass', 'relay-exit')):
                 raise
             raise RuntimeError(f'relay-api: {_relay_said(e)}') from e
         return self._engine.connect_tunnel(
             client.address('multi'), server.country, progress,
             carrier=client.exe, exit_ip=ip, provider=server.provider,
-            keep=client.dial_ips())
+            keep=client.dial_ips(), file=server.file)
+
+    def _relay_by_via(self, client, country, progress, provider=None,
+                      only=None, city=None):
+        """Through the relay with this PC's own worker at the far end: the
+        worker dials the exit through the relay port that leaves at the
+        server, and the TLS to the exit, its certificate and the account's
+        pass are all between this PC and the exit. The server carries a
+        TCP connection and sees nothing inside it.
+
+        The race that picks the exit is asked the same way, so an exit the
+        server cannot reach loses it here rather than after Connected, and
+        the worker's own record of whether its exit answers is the truth -
+        which is what keeps the exit watch working on this connection."""
+        self._engine.via = self._relay_via()
+        return self._engine.connect(
+            country, progress, provider=provider, only=only, city=city,
+            relay=(client.exe, client.dial_ips()))
+
+    def _relay_order(self, servers):
+        """Candidates in the order the relay's own tests left them: answered
+        the server, fastest first; never asked from there; refused by it.
+        Stable, so the engine's order stands within each."""
+        found = self._engine.fresh_reach()
+
+        def rank(s):
+            rec = found.get(s.file) or {}
+            if rec.get('ok') is True:
+                return (0, rec.get('ms') or rec.get('opened') or 0)
+            if rec.get('ok') is False:
+                return (2, 0)
+            return (1, 0)
+        return sorted(servers, key=rank)
+
+    def _relay_alive(self, servers, progress, want=RELAY_CHECK):
+        """The first `want` of `servers` that complete a TLS handshake when
+        the server dials them, in the order given. Asked RELAY_CHECK_WIDTH
+        at a time; what each said is kept in the relay's reach file, so the
+        list shows what connecting found."""
+        self._engine.via = self._relay_via()
+        alive, notes = [], {}
+        progress({'phase': 'relayCheck', 'done': 0, 'total': len(servers)})
+
+        def one(s):
+            return self._engine.tls_check(s, RELAY_CHECK_WAIT)
+
+        for at in range(0, len(servers), RELAY_CHECK_WIDTH):
+            batch = servers[at:at + RELAY_CHECK_WIDTH]
+            with cf.ThreadPoolExecutor(max_workers=len(batch)) as ex:
+                got = list(ex.map(lambda s: _try(one, s), batch))
+            now = int(time.time())
+            for s, (took, err) in zip(batch, got):
+                if err is None:
+                    alive.append(s)
+                    notes[s.file] = {'ok': True, 'ms': int(took[0] * 1000),
+                                     'opened': round(took[0], 3),
+                                     'check': 'tls', 'ip': took[1], 'at': now}
+                else:
+                    notes[s.file] = {'ok': False, 'ms': None, 'at': now,
+                                     'why': self._engine.said(err)}
+            progress({'phase': 'relayCheck', 'done': min(at + len(batch),
+                                                       len(servers)),
+                      'total': len(servers)})
+            if len(alive) >= want or self._engine.cancelled.is_set():
+                break
+        self._engine.note_reach(notes)
+        return alive[:want]
 
     def _best_exit(self, client, ordered, tries, testing=None):
         """The server's exit-chain on whichever of `ordered` carries an
-        upload best, tried in order: (server, ip, user, password, rate)."""
-        best, last = None, None
+        upload best, tried in order: (server, ip, user, password, rate).
+
+        An exit that carries no upload in time is asked for a plain request
+        as well: one that answers that is throttled, and still a connection
+        - kept if nothing better turns up; one that does not carry anything
+        at all is no connection, and is never kept. With tries == 1 (one
+        server picked by hand) only the plain request is asked."""
+        best, last, dead = None, None, {}
         for server in ordered[:tries]:
             ip, host = engine.px.read_config(server.path)
             # The chosen exit's own provider's credential: a Windscribe exit
@@ -4564,17 +4817,34 @@ class Api:
             port = paths.exit_port(host)
             client.set_exit(ip, user, password, name=server.file, port=port)
             last = server.file
-            if tries == 1:
-                best = (server, ip, user, password, 0, port)
-                break
             if testing:
                 testing(server)
-            rate = client.upload_rate('multi')
+            rate = 0 if tries == 1 else client.upload_rate('multi')
+            if not rate:
+                try:
+                    client.probe('multi', timeout=RELAY_PROBE_WAIT)
+                except Exception as e:
+                    dead[server.file] = {
+                        'ok': False, 'ms': None, 'at': int(time.time()),
+                        'why': ('nothing came back through it: '
+                                f'{_short(e)}')[:60]}
+                    continue
             if best is None or rate > best[4]:
                 best = (server, ip, user, password, rate, port)
-            if rate >= 64 << 10:
+            if tries == 1 or rate >= 64 << 10:
                 break
+        self._engine.note_reach(dead)
         if best is None:
+            if dead:
+                raise RuntimeError(
+                    'relay-exit: ' + (
+                        'your server reaches that exit, but nothing came '
+                        'back through it - the account may be turned away '
+                        'there, or the exit is not carrying anything. Pick '
+                        'another' if tries == 1 else
+                        f'your server reached {len(dead)} exits there and '
+                        'nothing came back through any of them. Pick '
+                        'another place, or turn the relay off'))
             raise RuntimeError('no-servers')
         server, ip, user, password, rate, port = best
         if server.file != last:

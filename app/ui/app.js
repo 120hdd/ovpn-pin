@@ -924,6 +924,7 @@ const STAGES = {
   checking: 'Asking other servers whether the account works',
   refreshing: 'Getting a fresh Windscribe credential',
   relay: 'Reaching your relay',
+  relayCheck: 'Asking which servers your relay reaches',
   stalled: 'The server stopped answering. Looking for another',
 };
 
@@ -931,7 +932,11 @@ window.onProgress = (p) => {
   if (p.phase === 'account') state.acctMoved = true;
   const detail = (p.phase === 'probing' && p.total)
     ? `${p.asked || 0} of ${p.total} asked`
-    : p.phase === 'account' ? (p.label || '') : '';
+    : (p.phase === 'relayCheck' && p.total)
+      ? `${p.done || 0} of ${p.total} asked from your server`
+      // Through the relay, which exit is being asked to carry an upload.
+      : (p.phase === 'starting' && p.city) ? p.city
+        : p.phase === 'account' ? (p.label || '') : '';
   setStatus('CONNECTING', 'busy', STAGES[p.phase] || 'Working', detail);
 };
 
@@ -1118,6 +1123,11 @@ window.onFailed = (err) => {
     // The server answering and refusing is one thing; the request never
     // getting there is another, and "would not take" blamed the server for
     // a connection this PC or the line had cut.
+    // The server is up and could not carry anything to the exit asked for:
+    // its own network filters it, or nothing came back through it. The
+    // detail is already a sentence about which.
+    'relay-exit': `Your relay is up, but ${(err.detail || '')
+      .replace(/^relay-exit:\s*/, '')}.`,
     'relay-api': (() => {
       const why = (err.detail || '').replace(/^relay-api:\s*/, '');
       return /^the server (answered|refused)/.test(why)
@@ -7447,7 +7457,9 @@ $('quickRun').addEventListener('click', async () => {
   clearTimeout(state.quickTick);
   state.quickResult = '';
   $('quickRun').dataset.phase = '';
-  said($('reachSaid'), `Pinging ${r.total.toLocaleString()} servers…`);
+  said($('reachSaid'), r.relay
+    ? `Pinging ${r.total.toLocaleString()} servers from your relay…`
+    : `Pinging ${r.total.toLocaleString()} servers…`);
   paintTesting();
   paintQuick();
 });
@@ -9040,6 +9052,9 @@ $('relayChip').addEventListener('click', async () => {
     chip.classList.add('is-switching');
   }
   relayPaintChip();
+  // The times on the list are judged from wherever the exits are reached:
+  // the server's with the relay on, this line's with it off.
+  refreshPrefs().catch(() => {});
   if (r.reconnect && state.picked) {
     setHint(on ? `Moving the connection onto your relay, ${r.host}.`
       : 'Moving the connection off the relay.');
@@ -9085,6 +9100,8 @@ function relayKeyField(input, paste, save, note, done) {
     input.value = '';
     sync();
     relayPaintChip();
+    // The list's times are the relay's now (Api._sync_vantage).
+    refreshPrefs().catch(() => {});
     done(r);
   });
 }
@@ -9156,6 +9173,7 @@ $('relayForget').addEventListener('click', async () => {
   $('relayMs').textContent = '';
   relayPaintScreen();
   relayPaintChip();
+  refreshPrefs().catch(() => {});
 });
 $('relayDownload').addEventListener('click', () => {
   window.pywebview.api.openReleases((relay.info && relay.info.installUrl) || undefined);
