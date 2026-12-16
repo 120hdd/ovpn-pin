@@ -5,7 +5,13 @@
     "date": "2026-12-16",
     "items": [
       "When the server you are on stops answering while Relay still says Connected, Relay notices within about half a minute and moves you to another server in the same country that does answer. The kill switch keeps holding while it moves.",
-      "If no other server answers either, it is usually your own line that is down, so Relay stays where it is and looks again after a minute, then three, then ten. Your connection comes back by itself when the line does."
+      "If no other server answers either, it is usually your own line that is down, so Relay stays where it is and looks again after a minute, then three, then ten. Your connection comes back by itself when the line does.",
+      "Firefox VPN works as the system proxy. Windows and most apps go through it now, where before it gave an address and nothing loaded.",
+      "Firefox VPN exits whose certificate moved to a newer root no longer show as Blocked here.",
+      "With the relay on, servers are tested and chosen from the relay server, not this PC, and Relay no longer says Connected over an exit the server cannot reach.",
+      "Export through relay gives each exit its own Shadowsocks port on your server, so apps like Hiddify and v2rayNG really go through the relay.",
+      "Ping is a sort, and the default. While Testing servers runs, each country that answers comes to the top of the list with its time; when it finishes the list settles in ping order.",
+      "Turning a provider on or off in Accounts now changes the servers a country shows, not only its sign."
     ]
   },
   {
@@ -19,6 +25,16 @@
       "NordVPN: choose how many servers per city to keep - any number, or every one of them (about 5,100). Ten is the default; it was three.",
       "Split tunnelling: what goes straight out around the connection no longer counts in the transfer meter. It still shows in the host list, marked as direct.",
       "Updating from About now updates in place and restarts Relay, instead of opening a page to download a zip. If Windows will not let a file be replaced, Relay says so after it restarts."
+    ]
+  },
+  {
+    "platform": "android",
+    "version": "0.4.1",
+    "date": "2026-12-16",
+    "items": [
+      "Testing servers: each country that answers comes to the top of the list with its time, and when the run ends the list sorts by ping straight away, without leaving the app first.",
+      "Export through relay gives each exit its own Shadowsocks port on your server, so apps like Hiddify and v2rayNG really go through the relay. No provider login is written into the file.",
+      "Every country has its flag, Britain included, and Midnight is true black with a stronger flag behind Home."
     ]
   },
   {
