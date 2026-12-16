@@ -180,6 +180,116 @@ def _states(p):
     time.sleep(0.4)
 
 
+def _landing(p):
+    """Testing servers part-way: three countries from the bottom of the list
+    have answered, and each has come up to the top with its time in front of
+    its line, the latest first. Fed to the page rather than run - the demo's
+    pings land in half a second, which is no moment to photograph - with
+    the same events the engine sends."""
+    for _ in range(20):
+        if (p.ask("document.querySelectorAll('#list .group').length") or 0) >= 12:
+            break
+        time.sleep(0.15)
+    p.do("""(() => {
+      window.__sortWas = state.sortBy;
+      document.getElementById('list').scrollTop = 0;
+      const codes = [...document.querySelectorAll('#list .group > .row')]
+        .map((r) => r.dataset.code).filter((c) => c && c !== 'auto');
+      window.__landing = codes.slice(-3).reverse();
+      state.testing = 'quick';
+      state.landed = [];
+      paintTesting(); paintQuick();
+    })()""", 0.1)
+    for i, ms in enumerate((212, 64, 131)):
+        p.do(f"""window.onReach({{ phase: 'pinging', done: {i + 1}, total: 16,
+          file: 'demo-{i}.ovpn', country: window.__landing[{i}],
+          result: {{ ok: null, ms: {ms} }} }})""", 0.55)
+    time.sleep(0.4)
+
+
+def _landed(p):
+    """And the run over: the list slides into fastest first and the sort
+    turns to Ping by itself. Times are given to a few countries so the order
+    has something to say."""
+    _landing(p)
+    p.do("""(() => {
+      const times = { [window.__landing[0]]: 212, [window.__landing[1]]: 64,
+                      [window.__landing[2]]: 131 };
+      const countries = state.countries.map((c) => Object.assign({}, c,
+        times[c.code] ? { tested: 1, ok: 1, ping: times[c.code] } : {}));
+      window.onReachDone({ ok: true, code: 'quick', answered: 3, tested: 16,
+                           refused: 0, countries });
+    })()""", 1.2)
+
+
+def _unlanded(p):
+    p.do("""(() => {
+      state.landed = null; state.testing = null;
+      state.sortBy = window.__sortWas || 'ping';
+      window.pywebview.api.setSort(state.sortBy);
+      paintSort(); paintTesting(); paintQuick();
+      document.getElementById('list').dataset.key = ''; drawList('');
+    })()""", 0.3)
+    _shut_picker(p)
+
+
+def _providers_changed(p):
+    """A country's servers opened, then one of its two providers switched
+    off in Accounts. The servers shown when it is opened again have to be
+    the remaining provider's: they were the old set's, cached, until a
+    search happened to redraw the list. Said on the console as well as
+    photographed, since a picture of the right list looks like the wrong."""
+    for _ in range(20):
+        if (p.ask("document.querySelectorAll('#list .group').length") or 0) >= 12:
+            break
+        time.sleep(0.15)
+    p.do("""(async () => {
+      const both = state.countries.find((c) => Object.keys(c.by || {}).length > 1
+                                        && (c.cityList || []).length <= 1);
+      window.__prov = { code: both && both.code,
+        // What Accounts has ticked now, to put back after: the boxes, since
+        // state.providers is empty until Accounts has been opened once.
+        was: PROVIDER_KEYS.filter((k) => {
+          const b = document.getElementById('use' + k[0].toUpperCase() + k.slice(1));
+          return b && !b.disabled && (b.checked || !(state.providers || []).length);
+        }) };
+      if (!both) return;
+      await toggleExits(both.code, document.querySelector(`#list .group > .row[data-code="${both.code}"]`));
+      const off = Object.keys(both.by)[0];
+      window.__prov.off = off;
+      window.__prov.before = [...new Set([...document.querySelectorAll('.exits .exit .row__tag')]
+        .map((t) => t.dataset.provider))];
+      const keep = Object.keys(both.by).filter((k) => k !== off);
+      for (const k of PROVIDER_KEYS) {
+        const b = document.getElementById('use' + k[0].toUpperCase() + k.slice(1));
+        if (b) b.checked = keep.includes(k);
+      }
+      try { await commitUse(); } catch (e) { window.__prov.error = String(e); }
+      await toggleExits(both.code, document.querySelector(`#list .group > .row[data-code="${both.code}"]`));
+      window.__prov.shown = [...new Set([...document.querySelectorAll('.exits .exit .row__tag')]
+        .map((t) => t.dataset.provider))];
+      window.__prov.done = true;
+    })()""", 0.5)
+    for _ in range(40):
+        if p.ask("!!(window.__prov && (window.__prov.done || !window.__prov.code))"):
+            break
+        time.sleep(0.25)
+    got = p.ask("JSON.stringify(window.__prov || {})")
+    _out(f'  providers-changed      {got}')
+
+
+def _providers_back(p):
+    p.do("""(async () => {
+      const was = (window.__prov || {}).was || [];
+      for (const k of PROVIDER_KEYS) {
+        const b = document.getElementById('use' + k[0].toUpperCase() + k.slice(1));
+        if (b) b.checked = was.includes(k);
+      }
+      if (was.length) await commitUse();
+    })()""", 1.5)
+    _shut_picker(p)
+
+
 def _shut_picker(p):
     p.do("document.getElementById('picker').close()")
 
@@ -679,6 +789,9 @@ SCENES = [
     ('picker-states', lambda p: (_picker(p), _states(p)), _shut_picker),
     ('picker-sorted', lambda p: (_picker(p), _sorted(p)),
      lambda p: (_unsorted(p), _shut_picker(p))),
+    ('picker-providers', lambda p: (_picker(p), _providers_changed(p)), _providers_back),
+    ('picker-landing', lambda p: (_picker(p), _landing(p)), _unlanded),
+    ('picker-landed', lambda p: (_picker(p), _landed(p)), _unlanded),
     ('prefs', _prefs, _shut_prefs),
     ('prefs-working', _prefs_working, _shut_prefs_working),
     ('log', _log, _shut_log),

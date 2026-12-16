@@ -4277,16 +4277,19 @@ class Api:
                         'serverCount': len(self._engine.servers())})
         return out
 
-    SORTS = ('name', 'load')
+    SORTS = ('ping', 'name', 'load')
 
     def _sort_by(self):
-        """The saved order, with the one that is gone read as by name.
+        """The saved order; fastest first when nothing has been chosen.
 
-        Fastest first went because it needed every country timed, and timing
-        every country was a burst of logins on each account at once - enough
-        for a provider to lock it. Times are still taken, a country at a
-        time, when somebody tests that country."""
+        Fastest first went once, because it needed every country timed and
+        timing every country was a burst of logins on each account. It is
+        back because Testing servers now times one exit per country with a
+        handshake alone - nothing signed in to - and the list moves into
+        that order when a run ends."""
         kind = self._settings.get('sortBy')
+        if kind is None:
+            return 'ping'
         return kind if kind in self.SORTS else 'name'
 
     def setSort(self, kind=None):
@@ -6768,7 +6771,7 @@ def ui_check(window):
         said['sortCounts'] = window.evaluate_js("""
             (function () {
               const out = {};
-              for (const k of ['load', 'name']) {
+              for (const k of ['ping', 'load', 'name']) {
                 document.querySelector(`#sortBy [data-sort=${k}]`).click();
                 const rows = Array.from(
                   document.querySelectorAll('.row[data-code]'))

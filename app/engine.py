@@ -1689,8 +1689,11 @@ class Engine:
                     if not self.cancelled.is_set():
                         missed.append(s)
                 found[s.file] = rec
+                # The country as well as the file, so the list can lift the
+                # row it belongs to as the time lands (window.onReach).
                 progress({'phase': 'pinging', 'done': done, 'total': total,
-                          'file': s.file, 'result': rec})
+                          'file': s.file, 'country': s.country,
+                          'result': rec})
                 if self.cancelled.is_set():
                     break
         finally:
@@ -1747,7 +1750,7 @@ class Engine:
                 found[s.file] = rec
                 progress({'phase': 'testing', 'done': done, 'login': login,
                           'total': len(answered), 'file': s.file,
-                          'result': rec})
+                          'country': s.country, 'result': rec})
                 if self.cancelled.is_set():
                     break
         finally:
@@ -1885,8 +1888,8 @@ class Engine:
                                  'at': int(time.time())}
                 back.append(s)
                 progress({'phase': 'pinging', 'done': total, 'total': total,
-                          'again': left,
-                          'file': s.file, 'result': found[s.file]})
+                          'again': left, 'file': s.file,
+                          'country': s.country, 'result': found[s.file]})
                 if self.cancelled.is_set():
                     break
         finally:

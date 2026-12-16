@@ -29,7 +29,8 @@ const state = {
   providers: null,      // which providers the exit list is drawn from
   testing: null,        // which row is being tested, if any
   favourites: [],       // picker codes kept at the top of the list
-  sortBy: 'name',       // name | load
+  sortBy: 'ping',       // ping | name | load
+  landed: null,         // a Testing servers run: countries in the order they answered, newest first
   openCities: new Set(),  // countries showing their cities
   openExits: null,      // which row has its individual exits showing
   exits: {},            // and those exits, once fetched, by that row's code
@@ -494,6 +495,13 @@ function drawList(query) {
     const pos = (c) => (at.has(c.code) ? at.get(c.code) : 1e9);
     found = found.slice().sort((a, b) => pos(a) - pos(b));
   }
+  // A Testing servers run in progress: whatever has answered so far on top,
+  // the latest first (see liftCountry), the rest in the order they were in.
+  if (!q && state.landed && state.landed.length) {
+    const at = new Map(state.landed.map((code, i) => [code, i]));
+    const pos = (c) => (at.has(c.code) ? at.get(c.code) : 1e9);
+    found = found.slice().sort((a, b) => pos(a) - pos(b));
+  }
   const untimedAt = -1;
   /* The sign columns, worked out once for the whole list and from every
      country in it rather than from the ones a search left on screen - a
@@ -689,14 +697,29 @@ function drawList(query) {
       // nothing at all before it has been asked. "11 relays" breaks before
       // the number, never inside it. A blocked or refused country says that
       // instead, in front, with the rest kept as the line's tooltip.
+      // A time leads the line, in its colour, as the phone has it and as a
+      // test run shows it landing: at the end it was the first thing cut
+      // off, and with the list fastest first it is the thing being read.
+      const timed = !meta.firstChild && c.tested && c.ok
+        && c.ping !== null && c.ping !== undefined;
+      if (timed) {
+        const lead = document.createElement('span');
+        lead.className = 'row__live';
+        lead.dataset.level = pingLevel(c.ping);
+        lead.textContent = msSaid(c.ping);
+        meta.append(lead);
+      }
       const rest = [c.code.toUpperCase(), places,
                     `${c.count} relay${c.count === 1 ? '' : 's'}`]
         .filter(Boolean).map((s) => s.replace(/ /g, '\u00a0')).join(' \u00b7 ')
-        + reachSaid(c);
-      const blocked = meta.firstChild && meta.firstChild.dataset
+        + (timed ? '' : reachSaid(c));
+      // The lead labels only: a slow time is "high" too, and is not a block.
+      const blocked = meta.firstChild && meta.firstChild.classList
+        && meta.firstChild.classList.contains('row__lead')
         && ['high', 'acct'].includes(meta.firstChild.dataset.level);
       if (blocked) meta.title = rest.replace(/\u00a0/g, ' ');
-      else meta.append((meta.childNodes.length ? ' \u00b7 ' : '') + rest);
+      // A time leads with its own dot and gap, no separator after it.
+      else meta.append((meta.childNodes.length && !timed ? ' \u00b7 ' : '') + rest);
       copy.append(name, meta);
       // Who backs the place, as signs in fixed columns at the end of the
       // row: one slot per provider, always in the same order, and an empty
@@ -1256,8 +1279,11 @@ for (const h of document.querySelectorAll('.sheet__heading')) h.classList.add('d
 
 /* A sheet covers the whole window, header and all, so each one carries the
    window's own minimise and close in a strip along its top - the strip is
-   also something to drag the window by. */
-for (const sheet of document.querySelectorAll('dialog.sheet')) {
+   also something to drag the window by. What's new is the exception: it
+   floats as a card in the middle with the header still showing behind it,
+   so its own close is the only one it needs - given the strip, it showed a
+   minimise and two crosses. */
+for (const sheet of document.querySelectorAll('dialog.sheet:not(.sheet--notes)')) {
   const bar = document.createElement('div');
   bar.className = 'winbar drag-zone';
   for (const [label, icon, act, extra] of [
@@ -7310,7 +7336,11 @@ async function commitUse() {
   const names = r.providers.map((p) => PROVIDER_NAMES[p] || p).join(' and ');
   said($('useSaid'), `${r.serverCount} exits from ${names}.`, 'good');
   state.providers = r.providers;
-  state.countries = r.countries || state.countries;
+  // A different set of providers is a different list, as much as a
+  // different pool is: the servers fetched for an open country belonged to
+  // the old set. Kept, they showed Windscribe's servers under a country
+  // whose sign said NordVPN, until a search happened to redraw it.
+  afterPoolChange({ countries: r.countries || state.countries });
 
   // A pick naming a provider that has just been switched off would ask for
   // exits the engine has been told not to offer, and come back "no servers
@@ -7466,6 +7496,8 @@ $('quickRun').addEventListener('click', async () => {
   const r = await window.pywebview.api.quickTest();
   if (!r || !r.ok) { said($('reachSaid'), (r && r.error) || 'Could not start.', 'bad'); return; }
   state.testing = 'quick';
+  state.landed = [];
+  state.freeze = null;
   state.quickShort = '…';
   state.quickP = 0;
   state.quickAgain = 0;
@@ -7599,6 +7631,161 @@ function lit(el) {
   el.classList.add('is-lit');
 }
 
+/* Testing servers, as it happens: each country that answers comes to the top
+   of the list and the ones before it step down, the way the pin log used to
+   take each new server in at the head - so a run reads as places arriving,
+   not a counter. Only an answer lifts a row; one that says nothing stays
+   where it is, and the end of the run sorts everything (finishLanding).
+
+   The DOM is moved rather than rebuilt, and in one batch per frame: answers
+   land several to a frame at the start of a run, and a rebuild per answer
+   would be ninety lists. Each move is FLIP - measured, moved, then played
+   back from where it was - so the rows slide instead of jumping. */
+const LIFT_MS = 380;
+const LIFT_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+let liftQueue = [];
+let liftFrame = 0;
+
+function groupFor(code) {
+  const row = $('list').querySelector(
+    `.group > .row[data-code="${(window.CSS && CSS.escape) ? CSS.escape(code) : code}"]`);
+  return row ? row.parentElement : null;
+}
+
+function liftable() {
+  return $('picker').open && !$('search').value.trim() && !inFavourites();
+}
+
+/* Where every country card in the list is now, by its code. */
+function groupRects() {
+  const out = new Map();
+  for (const g of $('list').querySelectorAll(':scope > .group')) {
+    const row = g.firstElementChild;
+    if (row && row.dataset.code) out.set(row.dataset.code, g.getBoundingClientRect());
+  }
+  return out;
+}
+
+/* Play each card back from where it was. A card that came from far off the
+   screen comes in from the nearest edge instead of crossing the whole list. */
+function flipFrom(before, { stagger = 0, landed = null } = {}) {
+  if (reducedMotion()) return;
+  const box = $('list').getBoundingClientRect();
+  let i = 0;
+  for (const g of $('list').querySelectorAll(':scope > .group')) {
+    const r = g.getBoundingClientRect();
+    if (r.bottom < box.top - 40 || r.top > box.bottom + 40) continue;
+    const code = g.firstElementChild && g.firstElementChild.dataset.code;
+    const was = before.get(code);
+    let dy = was ? was.top - r.top : box.height * 0.25;
+    const reach = box.height * 0.9;
+    const far = Math.abs(dy) > reach;
+    if (far) dy = Math.sign(dy) * reach;
+    if (!dy && !(landed && landed.has(code))) { i++; continue; }
+    const frames = [
+      { transform: `translateY(${dy}px)`, opacity: far || !was ? 0 : 1 },
+      { transform: 'none', opacity: 1 },
+    ];
+    g.animate(frames, { duration: LIFT_MS, easing: LIFT_EASE,
+                        delay: Math.min(i, 12) * stagger, fill: 'backwards' });
+    if (landed && landed.has(code)) {
+      g.classList.remove('is-landed');
+      void g.offsetWidth;
+      g.classList.add('is-landed');
+    }
+    i++;
+  }
+}
+
+/* The time it answered in, at the front of the row's line, for as long as
+   the run is going. The rebuild at the end writes the line properly. */
+function paintLanded(g, ms) {
+  const meta = g.querySelector(':scope > .row .row__meta');
+  if (!meta) return;
+  let live = meta.querySelector('.row__live');
+  if (!live) {
+    live = document.createElement('span');
+    live.className = 'row__live';
+    meta.prepend(live);
+  }
+  live.dataset.level = pingLevel(ms);
+  live.textContent = msSaid(ms);
+  // A "Blocked here" from the last run leads a line that has just answered:
+  // it goes, and the counts it was hiding in the tooltip come back.
+  const lead = meta.querySelector('.row__lead');
+  if (lead) {
+    lead.remove();
+    if (meta.title) { meta.append(meta.title.replace(/ /g, ' ').replace(/ · /g, ' · ')); meta.title = ''; }
+  }
+  // The last run's time, or its "blocked", at the end of the line would now
+  // be a second, older answer beside the new one.
+  for (const n of meta.childNodes) {
+    if (n.nodeType === 3) {
+      n.textContent = n.textContent.replace(/ · (\d+(\.\d)? m?s|blocked)$/, '');
+    }
+  }
+}
+
+function liftCountry(code, ms) {
+  if (!state.landed || !code) return;
+  const at = state.landed.indexOf(code);
+  if (at === 0) {                    // already at the head: just the time
+    const g = groupFor(code);
+    if (g) paintLanded(g, ms);
+    return;
+  }
+  if (at > 0) state.landed.splice(at, 1);
+  state.landed.unshift(code);
+  liftQueue.push([code, ms]);
+  if (!liftFrame) liftFrame = requestAnimationFrame(flushLifts);
+}
+
+function flushLifts() {
+  liftFrame = 0;
+  const batch = liftQueue;
+  liftQueue = [];
+  if (!batch.length || !liftable()) return;
+  const list = $('list');
+  const before = groupRects();
+  const landed = new Set();
+  // Oldest of the batch first, so the newest ends up on top.
+  for (const [code, ms] of batch) {
+    const g = groupFor(code);
+    if (!g) continue;                // not built yet; the next redraw places it
+    list.prepend(g);
+    paintLanded(g, ms);
+    landed.add(code);
+  }
+  flipFrom(before, { landed });
+}
+
+/* The end of a run: the list as it stands slides into fastest-first. The
+   sort is switched to Ping as well, because that is the order the run was
+   for - and saying "tap to sort" after a minute of watching times arrive
+   was the app knowing the answer and making you ask for it. */
+function reorderList(redraw) {
+  // From the top: that is where the new order starts, and where a run's
+  // landings were happening. Taken before measuring, so the slide is from
+  // where the rows are on screen.
+  if (liftable()) $('list').scrollTop = 0;
+  const before = liftable() ? groupRects() : null;
+  redraw();
+  if (before) flipFrom(before, { stagger: 14 });
+}
+
+function finishLanding(sorted) {
+  cancelAnimationFrame(liftFrame);
+  liftFrame = 0;
+  liftQueue = [];
+  state.landed = null;
+  if (!sorted) return;
+  if (state.sortBy !== 'ping') {
+    state.sortBy = 'ping';
+    paintSort();
+    window.pywebview.api.setSort('ping');
+  }
+}
+
 window.onReach = (p) => {
   // Eight at a time, so the count moves in steps rather than smoothly. It is
   // still the only honest thing to show: a bar would have to guess at how
@@ -7619,6 +7806,11 @@ window.onReach = (p) => {
   said($('reachSaid'), stage);
   $('reachBar').style.setProperty('--at', `${(p.done / (p.total || 1)) * 100}%`);
   if (p.file && p.result) patchRow(p.file, p.result);
+  // A time is an answer: the country it is for comes up to the top.
+  if (state.testing === 'quick' && p.phase === 'pinging' && p.country
+      && p.result && p.result.ms !== null && p.result.ms !== undefined) {
+    liftCountry(p.country, p.result.ms);
+  }
   if (state.testing === 'quick') {
     state.quickShort = p.again ? `${n(p.again)} left` : `${n(p.done)}/${n(p.total)}`;
     // The needle: the three stages weighed by what they cost on a real line
@@ -7636,9 +7828,13 @@ window.onReach = (p) => {
 
 window.onReachDone = (r) => {
   const quick = r.code === 'quick';
-  // A quick run over an open list keeps the list where it is: the order
-  // and which rows count as timed are taken now, before the new answers.
-  if (quick && r.ok && $('picker').open && !$('search').value.trim()) {
+  // A run that finished sorts the list by what it found, with the rows
+  // moving into place. One that was stopped keeps the list as it stands -
+  // the order and which rows count as timed are taken now, before the new
+  // answers - since half a run's times are not an order.
+  const sorted = quick && r.ok && !r.cancelled;
+  if (quick) finishLanding(sorted);
+  if (quick && r.ok && !sorted && $('picker').open && !$('search').value.trim()) {
     state.freeze = {
       order: rows().map((x) => x.dataset.code)
         .filter((code) => code && code !== 'auto' && !/[/:]/.test(code)),
@@ -7699,9 +7895,13 @@ window.onReachDone = (r) => {
             : `${answered} of ${r.tested} answered${where}.`,
     answered ? 'good' : 'bad');
   // The list is rebuilt rather than patched: every row's order can change,
-  // because answering ones sort above blocked ones.
-  $('list').dataset.key = '';
-  drawList($('search').value.trim());
+  // because answering ones sort above blocked ones. After a whole run the
+  // rows are seen to move there (reorderList).
+  const redraw = () => {
+    $('list').dataset.key = '';
+    drawList($('search').value.trim());
+  };
+  if (sorted) reorderList(redraw); else redraw();
   // And re-open whatever was open, against the new answers. Clearing the
   // cache only stops the *next* open being stale; the one already on screen
   // stays exactly as it was until it is rebuilt.
@@ -8010,11 +8210,19 @@ async function toggleFavourite(code) {
    exit is not a good answer to "sort by name" either - and starred places
    come above everything, which is the whole point of starring one. */
 function sortCountries(list) {
-  const kind = state.sortBy === 'load' ? 'load' : 'name';
+  const kind = ['ping', 'load'].includes(state.sortBy) ? state.sortBy : 'name';
   const dead = (c) => (c.tested && !c.ok ? 1 : 0);
   const fav = (c) => (starredIn(c) ? 0 : 1);
   const cmp = {
     name: (a, b) => a.name.localeCompare(b.name),
+    // Timed above untimed - an unmeasured place is not a fast one - then
+    // quickest first, and the name between two that tie.
+    ping: (a, b) => {
+      const pa = a.ping ?? null;
+      const pb = b.ping ?? null;
+      return (pa === null) - (pb === null) || (pa || 0) - (pb || 0)
+        || a.name.localeCompare(b.name);
+    },
     load: (a, b) => {
       const la = cityLoad(a);
       const lb = cityLoad(b);
@@ -8193,11 +8401,12 @@ function paintSort() {
   for (const b of $('sortBy').querySelectorAll('.pair__opt')) {
     b.setAttribute('aria-selected', String(b.dataset.sort === (state.sortBy || 'name')));
   }
-  $('sortWord').textContent = state.sortBy === 'load' ? 'Load' : 'A–Z';
+  $('sortWord').textContent = state.sortBy === 'load' ? 'Load'
+    : state.sortBy === 'ping' ? 'Ping' : 'A–Z';
   slideSort();
 }
 $('sortToggle').addEventListener('click', () => {
-  const next = state.sortBy === 'load' ? 'name' : 'load';
+  const next = { ping: 'load', load: 'name' }[state.sortBy] || 'ping';
   $('sortBy').querySelector(`[data-sort="${next}"]`).click();
 });
 
@@ -8235,6 +8444,9 @@ function sortHasNothing(kind) {
   if (kind === 'load' && !list.some((c) => cityLoad(c) !== null)) {
     return 'These servers do not say how busy they are.';
   }
+  if (kind === 'ping' && !list.some((c) => c.ping !== null && c.ping !== undefined)) {
+    return 'Nothing timed yet. Testing servers puts a time on every country.';
+  }
   return '';
 }
 
@@ -8246,8 +8458,11 @@ $('sortBy').addEventListener('click', async (e) => {
   if (state.freeze) said($('reachSaid'), '');
   state.freeze = null;
   paintSort();
-  $('list').dataset.key = '';
-  drawList($('search').value.trim());
+  // Moved rather than swapped, the same as the end of a test run.
+  reorderList(() => {
+    $('list').dataset.key = '';
+    drawList($('search').value.trim());
+  });
   // Not over a run in progress: that line is counting exits at the time, and
   // it is saying something about this second rather than about the sort.
   const nothing = sortHasNothing(state.sortBy);
@@ -8880,7 +9095,7 @@ function providersWithoutServers(info) {
 
 /* The Android app's nine, with the page and card colour each swatch draws. */
 const THEMES = [
-  ['midnight', 'Midnight', '#09090e', '#17171f'],
+  ['midnight', 'Midnight', '#000000', '#0f0f0f'],
   ['graphite', 'Graphite', '#111113', '#18191b'],
   ['black', 'Black', '#000000', '#0e0e12'],
   ['ocean', 'Ocean', '#060b16', '#0f1828'],
