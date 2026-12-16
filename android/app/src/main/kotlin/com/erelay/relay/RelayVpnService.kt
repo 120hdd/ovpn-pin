@@ -341,11 +341,11 @@ class RelayVpnService : VpnService() {
                 connect(user, password, wsUser, wsPassword, nordUser, nordPassword,
                     fxUser, fxPassword, configDir, country, only)
             } else {
-                // Server + exit does not yet reach NordVPN exits: its chain is
-                // set on the user's own server, which has no port-89 path. The
-                // provider race above is where NordVPN connects for now.
+                // Each exit is signed in to with its own provider's account,
+                // NordVPN's on its port 89 (BestServerExit).
                 connectServer(provider, domain, tunnelPassword, edges, pin,
-                    ServerExit(country, apiPassword, user, password, wsUser, wsPassword))
+                    ServerExit(country, apiPassword, user, password, wsUser, wsPassword,
+                        nordUser, nordPassword))
             }
         }
         return START_STICKY
@@ -701,6 +701,7 @@ class RelayVpnService : VpnService() {
     private class ServerExit(
         val country: String, val apiPassword: String,
         val ssUser: String, val ssPassword: String, val wsUser: String, val wsPassword: String,
+        val nordUser: String, val nordPassword: String,
     )
 
     private fun connectServer(mode: String, domain: String, password: String, edges: String,
@@ -786,12 +787,16 @@ class RelayVpnService : VpnService() {
                 try {
                     pick.load()
                     // From a server in Iran, upload is throttled per foreign
-                    // exit: most in a city carry next to nothing up. Each is
-                    // set and asked to carry an upload, and the first that
-                    // does is kept - the location stays the one picked.
-                    say("finding an exit that uploads")
+                    // exit: most in a city carry next to nothing up. The
+                    // exits the server reaches - asked from there, in the
+                    // order the relay's own tests left them - are each set
+                    // and asked to carry an upload, and the first that does
+                    // is kept; the location stays the one picked. None that
+                    // carries anything is a failure, not "Connected".
+                    say("finding an exit your server reaches and uploads through")
                     val at = pick.bestServerExit(cfg, exit.apiPassword, exit.country.ifEmpty { "auto" },
-                        exit.ssUser, exit.ssPassword, exit.wsUser, exit.wsPassword, 6L, 4000L)
+                        exit.ssUser, exit.ssPassword, exit.wsUser, exit.wsPassword,
+                        exit.nordUser, exit.nordPassword, 6L, 4000L)
                     exitPlace = at.name + if (at.tookMs > 0) ", ${at.tookMs} KB/s up" else ", upload throttled"
                 } catch (e: Exception) {
                     fail("$domain did not take the exit: " + (e.message ?: e.toString()).take(140))

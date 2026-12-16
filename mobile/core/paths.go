@@ -56,7 +56,16 @@ func DroppedDir() string    { return under("dropped") }
 func StateDir() string      { return under(".state") }
 
 // The files inside them.
-func ReachPath() string          { return filepath.Join(StateDir(), "reach.json") }
+// ReachPath is the store for the vantage the exits are judged from now:
+// reach.json for this line, reach-relay-<host>.json for the user's server
+// (vantage.go).
+func ReachPath() string {
+	if v := VantageName(); v != "" {
+		return filepath.Join(StateDir(), "reach-"+v+".json")
+	}
+	return ReachHerePath()
+}
+
 func WindscribeMetaPath() string { return filepath.Join(StateDir(), "windscribe-meta.json") }
 func SurfsharkMetaPath() string  { return filepath.Join(StateDir(), "surfshark-meta.json") }
 func DroppedIndexPath() string   { return filepath.Join(StateDir(), "dropped.json") }

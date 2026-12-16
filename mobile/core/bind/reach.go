@@ -84,6 +84,16 @@ func (c *Client) TestReach(code string, timeoutMs, width int, check string, p Re
 		progress = reachSaid{p.OnReach}
 	}
 
+	// From the relay: the server first, once. Without it a server that is
+	// down marks every exit in the list dead in the relay's store, for a
+	// fault that is not theirs.
+	if cfg, _ := relayVantage(); cfg != nil {
+		if _, err := TestServer(cfg, 15000); err != nil {
+			return refused("Your relay did not answer, so nothing could be tested through it: " +
+				err.Error())
+		}
+	}
+
 	tested, total, ok, refusedBy, cancelled, err := core.TestReach(
 		pool, logins, core.LoadReach(), ms(timeoutMs), width, check, progress, stop)
 	if err != nil {
@@ -97,7 +107,8 @@ func (c *Client) TestReach(code string, timeoutMs, width int, check string, p Re
 		Answered  int  `json:"answered"`
 		Refused   int  `json:"refused"`
 		Cancelled bool `json:"cancelled"`
-	}{true, tested, total, ok, refusedBy, cancelled})
+		Relay     bool `json:"relay"`
+	}{true, tested, total, ok, refusedBy, cancelled, core.VantageName() != ""})
 	if mErr != nil {
 		return refused(mErr.Error())
 	}

@@ -45,11 +45,17 @@ func setChain(host string, port int, apiPassword, pin, chain, exitIP, user, pass
 	if name == "" {
 		name = "current"
 	}
+	// An address alone is the proxy on 443; "ip:port" for a provider whose
+	// proxy is elsewhere - NordVPN's on 89 (ProxyPortFor).
+	addr := net.JoinHostPort(exitIP, "443")
+	if _, _, err := net.SplitHostPort(exitIP); err == nil {
+		addr = exitIP
+	}
 	body, _ := json.Marshal(map[string]any{
 		"name": chain,
 		"hops": []any{map[string]any{"name": "exit", "nodes": []any{map[string]any{
 			"name":      name,
-			"addr":      net.JoinHostPort(exitIP, "443"),
+			"addr":      addr,
 			"connector": map[string]any{"type": "http", "auth": map[string]any{"username": user, "password": password}},
 			"dialer":    map[string]any{"type": "tls", "tls": map[string]any{"secure": false}},
 		}}}},

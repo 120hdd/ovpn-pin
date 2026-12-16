@@ -33,7 +33,7 @@ func (c *Client) ExportSlot(cfg *ServerConfig, apiPassword string, k int, code, 
 	if k < 1 || k > core.MaxExportSlots {
 		return nil, errors.New("that slot is not one the server has")
 	}
-	best, err := c.BestServerExit(cfg, apiPassword, code, ssUser, ssPassword, wsUser, wsPassword, tries, timeoutMs)
+	best, err := c.BestServerExit(cfg, apiPassword, code, ssUser, ssPassword, wsUser, wsPassword, "", "", tries, timeoutMs)
 	if err != nil {
 		return nil, err
 	}

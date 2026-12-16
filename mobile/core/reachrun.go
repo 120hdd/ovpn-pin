@@ -70,10 +70,19 @@ const (
 )
 
 // What a run asks of the network, as variables so a test can answer for it.
+// Each goes through the user's server when that is the vantage (vantage.go):
+// then the time, the handshake and the sign-in are the server's.
 var (
-	askOne   = AskExit
-	tlsCheck = TLSCheck
-	ping1    = func(addr string, timeout time.Duration) error {
+	askOne = func(s Server, l Login, timeout time.Duration) (time.Duration, error) {
+		return askExitThrough(s, l, timeout, reachVia())
+	}
+	tlsCheck = func(s Server, timeout time.Duration) (time.Duration, error) {
+		return tlsCheckThrough(s, timeout, reachVia())
+	}
+	ping1 = func(addr string, timeout time.Duration) error {
+		if via := reachVia(); via != nil {
+			return helloThrough(via, addr, timeout)
+		}
 		conn, err := (&net.Dialer{Timeout: timeout}).DialContext(
 			context.Background(), "tcp", net.JoinHostPort(addr, "443"))
 		if err == nil {
@@ -87,11 +96,25 @@ var (
 // the certificate it was pinned as. Nothing is signed in to - no CONNECT, no
 // credentials - so it cannot count against an account.
 func TLSCheck(s Server, timeout time.Duration) (time.Duration, error) {
+	return tlsCheckThrough(s, timeout, nil)
+}
+
+// TLSCheckThrough is TLSCheck with the exit dialled through via (nil:
+// straight), so the handshake is the far end's.
+func TLSCheckThrough(s Server, timeout time.Duration, via Way) (time.Duration, error) {
+	return tlsCheckThrough(s, timeout, via)
+}
+
+func tlsCheckThrough(s Server, timeout time.Duration, via Way) (time.Duration, error) {
 	e := NewExit(s.Addr, s.Name, "", "")
 	e.Port = ProxyPortFor(s.Provider)
+	e.Via = via
 	started := time.Now()
 	conn, err := e.Dial(timeout)
 	if err != nil {
+		if via != nil {
+			return 0, atServer(err)
+		}
 		return 0, err
 	}
 	conn.Close()

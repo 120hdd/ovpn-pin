@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -275,7 +276,7 @@ class RelayCore(private val app: Application) {
         _nordPerCity.value = clean
     }
 
-    private val _quickAt = MutableStateFlow(prefs.getLong("quickAt", 0L))
+    private val _quickAt = MutableStateFlow(prefs.getLong("quickAt", 0L)) // quickKey() once the vantage is set
     /** When one exit per country was last timed, in epoch milliseconds; 0 for never. */
     val quickAt: StateFlow<Long> = _quickAt.asStateFlow()
 
@@ -436,8 +437,46 @@ class RelayCore(private val app: Application) {
         }
         scope.launch { iranSet() }
         scope.launch { watchUpdates() }
+        // Server + exit and the key, watched together: whenever either
+        // changes, where the exits are judged from follows.
+        scope.launch { combine(_way, _tunnel) { _, _ -> }.collect { syncVantage() } }
         whoami()
     }
+
+    /** What the vantage was last set to: the server's host and how it is reached, or "". */
+    private var vantageSet = ""
+
+    /**
+     * Where the exits are judged from: the user's server while connecting
+     * goes through it (server + exit), this line otherwise. The desktop's
+     * _sync_vantage. From the server, Testing servers and a country's bolt
+     * dial every exit through the server's port that leaves there - the time,
+     * the handshake and the sign-in are the server's - and the list reads
+     * the server's own store, so it is ordered by what will actually connect.
+     * An exit that answers this line says nothing about whether it answers
+     * the server, and the other way round.
+     */
+    private suspend fun syncVantage() = withContext(io) {
+        val cfg = if (_way.value == Way.SERVER_EXIT) relayConfig() else null
+        val want = cfg?.let { "${it.domain}|${it.transport}|${it.pin}|${it.port}" }.orEmpty()
+        if (want == vantageSet) return@withContext
+        vantageSet = want
+        try { Relay.setRelayVantage(cfg) } catch (e: Exception) {
+            Log.w(RelayVpnService.TAG, "vantage: ${e.message}")
+        }
+        _quickAt.value = prefs.getLong(quickKey(), 0L)
+        refreshList()
+        refreshDead()
+    }
+
+    /** Whether the exits are judged from the user's server right now. */
+    private fun relayed() = try { Relay.relayVantage().isNotEmpty() } catch (e: Exception) { false }
+
+    /**
+     * When Testing servers last ran from where the exits are judged now: a
+     * run from this line says nothing about how stale the relay's times are.
+     */
+    private fun quickKey() = if (relayed()) "quickAtRelay" else "quickAt"
 
     /**
      * The service's companion, read into [conn].
@@ -1355,6 +1394,12 @@ class RelayCore(private val app: Application) {
                     intent.putExtra(RelayVpnService.EXTRA_WS_USER, user)
                         .putExtra(RelayVpnService.EXTRA_WS_PASSWORD, password)
                 }
+                // Its own: the server signs in to a NordVPN exit with the
+                // NordVPN account, on its port 89.
+                credentials(Accounts.NORDVPN)?.let { (user, password) ->
+                    intent.putExtra(RelayVpnService.EXTRA_NORD_USER, user)
+                        .putExtra(RelayVpnService.EXTRA_NORD_PASSWORD, password)
+                }
             }
         }
         connecting = true
@@ -1385,6 +1430,10 @@ class RelayCore(private val app: Application) {
         // nothing. A country's bolt is the real ping: it signs in, and only to
         // the exits found alive.
         val check = if (code == QUICK) "tls" else "login"
+        // From the server, each exit has the Shadowsocks leg in front of it,
+        // so the waits are a little longer - as on the desktop.
+        val relayed = relayed()
+        val wait = if (relayed) maxOf(timeoutMs, if (code == QUICK) 6000L else 8000L) else timeoutMs
         if (_reach.value.running) return Said.no("A test is already running.")
         if (otherVpn()) {
             return Said.no("Another VPN is on. Its tunnel would answer for every server - " +
@@ -1402,7 +1451,7 @@ class RelayCore(private val app: Application) {
             }
             var againFrom = 0
             val answer = try {
-                JSONObject(c.testReach(code, timeoutMs, width, check, object : ReachProgress {
+                JSONObject(c.testReach(code, wait, width, check, object : ReachProgress {
                     override fun onReach(payload: String) {
                         val p = try { JSONObject(payload) } catch (e: Exception) { return }
                         val phase = p.optString("phase")
@@ -1442,17 +1491,19 @@ class RelayCore(private val app: Application) {
                         "Settings → Accounts." else it
                 }
                 answer.optBoolean("cancelled") -> "Stopped."
-                code == QUICK -> "${answer.optInt("answered")} of ${answer.optInt("total")} servers alive."
+                code == QUICK -> "${answer.optInt("answered")} of ${answer.optInt("total")} servers alive" +
+                    (if (answer.optBoolean("relay")) " from your relay." else ".")
                 // Of every server in the test, not only the ones that answered a
                 // ping - otherwise a city where nothing got through says "0 of 0".
                 else -> answer.optInt("total").let { n ->
-                    if (answer.optInt("answered") == 0) "None of the $n answered."
-                    else "${answer.optInt("answered")} of $n answered."
+                    val from = if (answer.optBoolean("relay")) " from your relay." else "."
+                    if (answer.optInt("answered") == 0) "None of the $n answered$from"
+                    else "${answer.optInt("answered")} of $n answered$from"
                 }
             }
             if (code == QUICK && answer.optBoolean("ok") && !answer.optBoolean("cancelled")) {
                 val now = System.currentTimeMillis()
-                prefs.edit().putLong("quickAt", now).apply()
+                prefs.edit().putLong(if (answer.optBoolean("relay")) "quickAtRelay" else "quickAt", now).apply()
                 _quickAt.value = now
             }
             val finished = code == QUICK && answer.optBoolean("ok") && !answer.optBoolean("cancelled") &&
@@ -1483,9 +1534,11 @@ class RelayCore(private val app: Application) {
      *
      * Only with the tunnel down. Through it, every exit would be timed from
      * wherever the tunnel comes out, which says nothing about this line.
+     * From the relay it is asked through the server's own port, which the
+     * tunnel does not carry - so connected is fine then.
      */
     fun quickTest(): Said {
-        if (_conn.value.mode == Mode.ON || _conn.value.mode == Mode.BUSY) {
+        if ((_conn.value.mode == Mode.ON || _conn.value.mode == Mode.BUSY) && !relayed()) {
             return Said.no("Disconnect first: through the tunnel, the times would be the tunnel's.")
         }
         return testReach(QUICK, 3500L, 24L)

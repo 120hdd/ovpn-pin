@@ -93,12 +93,27 @@ var ErrNoCredentials = errors.New("no-credentials")
 // measured up to 4.7s on this line, which is inside six seconds only just -
 // and an exit failed for being slow is one the race never comes back to.
 func AskExit(s Server, l Login, timeout time.Duration) (time.Duration, error) {
+	return askExitThrough(s, l, timeout, nil)
+}
+
+// askExitThrough is AskExit with the exit dialled through via (nil:
+// straight): the sign-in is then the far end's, as connecting through the
+// user's server will be.
+func askExitThrough(s Server, l Login, timeout time.Duration, via Way) (time.Duration, error) {
 	e := NewExit(s.Addr, s.Name, l.User, l.Password)
 	e.Port = ProxyPortFor(s.Provider)
+	e.Via = via
+	var took time.Duration
+	var err error
 	if s.Provider != "windscribe" {
-		return Ask(e, timeout)
+		took, err = Ask(e, timeout)
+	} else {
+		took, err = Verify(e, timeout)
 	}
-	return Verify(e, timeout)
+	if via != nil && err != nil && err.Error() != REFUSED {
+		err = atServer(err)
+	}
+	return took, err
 }
 
 // Verify is "does this actually carry traffic", asked of any way out.

@@ -38,9 +38,11 @@ func (r ReachRec) Answered() bool { return r.OK != nil && *r.OK }
 
 // LoadReach reads the store. Unreadable is empty, deliberately: the app has
 // to work having never tested anything, and that is the same state.
-func LoadReach() map[string]ReachRec {
+func LoadReach() map[string]ReachRec { return loadReachAt(ReachPath()) }
+
+func loadReachAt(path string) map[string]ReachRec {
 	out := map[string]ReachRec{}
-	b, err := os.ReadFile(ReachPath())
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return out
 	}
