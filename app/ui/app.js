@@ -924,6 +924,7 @@ const STAGES = {
   checking: 'Asking other servers whether the account works',
   refreshing: 'Getting a fresh Windscribe credential',
   relay: 'Reaching your relay',
+  stalled: 'The server stopped answering. Looking for another',
 };
 
 window.onProgress = (p) => {
@@ -1212,6 +1213,19 @@ window.onDropped = () => {
   window.onDisconnected(null);
   setStatus('DROPPED', 'fail', 'The connection went by itself', '');
   setHint('The connection dropped, and Windows went back to your own line (the kill switch is off).', true);
+};
+
+/* The exit watch (main.Api._watch_exit). Still connected the whole time it
+   looked, so neither of these changes the state: they say why the place
+   changed by itself, or why it did not when it could not. */
+window.onExitSwitched = (s) => {
+  const was = (s && s.from) ? s.from : 'The server you were on';
+  setHint(`${was} stopped answering, so Relay moved you to another server in the same country.`);
+};
+
+window.onExitStalled = (s) => {
+  const mins = (s && s.minutes) || 1;
+  setHint(`The server stopped answering, and no other one here answered either, so your line may be down. Relay is staying put and will look again in ${mins} min. Pick a location to try now.`, true);
 };
 
 /* The Window screen: the tray menu's switches, plus keeping the connection

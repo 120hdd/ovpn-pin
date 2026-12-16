@@ -471,6 +471,58 @@ def test_meter():
     check('and goes when the proxy does', px.read_traffic(port), None)
 
 
+def test_exit_health():
+    print("\nthe exit's silence, told apart from an exit that says no")
+    # 2026-12-15: nine minutes of every connection timing out at the exit,
+    # with the window saying Connected. The worker is the only thing that
+    # sees it, so the window is told - but only silence counts: a refusal is
+    # the exit answering, and most refusals that night were one Iranian
+    # server turning foreign addresses away from a perfectly good exit.
+    px.EXIT_HEALTH = px.ExitHealth()
+    dead = socket.socket()
+    dead.bind(('127.0.0.1', 0))
+    dead_port = dead.getsockname()[1]
+    dead.close()
+    port = start_proxy(dead_port)
+    for ask in (b'CONNECT a.example:443 HTTP/1.1\r\nHost: a.example:443\r\n\r\n',
+                b'CONNECT b.example:443 HTTP/1.1\r\nHost: b.example:443\r\n\r\n',
+                b'CONNECT b.example:443 HTTP/1.1\r\nHost: b.example:443\r\n\r\n',
+                b'GET http://c.example/ HTTP/1.1\r\nHost: c.example\r\n\r\n'):
+        c = socket.create_connection(('127.0.0.1', port), timeout=5)
+        c.settimeout(5)
+        c.sendall(ask)
+        c.recv(200)
+        c.close()
+    got = px.EXIT_HEALTH.reading()
+    check('every unanswered try is counted', got['misses'], 4)
+    check('and the same place twice is one place', got['targets'], 3)
+
+    # The same counter, an exit that is there and refuses: an answer.
+    port = start_proxy(start_upstream(refuse_connect=True))
+    c = socket.create_connection(('127.0.0.1', port), timeout=5)
+    c.settimeout(5)
+    c.sendall(b'CONNECT x:443 HTTP/1.1\r\nHost: x:443\r\n\r\n')
+    c.recv(200)
+    c.close()
+    got = px.EXIT_HEALTH.reading()
+    check('a refusal is an answer, and clears the silence',
+          (got['misses'], got['targets']), (0, 0))
+    check('and the quiet starts again from it', got['quiet'] < 2, True)
+
+    # And it reaches the window: in the file it already reads every second.
+    px.EXIT_HEALTH.miss('d.example:443')
+    stop = threading.Event()
+    threading.Thread(target=px.meter_writer, args=(port, stop),
+                     daemon=True).start()
+    time.sleep(1.3)
+    got = px.read_traffic(port)
+    stop.set()
+    check('the meter file carries it',
+          got and got.get('exit', {}).get('misses'), 1)
+    px.clear_traffic(port)
+    px.EXIT_HEALTH = px.ExitHealth()
+
+
 def test_ledger():
     print('\nthe ledger: where it went, and who asked')
     px.METER['up'] = px.METER['down'] = 0
@@ -652,6 +704,7 @@ def main():
                  test_connect_refused, test_connect_407, test_long_poll,
                  test_dead_exit,
                  test_chunked, test_socks5, test_socks5_refused, test_meter,
+                 test_exit_health,
                  test_ledger, test_via, test_share_password):
         test()
     print()

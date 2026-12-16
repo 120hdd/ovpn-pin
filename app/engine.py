@@ -1880,7 +1880,7 @@ class Engine:
         return server, ip, host
 
     def find_exit(self, country, progress, width=8, timeout=6,
-                  provider=None, only=None, city=None):
+                  provider=None, only=None, city=None, skip=()):
         """Race the candidates and take the first that says yes.
 
         First rather than best. An earlier version waited for two so it could
@@ -1903,6 +1903,12 @@ class Engine:
         ordered = self.candidates(country, provider, only, city)
         if not ordered:
             raise RuntimeError(self.why_none(country, provider, only, city))
+        # `skip` is the exit being replaced (replacement()): it is the one
+        # place already known not to answer.
+        if skip:
+            ordered = [s for s in ordered if s.file not in skip]
+            if not ordered:
+                raise RuntimeError('no-servers')
         ordered, creds = self.with_credentials(ordered)
         # An account turned away everywhere a moment ago is not asked again
         # until its credentials change or TURNED_AWAY_FOR has passed: the
@@ -2272,6 +2278,7 @@ class Engine:
 
             self.exit_info = {'ip': ip, 'host': host, 'country': server.country,
                               'city': server.city, 'provider': server.provider,
+                              'file': server.file,
                               'answered': round(took, 2),
                               'pid': child.pid, 'since': time.time()}
             self.expected_up = True
@@ -2745,6 +2752,58 @@ class Engine:
                 'downRate': 0.0 if stale else float(got.get('down_bps') or 0),
                 'since': float(got.get('since') or 0),
                 'stale': stale}
+
+    def exit_health(self):
+        """What the worker has seen of its exit (px.ExitHealth): seconds
+        since it last answered, and how many tries to how many different
+        places went unanswered since. Nothing when there is no worker, its
+        file is someone else's or stale, or it does not say.
+
+        Stale is nothing here rather than a reading: a number from a worker
+        that stopped writing is the last thing it saw, not what is true now,
+        and this one decides whether to leave an exit."""
+        rec = self.running()
+        if not rec:
+            return None
+        got = px.read_traffic(self.port)
+        if not got or got.get('pid') != rec['pid']:
+            return None
+        if (time.time() - float(got.get('at') or 0)) > self.STALE_AFTER:
+            return None
+        seen = got.get('exit')
+        if not isinstance(seen, dict):
+            return None
+        try:
+            return {'quiet': float(seen.get('quiet') or 0),
+                    'misses': int(seen.get('misses') or 0),
+                    'targets': int(seen.get('targets') or 0)}
+        except (TypeError, ValueError):
+            return None
+
+    def replacement(self, skip, progress=None):
+        """Another exit in the same country as the one in use, raced while
+        the one in use stays up. Its config's filename, or None.
+
+        Raced first and switched to after, never the other way round: when
+        nothing answers it is as often this line that has gone as the exit,
+        and then the connection in place is the one that comes back by
+        itself when the line does. Tearing it down first would turn a minute
+        without a line into a Disconnect somebody has to notice and undo.
+
+        The country rather than the pick: a pick of one named exit is the
+        exit that went quiet, and its country is what the person chose it
+        for. Any provider there - which company carries it matters less than
+        whether anything does."""
+        info = self.exit_info or {}
+        country = info.get('country')
+        if not country or info.get('tunnel'):
+            return None
+        try:
+            _, server, _, _ = self.find_exit(
+                country, progress or (lambda p: None), skip=tuple(skip or ()))
+        except Exception:
+            return None
+        return server.file
 
     def hosts(self):
         """What went where, and which program asked for it.

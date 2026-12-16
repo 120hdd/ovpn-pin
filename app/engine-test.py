@@ -371,6 +371,78 @@ def test_race_says_why_and_learns():
             engine.REACH_PATH = old
 
 
+def test_a_quiet_exit_is_replaced_from_its_country():
+    section('an exit that went quiet, replaced while it is still up')
+    # 2026-12-15: nine minutes of a connected exit answering nothing. The
+    # replacement is raced with the old one still up, from the same country,
+    # and never by asking the one that went quiet.
+    names = [f'de-fra.prod.surfshark.com_tcp_1.2.3.{i}.ovpn' for i in (1, 2)]
+    away = 'fr-par.prod.surfshark.com_tcp_1.2.3.9.ovpn'
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in names + [away]:
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write('# h -> 1.2.3.4\nclient\nremote 1.2.3.4 443\n')
+        old = engine.REACH_PATH
+        engine.REACH_PATH = os.path.join(tmp, 'reach.json')
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            e.with_credentials = lambda pool: (pool, {})
+            asked = []
+
+            def answers(s, creds, timeout=6):
+                asked.append(s.file)
+                return 0.2, '1.2.3.2', 'h'
+            e.ask_exit = answers
+            quiet = names[0]
+            e.exit_info = {'country': 'de', 'file': quiet}
+            got = e.replacement({quiet})
+            check('another exit in the same country is found', got == names[1], str(got))
+            check('the quiet one is never asked', quiet not in asked, str(asked))
+            check('nor one in another country', away not in asked, str(asked))
+
+            def nobody(s, creds, timeout=6):
+                raise OSError('timed out')
+            e.ask_exit = nobody
+            check('nothing answering is None, not an error - the line may be down',
+                  e.replacement({quiet}) is None)
+            e.exit_info = {'country': 'de', 'file': quiet, 'tunnel': True}
+            check('a connection through the relay is left to the relay',
+                  e.replacement({quiet}) is None)
+            e.exit_info = {'country': 'de', 'file': names[1]}
+            e.ask_exit = answers
+            check('a country with only the quiet one left has none',
+                  e.replacement(set(names)) is None)
+        finally:
+            engine.REACH_PATH = old
+
+
+def test_exit_health_reading():
+    section("what the worker says of its exit, read by the window")
+    empty = tempfile.mkdtemp()
+    e = engine.Engine(_NoProxy(), folder=empty)
+    e.port = 18779
+    e.running = lambda: {'pid': os.getpid()}
+    try:
+        px.write_traffic(e.port, 0, 0, 0, 0, time.time(),
+                         {'quiet': 42.0, 'misses': 9, 'targets': 4})
+        check('read as it was written',
+              e.exit_health() == {'quiet': 42.0, 'misses': 9, 'targets': 4},
+              str(e.exit_health()))
+        e.STALE_AFTER = -1
+        check('a stale reading is no reading - it decides whether to leave',
+              e.exit_health() is None)
+        e.STALE_AFTER = engine.Engine.STALE_AFTER
+        e.running = lambda: {'pid': os.getpid() + 1}
+        check("another worker's file is not this one's", e.exit_health() is None)
+        e.running = lambda: {'pid': os.getpid()}
+        px.write_traffic(e.port, 0, 0, 0, 0, time.time())
+        check('a worker that does not say is nothing, not healthy',
+              e.exit_health() is None)
+    finally:
+        px.clear_traffic(e.port)
+        os.rmdir(empty)
+
+
 def test_place_is_not_the_account():
     section('every server in one place refusing the account')
     here = [f'ar-bua.prod.surfshark.com_tcp_1.2.3.{i}.ovpn' for i in range(5)]
@@ -589,6 +661,8 @@ def main():
     test_one_city_two_names()
     test_old_failures_forgotten()
     test_race_says_why_and_learns()
+    test_a_quiet_exit_is_replaced_from_its_country()
+    test_exit_health_reading()
     test_place_is_not_the_account()
     test_signin_budget()
     test_timing_signs_in_to_nothing()

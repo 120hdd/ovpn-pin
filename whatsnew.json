@@ -1,6 +1,15 @@
 [
   {
     "platform": "desktop",
+    "version": "0.4.1",
+    "date": "2026-12-16",
+    "items": [
+      "When the server you are on stops answering while Relay still says Connected, Relay notices within about half a minute and moves you to another server in the same country that does answer. The kill switch keeps holding while it moves.",
+      "If no other server answers either, it is usually your own line that is down, so Relay stays where it is and looks again after a minute, then three, then ten. Your connection comes back by itself when the line does."
+    ]
+  },
+  {
+    "platform": "desktop",
     "version": "0.4.0",
     "date": "2026-12-16",
     "items": [

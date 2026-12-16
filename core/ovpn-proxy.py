@@ -1213,6 +1213,69 @@ class Ledger:
 LEDGER = Ledger()
 
 
+#--------------------------------------------------------- the exit's health
+
+# Whether the exit is still there, as this process sees it.
+#
+# The window could already tell when this worker went, and when the adapter
+# did. What it could not tell is the case that cost the most: both still up,
+# and the exit behind them gone quiet. On 2026-12-15, from 21:19 to 21:27,
+# every connection timed out at the exit - 1.1.1.1 and Telegram with the rest
+# - while the window said Connected, until it was reconnected by hand.
+#
+# Two kinds of evidence, kept apart on purpose:
+#
+#   The exit answered. Any answer, a 502 or a 403 included: that is the exit
+#   saying it could not or would not reach that one site, which is a fact
+#   about the site. Most of the failures in that same log were one Iranian
+#   server that turns foreign addresses away; counted as silence, they would
+#   have switched a working exit away every few minutes.
+#
+#   The exit said nothing: the connection to it timed out, was refused, or
+#   was closed before a word of an answer.
+#
+# How many different places went unanswered is kept beside how many times:
+# one program retrying one dead address is one failure, however often it
+# asks. This only says what was seen; what is enough to act on is the
+# window's to decide (main.exit_stalled).
+
+class ExitHealth:
+    # Different places counted up to here. Past a handful the number stops
+    # telling anything apart, and a set fed by every connection of a silent
+    # exit should not grow for as long as the silence lasts.
+    TARGETS_MAX = 32
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        # From the start, as though it had just answered: a worker that has
+        # carried nothing yet has not been silent, it has not been asked.
+        self.answered = time.monotonic()
+        self.misses = 0
+        self.targets = set()
+
+    def answer(self):
+        with self.lock:
+            self.answered = time.monotonic()
+            self.misses = 0
+            self.targets.clear()
+
+    def miss(self, target):
+        with self.lock:
+            self.misses += 1
+            if len(self.targets) < self.TARGETS_MAX:
+                self.targets.add(str(target or '').lower())
+
+    def reading(self):
+        """Seconds since the exit last answered, and what went unanswered
+        since: {'quiet', 'misses', 'targets'}."""
+        with self.lock:
+            return {'quiet': round(time.monotonic() - self.answered, 1),
+                    'misses': self.misses, 'targets': len(self.targets)}
+
+
+EXIT_HEALTH = ExitHealth()
+
+
 class Carried:
     """One client connection: who opened it, where it asked to go, and how
     much crossed it.
@@ -2232,12 +2295,14 @@ def serve_socks(client, exit_, quiet, note):
     try:
         upstream, reply, spare = open_tunnel(exit_, target)
     except (OSError, ssl.SSLError) as e:
+        EXIT_HEALTH.miss(target)
         log('FAIL', f'socks5 {target}: {e}')
         if not quiet:
             print(f'  socks5   {target}  {e}', file=sys.stderr, flush=True)
         socks_refuse(client)
         client.close()
         return
+    EXIT_HEALTH.answer()
 
     said = reply.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
     if not (said.split(' ') + [''])[1].startswith('2'):
@@ -2310,6 +2375,7 @@ def serve_http(client, exit_, quiet, first, note):
             upstream, reply, spare = open_tunnel(
                 exit_, target, with_our_auth(head, exit_))
         except (OSError, ssl.SSLError) as e:
+            EXIT_HEALTH.miss(target)
             log('FAIL', f'CONNECT {target}: {e}')
             if not quiet:
                 print(f'  CONNECT  {e}', file=sys.stderr, flush=True)
@@ -2321,6 +2387,7 @@ def serve_http(client, exit_, quiet, first, note):
                 pass
             client.close()
             return
+        EXIT_HEALTH.answer()
         said = reply.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
         if status_of(reply) == '407':
             # Never handed on as it is. A 407 to a browser is a request for
@@ -2380,6 +2447,10 @@ def serve_http(client, exit_, quiet, first, note):
     try:
         upstream, warm = exit_.take()
     except (OSError, ssl.SSLError) as e:
+        # No answer is counted on this path: take() can hand out a connection
+        # held ready without the exit saying anything new. CONNECT, which is
+        # nearly everything, and the window's own check carry the answers.
+        EXIT_HEALTH.miss(f'{host}:{port}')
         log('FAIL', f'{verb}: {e}')
         if not quiet:
             print(f'  {verb:<8} {e}', file=sys.stderr, flush=True)
@@ -2654,19 +2725,26 @@ def read_traffic(port):
         return None
 
 
-def write_traffic(port, up, down, up_bps, down_bps, since):
+def write_traffic(port, up, down, up_bps, down_bps, since, exit_health=None):
     """To one side and then moved into place, like the state file - a reader
-    that catches this half-written gets a JSON error rather than a number."""
+    that catches this half-written gets a JSON error rather than a number.
+
+    The exit's health (ExitHealth.reading) rides in the same file: the window
+    already reads it once a second, and a second file would be a second
+    thing to keep in step with this one."""
     path = traffic_path(port)
     tmp = f'{path}.{os.getpid()}'
+    reading = {'pid': os.getpid(), 'port': int(port),
+               'up': up, 'down': down,
+               'up_bps': round(up_bps, 1),
+               'down_bps': round(down_bps, 1),
+               'since': since, 'at': time.time()}
+    if exit_health is not None:
+        reading['exit'] = exit_health
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump({'pid': os.getpid(), 'port': int(port),
-                       'up': up, 'down': down,
-                       'up_bps': round(up_bps, 1),
-                       'down_bps': round(down_bps, 1),
-                       'since': since, 'at': time.time()}, f)
+            json.dump(reading, f)
         os.replace(tmp, path)
     except (OSError, ValueError):
         try:
@@ -2749,7 +2827,7 @@ def meter_writer(port, stop):
     was_up = was_down = 0
     was_at = since
     listed = 0.0
-    write_traffic(port, 0, 0, 0, 0, since)
+    write_traffic(port, 0, 0, 0, 0, since, EXIT_HEALTH.reading())
     write_hosts(port, [], 0, since)
     while not stop.wait(1.0):
         now = time.time()
@@ -2757,7 +2835,8 @@ def meter_writer(port, stop):
             up, down = METER['up'], METER['down']
         span = max(now - was_at, 1e-3)
         write_traffic(port, up, down,
-                      (up - was_up) / span, (down - was_down) / span, since)
+                      (up - was_up) / span, (down - was_down) / span, since,
+                      EXIT_HEALTH.reading())
         was_up, was_down, was_at = up, down, now
         if now - listed >= LEDGER_EVERY:
             listed = now

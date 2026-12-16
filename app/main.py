@@ -208,6 +208,31 @@ OVERLAY_TITLE = APP_NAME + ' speed'
 OVERLAY_SIZE = (300, 30)
 OVERLAY_OPACITY = (40, 92, 100)     # least, default, most - in percent
 
+# When an exit that is still "connected" has stopped answering (see
+# Api._watch_exit). All three, because each alone is ordinary: a quiet line
+# is somebody not browsing, a few misses are a few dead sites, and many
+# misses to one place are one program retrying it. Measured against the
+# outage of 2026-12-15: about twenty misses a minute to a dozen places, for
+# nine minutes - this calls it in the first thirty seconds.
+EXIT_QUIET = 30.0        # seconds since the exit last answered anything
+EXIT_MISSES = 6          # tries that went unanswered in that time
+EXIT_TARGETS = 3         # to this many different places
+# How long to leave it before looking again after a look found no other exit
+# answering either: once, twice, and from then on. Nothing answering is as
+# often this line as the exits, and racing the country every few seconds
+# while the line is down would only be noise on a line that has none to spare.
+EXIT_BACKOFF = (60, 180, 600)
+
+
+def exit_stalled(health):
+    """Whether what the worker says of its exit (Engine.exit_health) is an
+    exit that has stopped answering, rather than a quiet line or a few
+    sites that will not open."""
+    return bool(health
+                and health.get('quiet', 0) >= EXIT_QUIET
+                and health.get('misses', 0) >= EXIT_MISSES
+                and health.get('targets', 0) >= EXIT_TARGETS)
+
 
 def _log_line(name, text, cap=64_000):
     """One line, stamped, at the end of a log in .state - kept short, since
@@ -668,6 +693,12 @@ class Api:
         self._hwnd_cache = None
         self._tray = None
         self._busy = False
+        # The exit watch (_watch_exit): looks in a row that found nothing else
+        # answering, when it may look again, and - while a switch it started
+        # is connecting - what to tell the page once it is up.
+        self._exit_tries = 0
+        self._exit_wait = 0.0
+        self._switch_note = None
         self._settings = self._settings_early
         # With nothing chosen, Germany. "auto" (whichever answers first) is no
         # longer offered in the list, so a copy still set to it moves to the
@@ -1283,6 +1314,107 @@ class Api:
                                    'status': self._engine.status()})
         else:
             self._emit('Dropped', {'status': self._engine.status()})
+
+    # -- when the exit goes quiet ------------------------------------------
+
+    def _watch_exit(self):
+        """Notice an exit that stopped answering while everything on this
+        side stayed up, and move to another one that answers.
+
+        _watch_drop sees the worker go and the adapter go. Neither happens
+        here: on 2026-12-15 both stayed up for nine minutes while every
+        connection timed out at the exit, the window said Connected, and the
+        only way out was noticing and reconnecting by hand.
+
+        Every three seconds while a connection is meant to be up. Never for
+        a connection through the upstream relay (gost and the relay server
+        choose that exit, not this), nor one this run did not open itself -
+        without its config's name there is nothing to race it against.
+        Off with the setting exitWatch: false."""
+        while not self._stop.wait(3.0):
+            try:
+                self._check_exit()
+            except Exception as e:
+                _log_line('exit-watch.log', f'look failed: {e!r}')
+
+    def _check_exit(self):
+        """One look; what _watch_exit does every three seconds. Says what it
+        did, for the test: 'idle', 'fine', 'answered', 'switched', 'stayed'."""
+        if paths.DEMO or not self._settings.get('exitWatch', True):
+            return 'idle'
+        eng = self._engine
+        if self._busy or not eng.expected_up:
+            return 'idle'
+        info = eng.exit_info or {}
+        if info.get('tunnel') or not info.get('file'):
+            return 'idle'
+        if time.monotonic() < self._exit_wait:
+            return 'idle'
+        if not exit_stalled(eng.exit_health()):
+            return 'fine'
+        # The worker's word is a count of failures; this is the question
+        # itself, through the same worker, to a site that always answers.
+        # And the worker's word again afterwards: the check failing with the
+        # exit having answered it (a reset partway, a slow handshake) is not
+        # an exit that is gone.
+        try:
+            eng.verify(timeout=10)
+            answered = True
+        except Exception:
+            answered = False
+        if not answered:
+            time.sleep(1.5)       # the worker writes its reading once a second
+            answered = not exit_stalled(eng.exit_health())
+        if answered:
+            self._exit_tries = 0
+            return 'answered'
+        if eng.exit_info is not info or not eng.expected_up or self._busy:
+            return 'idle'          # something else moved it meanwhile
+        if self._switch_exit(info):
+            self._exit_tries = 0
+            self._exit_wait = time.monotonic() + EXIT_BACKOFF[0]
+            return 'switched'
+        wait = EXIT_BACKOFF[min(self._exit_tries, len(EXIT_BACKOFF) - 1)]
+        self._exit_tries += 1
+        self._exit_wait = time.monotonic() + wait
+        if eng.exit_info is info and eng.expected_up:
+            # The page was told it is finding another; it is not, so it goes
+            # back to the connection it has, with why. (Not after a
+            # Disconnect pressed during the race: that page is already right.)
+            self._emit('Connected', eng.status())
+            self._emit('ExitStalled', {'host': info.get('host') or '',
+                                       'minutes': max(1, round(wait / 60))})
+        return 'stayed'
+
+    def _switch_exit(self, info):
+        """Race the country for an exit other than this one, with this one
+        still up; connect to the first that answers. False when none did,
+        and then nothing has been touched."""
+        if self._busy:
+            return False
+        dead = info.get('file')
+        where = info.get('host') or info.get('ip') or dead
+        _log_line('exit-watch.log', f'{where} stopped answering; looking '
+                  f'for another in {info.get("country")}')
+        self._busy = True
+        try:
+            self._emit('Progress', {'phase': 'stalled'})
+            found = self._engine.replacement(
+                {dead}, lambda p: self._emit('Progress', p))
+        finally:
+            self._busy = False
+        if not found:
+            _log_line('exit-watch.log', 'none answered; staying')
+            return False
+        if self._engine.exit_info is not info or not self._engine.expected_up:
+            return False
+        _log_line('exit-watch.log', f'switching to {found}')
+        self._switch_note = {'from': info.get('host') or ''}
+        got = self.connect('file:' + found)
+        if not got.get('ok'):
+            self._switch_note = None
+            return False
+        return True
 
     def _release_firewall_after_crash(self):
         """Relay opened again onto a firewall hold it did not make in this
@@ -4580,12 +4712,18 @@ class Api:
                 if isinstance(result, dict):
                     result = dict(result, since=self._since)
                 self._emit('Connected', result)
+                # A switch the exit watch made: why the place changed by
+                # itself, said once it has.
+                note, self._switch_note = self._switch_note, None
+                if note:
+                    self._emit('ExitSwitched', note)
                 # The independent check runs after the window already says
                 # connected, because it is a round trip to somebody else's
                 # server and the connection does not depend on it.
                 self._confirm()
                 self._ws_watch(result)
             except Exception as e:
+                self._switch_note = None
                 kind = str(e).split(':')[0] if str(e) else e.__class__.__name__
                 # Written down, because the window shows one sentence and a
                 # failure nobody can read afterwards is a failure nobody can
@@ -6433,6 +6571,8 @@ def main():
                      lambda: threading.Thread(target=api._watch_traffic,
                                               daemon=True).start(),
                      lambda: threading.Thread(target=api._watch_drop,
+                                              daemon=True).start(),
+                     lambda: threading.Thread(target=api._watch_exit,
                                               daemon=True).start()):
             try:
                 step()
