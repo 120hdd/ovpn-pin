@@ -552,9 +552,13 @@ def test_a_phone_file_through_the_relay_is_a_shadowsocks_port_per_exit():
         assert (node['type'], node['server'], node['server_port']) == (
             'shadowsocks', '46.29.34.53', main.tunnel.SLOT_PORT_BASE + 1), node
         assert 'detour' not in node, node
-        # Its own password, and no provider login and not the key's.
-        pw = a._settings['relayExportPw']
+        # Its own password, and no provider login and not the key's: worked
+        # out from the API password, as the phone works it out, so a slot
+        # either one sets keeps the other's file working.
+        pw = main.export_password('api-pw')
+        assert pw == 'a7OpJs8-48PrQD_3ceDJVdBY', pw   # mobile/core ExportPassword
         assert node['password'] == pw and pw != 'ss-pw', node
+        assert 'relayExportPw' not in a._settings
         assert '"u"' not in text and 'ss-pw' not in text, text
         assert client.set == [(1, '138.199.19.157', 'u', 'de-fra.ovpn', 443,
                                'chacha20-ietf-poly1305', pw)], client.set

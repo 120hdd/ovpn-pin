@@ -866,30 +866,90 @@ class RelayCore(private val app: Application) {
     }
 
     /**
-     * Export: the chosen servers as one sing-box profile, each with its
-     * provider's login. [throughRelay] sends every one of them through the
-     * relay server's Shadowsocks, as the desktop's "Through relay" does.
+     * Export: the chosen servers as one sing-box profile. Straight, each with
+     * its provider's login, dialled by the phone that imports it.
+     *
+     * [throughRelay]: each server becomes a Shadowsocks port on the user's
+     * own server that leaves by it - set up through the server's API with the
+     * key's API password (core ExportSlots), the desktop's "Through relay".
+     * The file then holds one plain Shadowsocks node per server and no
+     * provider login. Before a port is set, the server signs in to the exit
+     * once with its account, so one it cannot reach, or an account the
+     * provider turns away, is named instead of written into a file.
+     *
+     * Returns the file's text, or null and why; with the text, the second is
+     * a note to show after it is saved (or "").
      */
     suspend fun exportText(files: List<String>, throughRelay: Boolean = false): Pair<String?, String> = withContext(io) {
-        val relay = if (!throughRelay) null else {
-            if (prefs.getString("tunnelDomain", "").isNullOrEmpty()) {
+        val domain = prefs.getString("tunnelDomain", "").orEmpty()
+        if (throughRelay) {
+            if (domain.isEmpty()) {
                 return@withContext null to "No relay key is saved. Add one in Settings → Upstream relay server."
             }
-            exportRelay() ?: return@withContext null to NO_SS
+            if (!hasSs()) return@withContext null to NO_SS
         }
         val pool = everyServer().associateBy { it.exit.file }
         val servers = mutableListOf<PhoneExport.Server>()
+        val exits = JSONArray()
         for (f in files.distinct()) {
             val p = pool[f] ?: return@withContext null to "$f is no longer in the list. Open the screen again."
+            if (p.exit.provider == Accounts.FIREFOX) {
+                // Its pass is a bearer token renewed every few minutes; a
+                // phone's file can only hold a login sent as Basic.
+                return@withContext null to "${p.exit.host} is Firefox VPN, which can't be put in a phone's " +
+                    "file: its pass runs out in minutes. Leave it out."
+            }
             val (user, password) = credentials(p.exit.provider)
                 ?: return@withContext null to "Sign in to ${Accounts.title(p.exit.provider)} first, in Accounts."
-            servers += PhoneExport.Server(p.exit.ip, p.exit.host, user, password)
+            servers += PhoneExport.Server(p.exit.ip, p.exit.host, user, password, proxyPortFor(p.exit.provider))
+            exits.put(JSONObject().put("file", f).put("provider", p.exit.provider).put("ip", p.exit.ip)
+                .put("name", p.exit.host).put("user", user).put("password", password))
         }
+        if (!throughRelay) {
+            return@withContext try {
+                PhoneExport.text(PhoneExport.build(servers)) to ""
+            } catch (e: PhoneExport.Invalid) {
+                null to (e.message ?: "Nothing was written.")
+            }
+        }
+        if (servers.size > PhoneExport.MAX_SERVERS) {
+            return@withContext null to "At most ${PhoneExport.MAX_SERVERS} servers in one file."
+        }
+        val cfg = relayConfig() ?: return@withContext null to "No relay key is saved. Add one in Settings → Upstream relay server."
+        val api = prefs.getString("tunnelApiPassword", "").orEmpty()
+        if (api.isEmpty()) {
+            return@withContext null to "Your relay's key has no API password, so its ports can't be set. Save the key again."
+        }
+        val method = prefs.getString("tunnelSsMethod", "").orEmpty()
+        val made = try {
+            JSONObject(Relay.exportSlotsJSON(cfg, api, method,
+                prefs.getString("tunnelSsPassword", "").orEmpty(),
+                prefs.getInt("tunnelSsPort", 0).toLong(), exits.toString(), EXPORT_API_MS))
+        } catch (e: Exception) {
+            val why = (e.message ?: e.toString()).trim()
+            return@withContext null to (why.replaceFirstChar { it.uppercase() }.trimEnd('.') + ".")
+        }
+        val ports = made.getJSONArray("slots").objects().associate { it.optString("file") to it.optInt("port") }
+        val password = Relay.exportPassword(api)
+        val slots = files.distinct().mapIndexed { i, f ->
+            val s = servers[i]
+            PhoneExport.Slot(PhoneExport.tagFor(s.name, s.ip), domain, ports[f] ?: 0, method, password)
+        }
+        if (slots.any { it.port <= 0 }) return@withContext null to "Your relay did not open a port for every server."
         try {
-            PhoneExport.text(PhoneExport.build(servers, relay = relay)) to ""
+            PhoneExport.text(PhoneExport.buildSlots(slots)) to
+                (if (made.optBoolean("persisted")) "" else
+                    "Your relay could not save them, so they last until it restarts.")
         } catch (e: PhoneExport.Invalid) {
             null to (e.message ?: "Nothing was written.")
         }
+    }
+
+    /** Where a provider's exits take the proxy: NordVPN's on 89, Firefox's on 2499. */
+    private fun proxyPortFor(provider: String) = when (provider) {
+        Accounts.NORDVPN -> 89
+        Accounts.FIREFOX -> 2499
+        else -> 443
     }
 
     // -- multi connection ------------------------------------------------------------
@@ -1975,21 +2035,6 @@ class RelayCore(private val app: Application) {
         cfg.port = tunnelPort()
         applySs(cfg)
         return cfg
-    }
-
-    /**
-     * The relay as an exported file needs it: its Shadowsocks port that
-     * leaves at the server. Null when the key had no Shadowsocks - a phone
-     * importing the file has no client for the WebSocket.
-     */
-    private fun exportRelay(): PhoneExport.Relay? {
-        if (!hasSs()) return null
-        val port = prefs.getInt("tunnelSsPort", 0)
-        if (port <= 0) return null
-        return PhoneExport.Relay(
-            prefs.getString("tunnelDomain", "").orEmpty(), port,
-            prefs.getString("tunnelSsMethod", "").orEmpty(),
-            prefs.getString("tunnelSsPassword", "").orEmpty())
     }
 
     /** The Shadowsocks settings onto a config, when that is the way in. */

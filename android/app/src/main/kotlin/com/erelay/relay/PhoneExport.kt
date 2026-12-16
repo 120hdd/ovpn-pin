@@ -32,13 +32,11 @@ object PhoneExport {
     data class Server(val ip: String, val name: String, val user: String, val password: String, val port: Int = 443)
 
     /**
-     * The user's own relay server's Shadowsocks, as its key gives it: the
-     * port that exits at the server. With one, every exit is reached through
-     * it - the phone that imports the file dials the relay, and the relay
-     * dials the exit - so the line sees only the relay. The desktop's
-     * "Through relay".
+     * "Through relay": one Shadowsocks port on the user's own server that
+     * leaves by one exit (core/exportslots.go ExportSlots set it up). The
+     * phone that imports the file dials the server, the server dials the exit.
      */
-    data class Relay(val server: String, val port: Int, val method: String, val password: String)
+    data class Slot(val tag: String, val server: String, val port: Int, val method: String, val password: String)
 
     private val NAME_OK = Regex("^[\\p{L}\\p{N}_ .\\-]{1,60}$")
     private val RESERVED = setOf("con", "prn", "aux", "nul") +
@@ -59,7 +57,8 @@ object PhoneExport {
     /** de-fra.prod.surfshark.com + 138.199.19.157 -> de-fra-138.199.19.157, as the desktop tags them. */
     fun tagFor(name: String, ip: String): String = name.substringBefore('.') + "-" + ip
 
-    fun build(servers: List<Server>, interval: String = "30m", relay: Relay? = null): JSONObject {
+    /** Straight: each exit dialled by the phone that imports the file. */
+    fun build(servers: List<Server>, interval: String = "30m"): JSONObject {
         if (servers.isEmpty()) throw Invalid("Choose at least one server.")
         if (servers.size > MAX_SERVERS) throw Invalid("At most $MAX_SERVERS servers in one file.")
         val outs = JSONArray()
@@ -78,18 +77,41 @@ object PhoneExport {
                 .put("tls", JSONObject()
                     .put("enabled", true)
                     .put("server_name", s.name)
-                    .put("disable_sni", true))
-                .apply { if (relay != null) put("detour", "relay") })
+                    .put("disable_sni", true)))
         }
-        if (relay != null) {
+        return profile(outs, tags, interval)
+    }
+
+    /**
+     * Through the user's own relay: one plain Shadowsocks node per exit, each
+     * a port of the server's that leaves by that exit - app/phoneexport.py
+     * build_slots. Not the exit with a `detour` to a relay node beside it,
+     * which is what this was: clients that import a profile as a list of
+     * nodes drop the detour, so each exit went straight from the phone with
+     * its upload throttled as before, and the relay sat in the list as a
+     * node that leaves in Iran. No provider login is in this file: the
+     * server holds those.
+     */
+    fun buildSlots(slots: List<Slot>, interval: String = "30m"): JSONObject {
+        if (slots.isEmpty()) throw Invalid("Choose at least one server.")
+        if (slots.size > MAX_SERVERS) throw Invalid("At most $MAX_SERVERS servers in one file.")
+        val outs = JSONArray()
+        val tags = mutableListOf<String>()
+        for (s in slots) {
+            if (s.tag in tags) continue
+            tags += s.tag
             outs.put(JSONObject()
                 .put("type", "shadowsocks")
-                .put("tag", "relay")
-                .put("server", relay.server)
-                .put("server_port", relay.port)
-                .put("method", relay.method)
-                .put("password", relay.password))
+                .put("tag", s.tag)
+                .put("server", s.server)
+                .put("server_port", s.port)
+                .put("method", s.method)
+                .put("password", s.password))
         }
+        return profile(outs, tags, interval)
+    }
+
+    private fun profile(outs: JSONArray, tags: List<String>, interval: String): JSONObject {
         outs.put(JSONObject()
             .put("type", "urltest")
             .put("tag", "exit")

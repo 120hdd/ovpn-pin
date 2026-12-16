@@ -175,6 +175,10 @@ fun ExportScreen(core: RelayCore) {
     var name by remember { mutableStateOf("relay-" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())) }
     var said by remember { mutableStateOf<Said?>(null) }
     var pending by remember { mutableStateOf("") }
+    // Said after the file is saved: a relay that set the ports but could not
+    // keep them past a restart.
+    var note by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
     val plan by core.tunnel.collectAsStateWithLifecycle()
     val way by core.way.collectAsStateWithLifecycle()
     // Through the relay by default when the relay is what this phone is
@@ -191,7 +195,8 @@ fun ExportScreen(core: RelayCore) {
         if (uri == null || text.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             val r = core.writeExport(uri, text)
-            said = if (r.ok) Said(true, "Saved. Import it in sing-box, Hiddify or NekoBox as a profile.") else r
+            said = if (r.ok) Said(true, "Saved. Import it in sing-box, Hiddify or NekoBox as a profile." +
+                (if (note.isNotEmpty()) " $note" else "")) else r
         }
     }
 
@@ -200,8 +205,12 @@ fun ExportScreen(core: RelayCore) {
         val clean = try { PhoneExport.cleanName(name) } catch (e: PhoneExport.Invalid) {
             said = Said(false, e.message.orEmpty()); return null
         }
-        val (text, why) = core.exportText(picks.toList(), relayed)
+        if (relayed) said = Said(true, "Setting up a port on your relay for each server…")
+        working = true
+        val (text, why) = try { core.exportText(picks.toList(), relayed) } finally { working = false }
         if (text == null) { said = Said(false, why); return null }
+        note = why
+        said = null
         return clean to text
     }
 
@@ -250,10 +259,11 @@ fun ExportScreen(core: RelayCore) {
                     pending = text
                     saver.launch("$clean.json")
                 }
-            }, strong = true, enabled = picks.isNotEmpty(), icon = Glyph.arrowDown)
+            }, strong = true, enabled = picks.isNotEmpty() && !working, icon = Glyph.arrowDown)
             Btn("Share", {
                 scope.launch {
                     val (clean, text) = made() ?: return@launch
+                    if (note.isNotEmpty()) said = Said(true, note)
                     val file = core.exportForSharing(clean, text)
                     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
                     val send = Intent(Intent.ACTION_SEND)
@@ -262,10 +272,13 @@ fun ExportScreen(core: RelayCore) {
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     ctx.startActivity(Intent.createChooser(send, "Send $clean.json"))
                 }
-            }, enabled = picks.isNotEmpty())
+            }, enabled = picks.isNotEmpty() && !working)
         }
         said?.let { SaidLine(it.text, bad = !it.ok) }
-        Text("The file carries your account's sign-in in plain text - that is what the other app " +
+        Text(if (relayed) "Each server becomes a port on your relay that leaves by it, and the file holds " +
+            "their password - not your account's sign-in, which stays on the relay. Whoever has the " +
+            "file can use your relay and the accounts behind it."
+        else "The file carries your account's sign-in in plain text - that is what the other app " +
             "needs to use it. Whoever has the file can use the account.",
             style = Type.small.copy(color = Tone.work), modifier = Modifier.padding(top = 10.dp))
     }

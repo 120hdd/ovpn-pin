@@ -241,6 +241,15 @@ RELAY_PROBE_WAIT = 8
 EXPORT_ASK_WIDTH = 4
 
 
+def export_password(api_password):
+    """See Api._export_password; mobile/core/exportslots.go ExportPassword."""
+    import hashlib
+    import hmac
+    mac = hmac.new(str(api_password).encode(), b'relay-export-ss',
+                   hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac).rstrip(b'=').decode()[:24]
+
+
 def _try(fn, *args):
     """(result, None), or (None, the exception) - for a pool map that has to
     keep every answer, failures included, in order."""
@@ -4127,16 +4136,14 @@ class Api:
                 'relay': bool(relay), 'persisted': persisted}
 
     def _export_password(self):
-        """The Shadowsocks password of the server's export ports: its own,
-        not the key's. The file goes to other people, and the key's opens
-        the ports this PC uses - one of them leaving by whichever exit, with
-        whichever account, this PC last connected to."""
-        pw = self._settings.get('relayExportPw')
-        if not isinstance(pw, str) or len(pw) < 16:
-            pw = secrets.token_urlsafe(18)
-            self._settings['relayExportPw'] = pw
-            save_settings(self._settings)
-        return pw
+        """The Shadowsocks password of the server's export ports: worked out
+        from the key's API password, the same way on every device with the
+        key (mobile/core ExportPassword), so a slot the phone set and this
+        PC reuses - or the other way round - keeps the password the first
+        file holds. Not the key's Shadowsocks password: the file goes to
+        other people, and that one opens the ports this PC uses, one of them
+        leaving by whichever exit, with whichever account, it last used."""
+        return export_password(self._settings.get('relayApiPassword', ''))
 
     def _export_slots(self, servers, exits, ss):
         """A slot on the relay server for each exit (tunnel.Tunnel.set_slot),
@@ -4503,8 +4510,7 @@ class Api:
     # Iranian server to the exit is the one that carries them.
 
     RELAY_KEYS = ('relayHost', 'relayPassword', 'relayApiPassword',
-                  'relayPin', 'relayPort', 'relaySs', 'relayKeyHead',
-                  'relayExportPw')
+                  'relayPin', 'relayPort', 'relaySs', 'relayKeyHead')
 
     def _relay_client(self):
         """The gost client for the saved key, rebuilt when the key changes.

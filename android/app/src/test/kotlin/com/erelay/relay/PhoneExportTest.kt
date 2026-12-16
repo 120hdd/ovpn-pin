@@ -46,22 +46,27 @@ class PhoneExportTest {
     }
 
     @Test
-    fun throughTheRelayEveryExitDetoursThroughIt() {
-        val relay = PhoneExport.Relay("46.29.34.53", 8388, "aes-256-gcm", "ss-secret")
-        val outs = PhoneExport.build(listOf(ss, ws), relay = relay).getJSONArray("outbounds")
-        assertEquals(4, outs.length())
-        assertEquals("relay", outs.getJSONObject(0).getString("detour"))
-        assertEquals("relay", outs.getJSONObject(1).getString("detour"))
-        val r = outs.getJSONObject(2)
-        assertEquals("shadowsocks", r.getString("type"))
-        assertEquals("relay", r.getString("tag"))
-        assertEquals("46.29.34.53", r.getString("server"))
-        assertEquals(8388, r.getInt("server_port"))
-        assertEquals("aes-256-gcm", r.getString("method"))
-        // The relay is a way to the exits, never one of them.
-        val group = outs.getJSONObject(3).getJSONArray("outbounds")
-        assertEquals(2, group.length())
-        assertFalse((0 until group.length()).any { group.getString(it) == "relay" })
+    fun throughTheRelayEachExitIsAShadowsocksPortOnTheServer() {
+        // No detour and no relay node: clients that import nodes drop a
+        // detour, and a relay node is a way out in Iran.
+        val c = PhoneExport.buildSlots(listOf(
+            PhoneExport.Slot("de-fra-138.199.19.157", "46.29.34.53", 8401, "chacha20-ietf-poly1305", "k"),
+            PhoneExport.Slot("ae-003-146.70.191.194", "46.29.34.53", 8402, "chacha20-ietf-poly1305", "k")))
+        val outs = c.getJSONArray("outbounds")
+        assertEquals(3, outs.length())
+        for (i in 0..1) {
+            val o = outs.getJSONObject(i)
+            assertEquals("shadowsocks", o.getString("type"))
+            assertEquals("46.29.34.53", o.getString("server"))
+            assertEquals(8401 + i, o.getInt("server_port"))
+            assertFalse(o.has("detour"))
+        }
+        val group = outs.getJSONObject(2).getJSONArray("outbounds")
+        assertEquals(listOf("de-fra-138.199.19.157", "ae-003-146.70.191.194"), (0 until group.length()).map { group.getString(it) })
+        // Routing and DNS as the straight file has them.
+        val straight = PhoneExport.build(listOf(ss))
+        assertEquals(straight.getJSONObject("route").toString(), c.getJSONObject("route").toString())
+        assertEquals(straight.getJSONObject("dns").toString(), c.getJSONObject("dns").toString())
     }
 
     @Test
