@@ -454,7 +454,13 @@ private fun ConnCard(s: HomeState, onWay: (Way) -> Unit, onPick: () -> Unit, onC
             .background(Brush.verticalGradient(listOf(Tone.wash.copy(alpha = 0.045f), Tone.wash.copy(alpha = 0.02f))))
             .border(1.dp, Tone.wash.copy(alpha = 0.09f), shape),
     ) {
-        Box(Modifier.fillMaxWidth().press(canPick, RoundedCornerShape(20.dp, 20.dp, 0.dp, 0.dp), onClick = onPick)) {
+        // Relay on: the top of the card - the country it now carries - wears
+        // the chip's green line, fading in a beat after the chip lights.
+        val top = RoundedCornerShape(20.dp, 20.dp, 0.dp, 0.dp)
+        val relayLine by androidx.compose.animation.core.animateFloatAsState(
+            if (s.relay == RelayState.ON) 0.85f else 0f, tween(420, delayMillis = 200), label = "relayLine")
+        Box(Modifier.fillMaxWidth().press(canPick, top, onClick = onPick)
+            .border(1.5.dp, Tone.teal.copy(alpha = relayLine), top)) {
             val code = homeCountry(s)
             if (code.isNotEmpty()) {
                 Box(Modifier.matchParentSize()) {

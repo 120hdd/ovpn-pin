@@ -815,6 +815,8 @@ SCENES = [
     ('setup-failed', _setup_failed, _setup_unfail),
     ('setup-proxy', _setup_proxy, _setup_unfail),
     ('main-relay-on', lambda p: p.do(_RELAY_ON, 0.6), lambda p: p.do('relayRefresh()', 0.4)),
+    ('picker-relay-on', lambda p: (p.do(_RELAY_ON, 0.4), _picker(p)),
+     lambda p: (_shut_picker(p), p.do('relayRefresh()', 0.4))),
     ('relay-sheet', lambda p: p.do('relaySheet(true)', 0.8),
      lambda p: p.do("document.getElementById('relayDlg').close()")),
     ('main-proxy-ask', lambda p: p.do("proxyAsk(document.getElementById('act'),"

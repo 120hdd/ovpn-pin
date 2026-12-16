@@ -59,7 +59,8 @@ private val INK = Color(0xFF04201A)
  * Holding it says what it is for.
  */
 @Composable
-fun TestingPill(reach: ReachRun, onRun: () -> Unit, onStop: () -> Unit, onHold: () -> Unit) {
+fun TestingPill(reach: ReachRun, onRun: () -> Unit, onStop: () -> Unit, onHold: () -> Unit,
+                relay: Boolean = false) {
     val running = reach.running && reach.code == QUICK
     val other = reach.running && reach.code != QUICK
     var ticked by remember { mutableStateOf(false) }
@@ -78,6 +79,9 @@ fun TestingPill(reach: ReachRun, onRun: () -> Unit, onStop: () -> Unit, onHold: 
         if (target == 0f) snap() else tween(900, easing = FastOutSlowInEasing), label = "needle")
     val fill by animateFloatAsState(if (lit) 1f else 0f, tween(350), label = "fill")
     val tick by animateFloatAsState(if (ticked) 1f else 0f, tween(300), label = "tick")
+    // With the relay on, the run dials from the server: the pill wears the
+    // relay chip's green line, as the card on Home does.
+    val relayLine by animateFloatAsState(if (relay) 1f else 0f, tween(420), label = "relayLine")
 
     val label = when {
         ticked -> "${reach.answered} alive"
@@ -95,7 +99,9 @@ fun TestingPill(reach: ReachRun, onRun: () -> Unit, onStop: () -> Unit, onHold: 
             .alpha(if (other) 0.45f else 1f)
             .clip(shape)
             .background(Tone.card)
-            .border(1.dp, Tone.wash.copy(alpha = 0.1f * (1f - fill)), shape)
+            .border(1.dp + 0.5.dp * relayLine,
+                lerp(Tone.wash.copy(alpha = 0.1f), Tone.teal.copy(alpha = 0.85f), relayLine)
+                    .let { it.copy(alpha = it.alpha * (1f - fill)) }, shape)
             .background(FILL, alpha = fill)
             .pointerInput(running, other) {
                 detectTapGestures(

@@ -96,6 +96,8 @@ class PickerModel(
     val onTestAll: () -> Unit = {},
     /** Back from the favourites to everything - the foot of that list. */
     val onShowAll: () -> Unit = {},
+    /** The relay is on: Testing servers dials from the server, and says so. */
+    val relayOn: Boolean = false,
 )
 
 /**
@@ -252,7 +254,7 @@ fun Picker(open: Boolean, m: PickerModel, onClose: () -> Unit) {
                 SortChip(Glyph.az, "A to Z", m.sort == Sort.NAME) { m.onSort(Sort.NAME) }
                 Spacer(Modifier.weight(1f))
                 TestingPill(m.reach, onRun = { tip = false; m.onTestAll() }, onStop = m.onCancelTest,
-                    onHold = { tip = true })
+                    onHold = { tip = true }, relay = m.relayOn)
             }
             val note = when {
                 tip -> "Shows which servers are alive on your line. It signs in to nothing. " +

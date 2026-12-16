@@ -334,6 +334,7 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
                 onSources = { over2 = Over2.SOURCES },
                 onTestAll = { core.quickTest().let { if (!it.ok) Toast.makeText(context, it.text, Toast.LENGTH_SHORT).show() } },
                 onShowAll = { scope.launch { core.setSource("all") } },
+                relayOn = way == Way.SERVER_EXIT && tunnel.ready,
             ),
             onClose = { over = Over.NONE },
         )

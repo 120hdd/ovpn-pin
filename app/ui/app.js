@@ -9247,6 +9247,10 @@ function relayPaintChip() {
   chip.title = st === 'nokey' ? 'Connect through a server of your own'
     : st === 'on' ? `Through your relay, ${i.host}` : `Relay off · ${i.host}`;
   chip.disabled = state.mode === 'busy';
+  // On, the whole connection runs by your server: the card it sits in and
+  // Testing servers (which then dials from the server) wear the same line.
+  $('card').dataset.relay = st;
+  $('quickRun').dataset.relay = st;
   relayTrace(chip);
   const tag = $('relayTag');
   if (tag) tag.textContent = i && i.hasKey ? (i.on ? i.host : 'off') : '';
