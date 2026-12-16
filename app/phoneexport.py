@@ -61,18 +61,10 @@ def tag_for(name, ip):
     return name.split('.')[0] + '-' + ip
 
 
-def build(exits, interval='30m', relay=None):
+def build(exits, interval='30m'):
     """The config. `exits` is a list of dicts with ip, name (the exit's host
-    name, which its certificate is checked against) and user/password.
-
-    `relay` is the person's own relay server's Shadowsocks, as its key gives
-    it (server, port, method, password), to reach every exit through: the
-    phone dials the relay, and the relay - on its port that exits there -
-    dials the exit. Done on the phone rather than on the server, so each
-    exit in the file is its own: the server's one exit-chain is whichever
-    exit the desktop last connected to, and twelve phone entries cannot all
-    be that. On a line that throttles uploads to the exits themselves, this
-    is what makes the phone's uploads move.
+    name, which its certificate is checked against) and user/password: the
+    phone dials each exit itself.
 
     The same file core/ovpn-mobile.py's build() writes without a tunnel: an
     http-over-TLS outbound per exit with the name verified and never sent
@@ -99,18 +91,46 @@ def build(exits, interval='30m', relay=None):
             'password': e['password'],
             'tls': {'enabled': True, 'server_name': e['name'],
                     'disable_sni': True},
-            **({'detour': 'relay'} if relay else {}),
         })
-    if relay:
+    return _profile(outs, tags, interval)
+
+
+def build_slots(slots, interval='30m'):
+    """The config through the person's own relay server. `slots` is a list
+    of dicts with tag, server, port, method and password: each one a
+    Shadowsocks port on the server that leaves by one exit (see
+    tunnel.Tunnel.set_slot).
+
+    One plain Shadowsocks node per exit and nothing else. Not the exit with
+    a `detour` to a relay node beside it, which is what this was: a client
+    that imports a profile as a list of nodes - most of them - drops the
+    detour, so each exit was dialled straight from the phone with its upload
+    throttled as before, and the relay sat in the list as a node of its own
+    that leaves in Iran. No provider login is in this file either: the
+    server holds those.
+    """
+    if not slots:
+        raise Invalid('Choose at least one server.')
+    if len(slots) > MAX_SERVERS:
+        raise Invalid(f'At most {MAX_SERVERS} servers in one file.')
+    outs, tags = [], []
+    for sl in slots:
+        if sl['tag'] in tags:
+            continue
+        tags.append(sl['tag'])
         outs.append({
             'type': 'shadowsocks',
-            'tag': 'relay',
-            'server': relay['server'],
-            'server_port': int(relay['port']),
-            'method': relay['method'],
-            'password': relay['password'],
+            'tag': sl['tag'],
+            'server': sl['server'],
+            'server_port': int(sl['port']),
+            'method': sl['method'],
+            'password': sl['password'],
         })
-    outs.append({
+    return _profile(outs, tags, interval)
+
+
+def _profile(outs, tags, interval):
+    outs = list(outs) + [{
         'type': 'urltest',
         'tag': 'exit',
         'outbounds': tags,
@@ -119,7 +139,7 @@ def build(exits, interval='30m', relay=None):
         'url': 'https://1.1.1.1/cdn-cgi/trace',
         'interval': interval,
         'tolerance': 100,
-    })
+    }]
     return {
         'log': {'level': 'warn'},
         'dns': {

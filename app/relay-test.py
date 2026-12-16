@@ -478,7 +478,58 @@ def export_api(tmp):
     return a
 
 
-def test_a_phone_file_through_the_relay_dials_every_exit_via_its_shadowsocks():
+class SlotServer(FakeClient):
+    """A relay server's export slots, in memory: what set_slot was told,
+    and whether it was saved."""
+
+    def __init__(self, have=None, persist_fails=False):
+        super().__init__()
+        self.have = dict(have or {})
+        self.set, self.saved = [], 0
+        self.persist_fails = persist_fails
+
+    def start(self):
+        pass
+
+    def slots(self):
+        return dict(self.have)
+
+    def set_slot(self, k, ip, user, password, name, port, method, ss_password):
+        self.set.append((k, ip, user, name, port, method, ss_password))
+        self.have[name] = k
+        return main.tunnel.SLOT_PORT_BASE + k
+
+    def persist(self):
+        if self.persist_fails:
+            raise RuntimeError('the server answered 500 to POST config')
+        self.saved += 1
+
+
+def relayed_export(tmp, client, reached=True):
+    import types
+    a = export_api(tmp)
+    a.setRelayKey(key())
+    a._relay_client = lambda: client
+    a._relay_via = lambda: ('127.0.0.1', main.tunnel.PORTS['single'])
+
+    def ask_exit(s, creds, timeout=6):
+        asked.append((s.file, list(creds.values())[0]))
+        if reached == 'refused':
+            raise OSError(f'{main.engine.REFUSED} (407)')
+        if not reached:
+            raise OSError('filtered here - TCP answers, TLS gets nothing back')
+        return 0.3, '138.199.19.157', 'de-fra.prod.surfshark.com'
+    asked = []
+    a._engine.ask_exit = ask_exit
+    a.asked = asked
+    return a
+
+
+def test_a_phone_file_through_the_relay_is_a_shadowsocks_port_per_exit():
+    """Not the exit with a detour to a relay node: clients that import nodes
+    drop the detour (the exit then goes straight, upload throttled) and show
+    the relay as a node of its own that leaves in Iran. One plain
+    Shadowsocks node per exit, on a port of the server's that leaves by it."""
     import os
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -489,14 +540,83 @@ def test_a_phone_file_through_the_relay_dials_every_exit_via_its_shadowsocks():
         brief = a._relay_brief()
         assert brief == {'hasKey': True, 'host': '46.29.34.53', 'ss': True,
                          'on': True}, brief
+        client = SlotServer()
+        a = relayed_export(tmp, client)
         r = a.exportConfigs(['de-fra.ovpn'], 'phone', 'relay')
-        assert r['ok'] and r['relay'], r
+        assert r['ok'] and r['relay'] and r['persisted'], r
         with open(os.path.join(tmp, 'phone.json'), encoding='utf-8') as f:
-            outs = {o['tag']: o for o in json.load(f)['outbounds']}
-        assert outs['relay']['server_port'] == 8388, outs['relay']
-        assert outs['de-fra-138.199.19.157']['detour'] == 'relay', outs
+            text = f.read()
+        outs = {o['tag']: o for o in json.loads(text)['outbounds']}
+        assert sorted(outs) == ['de-fra-138.199.19.157', 'exit'], outs
+        node = outs['de-fra-138.199.19.157']
+        assert (node['type'], node['server'], node['server_port']) == (
+            'shadowsocks', '46.29.34.53', main.tunnel.SLOT_PORT_BASE + 1), node
+        assert 'detour' not in node, node
+        # Its own password, and no provider login and not the key's.
+        pw = a._settings['relayExportPw']
+        assert node['password'] == pw and pw != 'ss-pw', node
+        assert '"u"' not in text and 'ss-pw' not in text, text
+        assert client.set == [(1, '138.199.19.157', 'u', 'de-fra.ovpn', 443,
+                               'chacha20-ietf-poly1305', pw)], client.set
+        assert client.saved == 1
+        # Straight is the file it always was.
         r = a.exportConfigs(['de-fra.ovpn'], 'phone', None)
         assert r['ok'] and not r['relay'], r
+
+
+def test_an_exit_keeps_its_slot_so_older_files_go_on_working():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        client = SlotServer(have={'other.ovpn': 1, 'de-fra.ovpn': 3})
+        a = relayed_export(tmp, client)
+        assert a.exportConfigs(['de-fra.ovpn'], 'phone', 'relay')['ok']
+        assert [x[0] for x in client.set] == [3], client.set
+        # A new exit takes the first place nobody holds.
+        client = SlotServer(have={'other.ovpn': 1, 'x.ovpn': 2})
+        a = relayed_export(tmp, client)
+        assert a.exportConfigs(['de-fra.ovpn'], 'phone', 'relay')['ok']
+        assert [x[0] for x in client.set] == [3], client.set
+
+
+def test_an_exit_the_server_cannot_reach_is_not_exported_through_it():
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        client = SlotServer()
+        a = relayed_export(tmp, client, reached=False)
+        r = a.exportConfigs(['de-fra.ovpn'], 'phone', 'relay')
+        assert not r['ok'] and "can't reach de-fra.ovpn" in r['error'], r
+        assert 'it does not' in r['error'], r
+        assert not client.set, client.set
+        assert not os.path.exists(os.path.join(tmp, 'phone.json'))
+        # Asked with the account, from the server: a slot set with a
+        # password the provider no longer takes cuts every connection.
+        assert a.asked == [('de-fra.ovpn', ('u', 'p'))], a.asked
+        a = relayed_export(tmp, client, reached='refused')
+        r = a.exportConfigs(['de-fra.ovpn'], 'phone', 'relay')
+        assert not r['ok'] and 'turned the account away' in r['error'], r
+        assert not client.set, client.set
+
+
+def test_a_server_that_cannot_save_still_gets_the_file_and_says_so():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        a = relayed_export(tmp, SlotServer(persist_fails=True))
+        r = a.exportConfigs(['de-fra.ovpn'], 'phone', 'relay')
+        assert r['ok'] and r['persisted'] is False, r
+
+
+def test_firefox_is_not_put_in_a_phone_file():
+    import tempfile
+    import types
+    with tempfile.TemporaryDirectory() as tmp:
+        a = export_api(tmp)
+        fx = types.SimpleNamespace(file='de-fx.ovpn', path='/x/de-fx.ovpn',
+                                   provider=main.accounts.FIREFOX)
+        a._export_pool = lambda: [fx]
+        for through in (None, 'relay'):
+            r = a.exportConfigs(['de-fx.ovpn'], 'phone', through)
+            assert not r['ok'] and 'Firefox' in r['error'], r
 
 
 def test_a_websocket_only_key_cannot_make_a_relayed_phone_file():

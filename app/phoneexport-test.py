@@ -66,17 +66,25 @@ def main():
           ['de-fra-138.199.19.157', 'x-1.2.3.4'])
     check('sni never sent', outs['x-1.2.3.4']['tls']['disable_sni'], True)
 
-    # Through the person's relay: every exit dialled via its Shadowsocks.
-    relay = {'server': '46.29.34.53', 'port': 8388,
-             'method': 'chacha20-ietf-poly1305', 'password': 'k'}
-    via = pe.build(exits, relay=relay)
+    # Through the person's relay: one plain Shadowsocks node per exit, each
+    # a port on the server that leaves by that exit. No detour anywhere and
+    # no relay node of its own - clients that import nodes drop a detour,
+    # and a relay node is a way out in Iran.
+    slots = [{'tag': 'de-fra-138.199.19.157', 'server': '46.29.34.53',
+              'port': 8401, 'method': 'chacha20-ietf-poly1305', 'password': 'k'},
+             {'tag': 'ch-zur-141.255.162.194', 'server': '46.29.34.53',
+              'port': 8402, 'method': 'chacha20-ietf-poly1305', 'password': 'k'}]
+    via = pe.build_slots(slots)
     outs = {o['tag']: o for o in via['outbounds']}
-    check('the relay is an outbound', {k: outs['relay'][k] for k in ('type', 'server', 'server_port', 'method')},
-          {'type': 'shadowsocks', 'server': '46.29.34.53', 'server_port': 8388,
-           'method': 'chacha20-ietf-poly1305'})
-    check('every exit goes through it',
-          [outs[t].get('detour') for t in outs['exit']['outbounds']], ['relay', 'relay'])
-    check('the relay is not a choice in the group', 'relay' in outs['exit']['outbounds'], False)
+    check('each exit is a shadowsocks node on its own port',
+          [(outs[t]['type'], outs[t]['server'], outs[t]['server_port'])
+           for t in outs['exit']['outbounds']],
+          [('shadowsocks', '46.29.34.53', 8401), ('shadowsocks', '46.29.34.53', 8402)])
+    check('nothing detours', [o.get('detour') for o in via['outbounds']], [None, None, None])
+    check('no relay node and no login', sorted(outs),
+          ['ch-zur-141.255.162.194', 'de-fra-138.199.19.157', 'exit'])
+    check('dns and routing are the straight file\'s', (via['dns'], via['route']),
+          (got['dns'], got['route']))
     check('without a relay nothing detours',
           [o.get('detour') for o in got['outbounds'] if o['type'] == 'http'], [None, None])
 

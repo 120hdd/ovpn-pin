@@ -236,6 +236,9 @@ RELAY_CHECK_WIDTH = 12
 RELAY_CHECK_WAIT = 6
 RELAY_UPLOAD_TRIES = 6
 RELAY_PROBE_WAIT = 8
+# Exporting through the relay signs in to each chosen exit from the server
+# once (Api._export_slots), this many at a time.
+EXPORT_ASK_WIDTH = 4
 
 
 def _try(fn, *args):
@@ -4046,7 +4049,7 @@ class Api:
             return {'ok': False, 'error': f'At most {phoneexport.MAX_SERVERS} '
                                           'servers in one file.'}
         by_file = {s.file: s for s in self._export_pool()}
-        exits = []
+        exits, servers = [], []
         for f in files:
             s = by_file.get(f)
             if s is None:
@@ -4077,6 +4080,7 @@ class Api:
             exits.append({'ip': ip, 'name': host, 'user': user,
                           'password': password,
                           'port': paths.exit_port(host)})
+            servers.append(s)
         relay = None
         if through == 'relay':
             st = self._settings
@@ -4088,11 +4092,9 @@ class Api:
                 return {'ok': False, 'error': "Your relay's key has no "
                         'Shadowsocks, and a phone can only reach a relay over '
                         'Shadowsocks. Set it up on the server and save the new key.'}
-            # The port that exits at the server: from there each entry goes
-            # on to its own exit.
-            relay = {'server': st['relayHost'], 'port': ss['port'],
-                     'method': ss['method'], 'password': ss['password']}
-        config = phoneexport.build(exits, relay=relay)
+            relay = ss
+        else:
+            config = phoneexport.build(exits)
         try:
             picked = self._window.create_file_dialog(
                 webview.SAVE_DIALOG,
@@ -4108,13 +4110,116 @@ class Api:
         path = picked if isinstance(picked, str) else picked[0]
         if not path.lower().endswith('.json'):
             path += '.json'
+        persisted = None
+        if relay:
+            # After the dialog, so a Cancel leaves the server as it was.
+            try:
+                slots, persisted = self._export_slots(servers, exits, relay)
+                config = phoneexport.build_slots(slots)
+            except (RuntimeError, OSError) as e:
+                return {'ok': False, 'error': str(e)}
         try:
             phoneexport.write(path, config)
         except OSError as e:
             return {'ok': False, 'error': f'Could not write {path}: {e}'}
         self._last_export = path
         return {'ok': True, 'path': path, 'count': len(exits),
-                'relay': bool(relay)}
+                'relay': bool(relay), 'persisted': persisted}
+
+    def _export_password(self):
+        """The Shadowsocks password of the server's export ports: its own,
+        not the key's. The file goes to other people, and the key's opens
+        the ports this PC uses - one of them leaving by whichever exit, with
+        whichever account, this PC last connected to."""
+        pw = self._settings.get('relayExportPw')
+        if not isinstance(pw, str) or len(pw) < 16:
+            pw = secrets.token_urlsafe(18)
+            self._settings['relayExportPw'] = pw
+            save_settings(self._settings)
+        return pw
+
+    def _export_slots(self, servers, exits, ss):
+        """A slot on the relay server for each exit (tunnel.Tunnel.set_slot),
+        after asking each exit from the server, with its account, what the
+        slot will ask it: a node whose exit the server cannot reach, or
+        whose account the exit turns away, is a node that never connects.
+        2026-12-16: a Surfshark slot set with a password the account no
+        longer had came up on the server, listened, and cut every
+        connection. An exit that already has a slot keeps it, so a file
+        made earlier goes on working. Returns (slots for build_slots,
+        whether the server saved them to survive a restart)."""
+        def ask(pair):
+            s, e = pair
+            path = self._engine.auth_file_for(s)
+            return self._engine.ask_exit(
+                s, {path: (e['user'], e['password'])}, RELAY_CHECK_WAIT)
+
+        try:
+            client = self._relay_client()
+            before = self._engine.via
+            try:
+                self._engine.via = self._relay_via()
+                # A sign-in each, from the server: a few at a time, so the
+                # provider does not read it as one address hammering logins.
+                with cf.ThreadPoolExecutor(
+                        max_workers=min(len(servers), EXPORT_ASK_WIDTH)) as ex:
+                    got = list(ex.map(lambda pr: _try(ask, pr),
+                                      zip(servers, exits)))
+            finally:
+                self._engine.via = before
+        except tunnel.ClientBlocked as e:
+            raise RuntimeError(f'Windows security blocked '
+                               f'{os.path.basename(e.exe)}, so your relay '
+                               'could not be asked.') from e
+        except RuntimeError as e:
+            raise RuntimeError(f'Your relay did not come up: '
+                               f'{_relay_said(e)}.') from e
+        refused = [s.file.split('_')[0] for s, (_, err) in zip(servers, got)
+                   if err and engine.REFUSED in str(err)]
+        if refused:
+            one = len(refused) == 1
+            raise RuntimeError(
+                f"{', '.join(refused)} turned the account away - its saved "
+                'password is not one the provider takes any more. Sign in '
+                f"again in Accounts, or leave {'it' if one else 'them'} out.")
+        dead = [s.file.split('_')[0] for s, (_, err) in zip(servers, got) if err]
+        if dead:
+            one = len(dead) == 1
+            raise RuntimeError(
+                f"Your server can't reach {', '.join(dead)} - from there "
+                f"{'it does' if one else 'they do'} not complete a handshake. "
+                f"Leave {'it' if one else 'them'} out, or export Straight.")
+        try:
+            have = client.slots()
+            used = set(have.values())
+            out = []
+            password = self._export_password()
+            for s, e in zip(servers, exits):
+                k = have.get(s.file)
+                if k is None:
+                    k = next((i for i in range(1, tunnel.SLOT_MAX + 1)
+                              if i not in used), None)
+                    if k is None:
+                        raise RuntimeError(
+                            f'All {tunnel.SLOT_MAX} export places on your '
+                            'server are taken by other exits.')
+                    used.add(k)
+                port = client.set_slot(k, e['ip'], e['user'], e['password'],
+                                       s.file, e['port'], ss['method'],
+                                       password)
+                out.append({'tag': phoneexport.tag_for(e['name'], e['ip']),
+                            'server': self._settings['relayHost'],
+                            'port': port, 'method': ss['method'],
+                            'password': password})
+        except (RuntimeError, OSError) as e:
+            raise RuntimeError('Your relay would not take the exits: '
+                               f'{_relay_said(e)}.') from e
+        try:
+            client.persist()
+            persisted = True
+        except Exception:
+            persisted = False
+        return out, persisted
 
     def showExport(self):
         """Show the file just written in its folder. Only that one: the page
@@ -4398,7 +4503,8 @@ class Api:
     # Iranian server to the exit is the one that carries them.
 
     RELAY_KEYS = ('relayHost', 'relayPassword', 'relayApiPassword',
-                  'relayPin', 'relayPort', 'relaySs', 'relayKeyHead')
+                  'relayPin', 'relayPort', 'relaySs', 'relayKeyHead',
+                  'relayExportPw')
 
     def _relay_client(self):
         """The gost client for the saved key, rebuilt when the key changes.

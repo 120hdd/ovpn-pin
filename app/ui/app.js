@@ -3230,6 +3230,18 @@ const exportPane = (() => {
   function paintVia() {
     const has = !!(relay && relay.hasKey);
     $('xpVia').hidden = !has;
+    // Through the relay the file holds no provider login - the server does,
+    // and the file holds the password of the server's export ports.
+    const warn = document.querySelector('#xpCard .xp__warn');
+    if (warn) {
+      warn.textContent = has && via === 'relay'
+        ? 'Each server becomes a port on your relay that leaves by that exit, '
+          + 'and the file holds their password. Anyone you give it to can use '
+          + 'your relay and the accounts behind it, so share it only with '
+          + 'people you trust.'
+        : "The file holds your account's login. Anyone you give it to can use "
+          + 'the account, so share it only with people you trust.';
+    }
     if (!has) return;
     const seg = $('xpViaSeg');
     seg.dataset.via = via;
@@ -3261,7 +3273,10 @@ const exportPane = (() => {
     try { r = await api().exportConfigs([...chosen], name, via === 'relay' ? 'relay' : null); } catch (e) { r = { ok: false, error: String(e) }; }
     $('xpGo').disabled = !chosen.size;
     if (r && r.ok) {
-      said($('xpSaid'), `Saved ${r.count} server${r.count === 1 ? '' : 's'}${r.relay ? ', through your relay,' : ''} to ${r.path}`, 'good');
+      said($('xpSaid'), `Saved ${r.count} server${r.count === 1 ? '' : 's'}${r.relay ? ', through your relay,' : ''} to ${r.path}`
+        // Set on the server and working, but only until it restarts.
+        + (r.relay && r.persisted === false
+          ? '. Your relay could not save them, so they last until it restarts.' : ''), 'good');
       $('xpShow').hidden = false;
     } else if (r && r.cancelled) {
       said($('xpSaid'), '');
