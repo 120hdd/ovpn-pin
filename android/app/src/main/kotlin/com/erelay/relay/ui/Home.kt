@@ -140,7 +140,8 @@ fun Home(
         // The flag, faint and large behind the top half: .home-wash.
         val washCode = homeCountry(s)
         val wash by androidx.compose.animation.core.animateFloatAsState(
-            if (s.conn.mode == Mode.ON) 0.18f else 0.12f, tween(400), label = "wash")
+            if (s.conn.mode == Mode.ON) Tone.palette.flagWashOn else Tone.palette.flagWash,
+            tween(400), label = "wash")
         if (washCode.isNotEmpty()) {
             AnimatedContent(washCode, transitionSpec = {
                 fadeIn(tween(900)) togetherWith fadeOut(tween(900))

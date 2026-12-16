@@ -35,16 +35,22 @@ enum class Palette(
     val glow: Color,
     /** A light page: dark text, dark hairlines, deeper status colours. */
     val light: Boolean = false,
+    /** How strongly the chosen country's flag shows behind the orb, at rest
+     *  and connected (app.css --flag-wash, --flag-wash-on). A pure black page
+     *  swallows the 0.12 the coloured pages use - the eye tells almost
+     *  nothing apart that close to black - so the black ones more than double it. */
+    val flagWash: Float = 0.12f,
+    val flagWashOn: Float = 0.18f,
 ) {
-    /** app.css's dark theme: near-black with violet in it. */
-    MIDNIGHT("midnight", "Midnight", Color(0xFF09090E), Color(0xFF17171F), Color(0xFF20212B),
-        Color(0xFF292B37), Color(0xFF313440), Color(0x2E483AC2)),
+    /** app.css's default: pure black, neutral grey surfaces, no colour cast. */
+    MIDNIGHT("midnight", "Midnight", Color(0xFF000000), Color(0xFF0F0F0F), Color(0xFF1A1A1A),
+        Color(0xFF222222), Color(0xFF2A2A2A), Color(0x08FFFFFF), flagWash = 0.24f, flagWashOn = 0.32f),
     /** app.css's other dark set: neutral grey, no colour cast. */
     GRAPHITE("graphite", "Graphite", Color(0xFF111113), Color(0xFF18191B), Color(0xFF212225),
         Color(0xFF272A2D), Color(0xFF2E3135), Color(0x14FFFFFF)),
     /** True black: the pixels of an OLED screen switched off. */
     BLACK("black", "Black", Color(0xFF000000), Color(0xFF0E0E12), Color(0xFF18181F),
-        Color(0xFF202029), Color(0xFF2A2A34), Color(0x1A483AC2)),
+        Color(0xFF202029), Color(0xFF2A2A34), Color(0x1A483AC2), flagWash = 0.24f, flagWashOn = 0.32f),
     /** Deep navy, a cold blue light at the top. */
     OCEAN("ocean", "Ocean", Color(0xFF060B16), Color(0xFF0F1828), Color(0xFF172236),
         Color(0xFF1E2B42), Color(0xFF26344E), Color(0x332A6FDB)),

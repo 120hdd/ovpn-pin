@@ -43,8 +43,9 @@ private fun flagBitmap(context: Context, code: String): ImageBitmap? {
     if (c.length != 2) return null
     synchronized(flags) {
         if (flags.containsKey(c)) return flags[c]
-        // The core folds gb into uk; the files are named the ISO way.
-        val got = listOf(c, if (c == "uk") "gb" else c).distinct().firstNotNullOfOrNull { name ->
+        // The core folds gb into uk, and the file is uk.webp, as on the
+        // desktop. Either name finds it.
+        val got = listOf(c, when (c) { "uk" -> "gb"; "gb" -> "uk"; else -> c }).distinct().firstNotNullOfOrNull { name ->
             try {
                 context.assets.open("flags/$name.webp").use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
             } catch (e: Exception) {
