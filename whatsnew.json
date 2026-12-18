@@ -1,6 +1,16 @@
 [
   {
     "platform": "desktop",
+    "version": "0.4.2",
+    "date": "2026-12-18",
+    "items": [
+      "With the relay on, Windscribe exits are fast again. Your server now reaches them by name and checks their certificate, where before it crawled at a few KB/s and apps that send a lot, like Claude, would not load.",
+      "Updating from About really updates now. Before, Relay closed and came back as the same old version, and the only way out was the zip from GitHub. If an update cannot be applied, Relay stays open and says why.",
+      "Copies before this one cannot update themselves, so install 0.4.2 by hand once. Updates after it go in place."
+    ]
+  },
+  {
+    "platform": "desktop",
     "version": "0.4.1",
     "date": "2026-12-16",
     "items": [
@@ -26,6 +36,14 @@
       "NordVPN: choose how many servers per city to keep - any number, or every one of them (about 5,100). Ten is the default; it was three.",
       "Split tunnelling: what goes straight out around the connection no longer counts in the transfer meter. It still shows in the host list, marked as direct.",
       "Updating from About now updates in place and restarts Relay, instead of opening a page to download a zip. If Windows will not let a file be replaced, Relay says so after it restarts."
+    ]
+  },
+  {
+    "platform": "android",
+    "version": "0.4.2",
+    "date": "2026-12-18",
+    "items": [
+      "With the relay on, Windscribe exits are fast again. Your server now reaches them by name and checks their certificate, where before it crawled at a few KB/s and apps that send a lot would not load."
     ]
   },
   {
