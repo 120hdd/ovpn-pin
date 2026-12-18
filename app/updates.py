@@ -348,9 +348,17 @@ def swap_script(new, app_dir, pid, log, version=''):
         # over, so anything put beside the exe by hand stays. robocopy says 8
         # or more when something was not copied, and that is a failed update
         # however the rest of it went.
-        "& robocopy (Join-Path $new '_internal') (Join-Path $app '_internal') /MIR /R:5 /W:1 /NP /NFL /NDL /LOG:$log | Out-Null\n"
+        #
+        # /IS /IT /IM: every file is copied, whatever robocopy thinks of it.
+        # By default it skips a file whose size and time match the one
+        # already there - and two builds' files can, a version string
+        # included: CI caught 0.4.0 left in place by a swap that reported
+        # success. /IS alone does not do it on current Windows: a file whose
+        # change time differs is "Modified", a class only /IM brings in
+        # (measured 2026-12-18 - /E /IS /IT left 0.4.0, /IM copied 0.4.1).
+        "& robocopy (Join-Path $new '_internal') (Join-Path $app '_internal') /MIR /IS /IT /IM /R:5 /W:1 /NP /NFL /NDL /LOG:$log | Out-Null\n"
         "$a = $LASTEXITCODE\n"
-        "& robocopy $new $app /E /XD (Join-Path $new '_internal') /R:5 /W:1 /NP /NFL /NDL /LOG+:$log | Out-Null\n"
+        "& robocopy $new $app /E /IS /IT /IM /XD (Join-Path $new '_internal') /R:5 /W:1 /NP /NFL /NDL /LOG+:$log | Out-Null\n"
         "$b = $LASTEXITCODE\n"
         "if ($a -ge 8 -or $b -ge 8) {\n"
         "  Say $false \"Windows would not let some files be replaced (copy status $a, $b). Close anything running from the Relay folder and update again.\"\n"

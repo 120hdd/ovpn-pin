@@ -200,9 +200,14 @@ if os.name == 'nt':
         who = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'whoami.exe')
         for d in (app, new):
             shutil.copy(who, os.path.join(d, 'Relay.exe'))
+        # The same size and the same time, on purpose: robocopy skips such a
+        # file unless told not to, and CI once left 0.4.0 in place that way.
+        same = time.time() - 3600
         for d, v in ((app, '0.4.0'), (new, '0.4.1')):
-            with open(os.path.join(d, '_internal', 'version.txt'), 'w') as f:
+            p = os.path.join(d, '_internal', 'version.txt')
+            with open(p, 'w') as f:
                 f.write(v)
+            os.utime(p, (same, same))
         with open(os.path.join(app, '_internal', 'old-only.pyd'), 'w') as f:
             f.write('x')
         # The copy being replaced: something to wait for, gone in a moment.
@@ -222,6 +227,12 @@ if os.name == 'nt':
             check('the app folder now holds the new version', f.read(), '0.4.1')
         check('nothing of the old build is left in _internal',
               os.path.exists(os.path.join(app, '_internal', 'old-only.pyd')), False)
+        # Cleared after the result is written and Relay is started, so it is
+        # waited for rather than looked at the moment the result appears.
+        for _ in range(50):
+            if not os.path.exists(new):
+                break
+            time.sleep(0.2)
         check('the unpacked download is cleared away', os.path.exists(new), False)
         # A script Windows never runs is caught before the app quits.
         real_spawn = updates._spawn
