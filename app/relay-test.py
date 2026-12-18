@@ -76,8 +76,9 @@ class Carrying(FakeClient):
     def start(self):
         pass
 
-    def set_exit(self, ip, user, password, name='current', port=443):
+    def set_exit(self, ip, user, password, name='current', port=443, host=''):
         self.exits.append(name)
+        self.hosts = getattr(self, 'hosts', []) + [host]
 
     def upload_rate(self, mode='multi'):
         return 1 << 20 if self.exits[-1] in self.upload else 0
@@ -494,8 +495,10 @@ class SlotServer(FakeClient):
     def slots(self):
         return dict(self.have)
 
-    def set_slot(self, k, ip, user, password, name, port, method, ss_password):
+    def set_slot(self, k, ip, user, password, name, port, method, ss_password,
+                 host=''):
         self.set.append((k, ip, user, name, port, method, ss_password))
+        self.hosts = getattr(self, 'hosts', []) + [host]
         self.have[name] = k
         return main.tunnel.SLOT_PORT_BASE + k
 

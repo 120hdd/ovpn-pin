@@ -4213,7 +4213,7 @@ class Api:
                     used.add(k)
                 port = client.set_slot(k, e['ip'], e['user'], e['password'],
                                        s.file, e['port'], ss['method'],
-                                       password)
+                                       password, host=e['name'])
                 out.append({'tag': phoneexport.tag_for(e['name'], e['ip']),
                             'server': self._settings['relayHost'],
                             'port': port, 'method': ss['method'],
@@ -4930,7 +4930,10 @@ class Api:
             # proxies are on 89 (paths.exit_port).
             user, password = self._engine.credentials_for(server)
             port = paths.exit_port(host)
-            client.set_exit(ip, user, password, name=server.file, port=port)
+            # host too: a Windscribe exit is dialled from the server by its
+            # name, which there is what carries (px.exit_chain_tls).
+            client.set_exit(ip, user, password, name=server.file, port=port,
+                            host=host)
             last = server.file
             if testing:
                 testing(server)
@@ -4945,7 +4948,7 @@ class Api:
                                 f'{_short(e)}')[:60]}
                     continue
             if best is None or rate > best[4]:
-                best = (server, ip, user, password, rate, port)
+                best = (server, ip, user, password, rate, port, host)
             if tries == 1 or rate >= 64 << 10:
                 break
         self._engine.note_reach(dead)
@@ -4961,9 +4964,10 @@ class Api:
                         'nothing came back through any of them. Pick '
                         'another place, or turn the relay off'))
             raise RuntimeError('no-servers')
-        server, ip, user, password, rate, port = best
+        server, ip, user, password, rate, port, host = best
         if server.file != last:
-            client.set_exit(ip, user, password, name=server.file, port=port)
+            client.set_exit(ip, user, password, name=server.file, port=port,
+                            host=host)
         return best[:5]
 
     def connect(self, country, route=None):

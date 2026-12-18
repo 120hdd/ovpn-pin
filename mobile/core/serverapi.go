@@ -26,22 +26,23 @@ import (
 // SetExit points the server's multi-IP mode at exitIP, with that exit's
 // provider credential. host is the server's IP or domain and port its TLS
 // port (0 for 443); pin is its
-// certificate's SHA-256 when it is reached by IP.
-func SetExit(host string, port int, apiPassword, pin, exitIP, user, password, name string, timeout time.Duration) error {
-	return setChain(host, port, apiPassword, pin, "exit-chain", exitIP, user, password, name, timeout)
+// certificate's SHA-256 when it is reached by IP. tlsName is the name the
+// exit's certificate serves (Server.Name): see exitChainTLS.
+func SetExit(host string, port int, apiPassword, pin, exitIP, user, password, name, tlsName string, timeout time.Duration) error {
+	return setChain(host, port, apiPassword, pin, "exit-chain", exitIP, user, password, name, tlsName, timeout)
 }
 
 // SetSlot points one exported location - loc-<k> on the server, which the
 // links handed to other devices are routed to - at exitIP. The same node as
 // SetExit writes, under another chain's name.
-func SetSlot(host string, port int, apiPassword, pin string, k int, exitIP, user, password, name string, timeout time.Duration) error {
+func SetSlot(host string, port int, apiPassword, pin string, k int, exitIP, user, password, name, tlsName string, timeout time.Duration) error {
 	if k < 1 {
 		return fmt.Errorf("slot %d is not one the server has: they start at 1", k)
 	}
-	return setChain(host, port, apiPassword, pin, fmt.Sprintf("loc-%d", k), exitIP, user, password, name, timeout)
+	return setChain(host, port, apiPassword, pin, fmt.Sprintf("loc-%d", k), exitIP, user, password, name, tlsName, timeout)
 }
 
-func setChain(host string, port int, apiPassword, pin, chain, exitIP, user, password, name string, timeout time.Duration) error {
+func setChain(host string, port int, apiPassword, pin, chain, exitIP, user, password, name, tlsName string, timeout time.Duration) error {
 	if name == "" {
 		name = "current"
 	}
@@ -51,17 +52,35 @@ func setChain(host string, port int, apiPassword, pin, chain, exitIP, user, pass
 	if _, _, err := net.SplitHostPort(exitIP); err == nil {
 		addr = exitIP
 	}
-	body, _ := json.Marshal(map[string]any{
-		"name": chain,
-		"hops": []any{map[string]any{"name": "exit", "nodes": []any{map[string]any{
-			"name":      name,
-			"addr":      addr,
-			"connector": map[string]any{"type": "http", "auth": map[string]any{"username": user, "password": password}},
-			"dialer":    map[string]any{"type": "tls", "tls": map[string]any{"secure": false}},
-		}}}},
-	})
+	body := chainBody(chain, addr, user, password, name, tlsName)
 	_, err := ServerAPI(host, port, apiPassword, pin, http.MethodPut, "config/chains/"+chain, body, timeout)
 	return err
+}
+
+// sniFromServer are the exits the server dials by name.
+//
+// The opposite of what exit.go does from the phone, and only for these. From
+// the phone a handshake naming *.prod.surfshark.com or *.proxy.nordvpn.com is
+// killed on the line (2026-12-18: Nord de1154 with no SNI 2.9 MB/s down,
+// with its name cut in 90 ms). From the server in Iran it is the other way
+// round for Windscribe: measured 2026-12-18 on de-045 and de-047, no SNI
+// carried 6-7 KB/s down and no upload at all, while the real .totallyacdn.com
+// name carried ~930 KB/s down and ~330 KB/s up. Checking the certificate cost
+// nothing there, and without it the server hands the account's password to
+// whoever answers at that address. Nord fails from that server either way;
+// Surfshark keeps the no-name dial.
+var sniFromServer = []string{".totallyacdn.com"}
+
+// exitChainTLS is the tls block of an exit-chain node whose certificate
+// serves tlsName.
+func exitChainTLS(tlsName string) map[string]any {
+	n := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(tlsName)), ".")
+	for _, suffix := range sniFromServer {
+		if strings.HasSuffix(n, suffix) {
+			return map[string]any{"secure": true, "serverName": n}
+		}
+	}
+	return map[string]any{"secure": false}
 }
 
 // ChainJSON is one chain as the server has it now, for putting back later -

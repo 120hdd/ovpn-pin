@@ -42,7 +42,7 @@ func (c *Client) ExportSlot(cfg *ServerConfig, apiPassword string, k int, code, 
 		user, pass = wsUser, wsPassword
 	}
 	if err := core.SetSlot(cfg.Domain, cfg.Port, apiPassword, cfg.Pin, k, best.Addr, user, pass, best.File,
-		15*time.Second); err != nil {
+		best.Name, 15*time.Second); err != nil {
 		return nil, err
 	}
 	return best, nil

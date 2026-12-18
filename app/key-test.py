@@ -135,6 +135,24 @@ def test_client_uses_the_port_for_the_api_and_the_certificate():
     assert tunnel.Tunnel('gost.exe', '.', 'h.example', 'pw', 'apw').origin == 'h.example'
 
 
+def test_exit_chain_names_windscribe_and_nothing_else():
+    # From the server in Iran a Windscribe exit dialled with no SNI carried
+    # 6-7 KB/s and no upload; by its name, ~930 KB/s. So a Windscribe node is
+    # dialled by name with its certificate checked - and Surfshark and Nord
+    # keep the no-name dial, because their names are what gets killed.
+    body = tunnel.Tunnel._chain_body('exit-chain', '37.120.146.98', 'u', 'p',
+                                     'de-fra.ws.de-047.totallyacdn.com.ovpn',
+                                     443, 'DE-047.totallyacdn.com.')
+    tls = body['hops'][0]['nodes'][0]['dialer']['tls']
+    assert tls == {'secure': True, 'serverName': 'de-047.totallyacdn.com'}, tls
+    for host in ('de-fra.prod.surfshark.com', 'de1154.proxy.nordvpn.com',
+                 '', None, 'totallyacdn.com.evil.example'):
+        body = tunnel.Tunnel._chain_body('loc-1', '1.2.3.4', 'u', 'p', 'x',
+                                         89, host)
+        tls = body['hops'][0]['nodes'][0]['dialer']['tls']
+        assert tls == {'secure': False}, (host, tls)
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_') and callable(fn):

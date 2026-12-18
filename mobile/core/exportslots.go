@@ -178,7 +178,7 @@ func ExportSlots(host string, port int, apiPassword, pin string,
 		chain := "loc-" + strconv.Itoa(k)
 		addr := net.JoinHostPort(x.IP, strconv.Itoa(ProxyPortFor(x.Provider)))
 		if err := putOrPost(host, port, apiPassword, pin, "chains", chain,
-			chainBody(chain, addr, x.User, x.Password, x.File), timeout); err != nil {
+			chainBody(chain, addr, x.User, x.Password, x.File, x.Name), timeout); err != nil {
 			return "", fmt.Errorf("your relay would not take %s: %w", short(x.File), err)
 		}
 		listen := SlotPortBase + k
@@ -235,16 +235,17 @@ func serverSlots(host string, port int, apiPassword, pin string, timeout time.Du
 	return out, nil
 }
 
-// chainBody is one chain with one exit in it, as setChain writes, but with
-// the exit's own port: NordVPN's proxies are on 89, not 443.
-func chainBody(chain, addr, user, password, name string) []byte {
+// chainBody is one chain with one exit in it, at addr - the exit's own
+// port: NordVPN's proxies are on 89, not 443. tlsName is the name the exit's
+// certificate serves (exitChainTLS).
+func chainBody(chain, addr, user, password, name, tlsName string) []byte {
 	b, _ := json.Marshal(map[string]any{
 		"name": chain,
 		"hops": []any{map[string]any{"name": "exit", "nodes": []any{map[string]any{
 			"name":      name,
 			"addr":      addr,
 			"connector": map[string]any{"type": "http", "auth": map[string]any{"username": user, "password": password}},
-			"dialer":    map[string]any{"type": "tls", "tls": map[string]any{"secure": false}},
+			"dialer":    map[string]any{"type": "tls", "tls": exitChainTLS(tlsName)},
 		}}}},
 	})
 	return b

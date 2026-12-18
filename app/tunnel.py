@@ -690,7 +690,12 @@ class Tunnel:
             return ''
 
     @staticmethod
-    def _chain_body(chain, ip, user, password, name, port=443):
+    def _chain_body(chain, ip, user, password, name, port=443, host=''):
+        """One chain with one exit in it. host is the name the exit's
+        certificate serves: a Windscribe exit is dialled by it and its
+        certificate checked, everything else as before (px.exit_chain_tls
+        says why - from the server it is the difference between ~7 KB/s
+        and ~930)."""
         return {
             'name': chain,
             'hops': [{'name': 'exit', 'nodes': [{
@@ -701,14 +706,14 @@ class Tunnel:
                 'addr': f'{ip}:{int(port or 443)}',
                 'connector': {'type': 'http',
                               'auth': {'username': user, 'password': password}},
-                'dialer': {'type': 'tls', 'tls': {'secure': False}},
+                'dialer': {'type': 'tls', 'tls': px.exit_chain_tls(host)},
             }]}],
         }
 
-    def _put_exit(self, chain, ip, user, password, name, port=443):
+    def _put_exit(self, chain, ip, user, password, name, port=443, host=''):
         self._api(f'config/chains/{chain}', method='PUT',
                   payload=self._chain_body(chain, ip, user, password, name,
-                                           port))
+                                           port, host))
 
     def _put_or_post(self, kind, name, payload):
         """Replace a chain or service by name, or add it when the server has
@@ -752,12 +757,14 @@ class Tunnel:
             out[node] = k
         return out
 
-    def set_slot(self, k, ip, user, password, name, port, method, ss_password):
-        """Slot k to that exit, on its Shadowsocks port; returns the port."""
+    def set_slot(self, k, ip, user, password, name, port, method, ss_password,
+                 host=''):
+        """Slot k to that exit, on its Shadowsocks port; returns the port.
+        host is the name its certificate serves (_chain_body)."""
         chain = f'loc-{int(k)}'
         listen = SLOT_PORT_BASE + int(k)
         self._put_or_post('chains', chain, self._chain_body(
-            chain, ip, user, password, name, port))
+            chain, ip, user, password, name, port, host))
         self._put_or_post('services', f'ss-{chain}', {
             'name': f'ss-{chain}',
             'addr': f':{listen}',
@@ -774,8 +781,9 @@ class Tunnel:
         self._api('config?format=yaml&path=/etc/gost/config.yaml',
                   method='POST')
 
-    def set_exit(self, ip, user, password, name='current', port=443):
-        """Point multi-IP mode at a different node, live.
+    def set_exit(self, ip, user, password, name='current', port=443, host=''):
+        """Point multi-IP mode at a different node, live. host is the name
+        the exit's certificate serves (_chain_body).
 
         This is the whole of what changing country costs: one request. The
         change takes effect on the next connection through that mode, with
@@ -786,5 +794,5 @@ class Tunnel:
         installed - the caller is the one that has to decide whether a choice
         is worth persisting.
         """
-        self._put_exit('exit-chain', ip, user, password, name, port)
+        self._put_exit('exit-chain', ip, user, password, name, port, host)
         return True

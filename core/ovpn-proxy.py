@@ -932,7 +932,7 @@ def sweep_one(path, auth, sites, timeout, connect_only=False, bind=None,
         # measurements cannot overlap. do_sweep is what keeps them from it.
         try:
             tunnel_set_exit(saved, ip, auth[0], auth[1],
-                            name=base_of(name) or 'sweep')
+                            name=base_of(name) or 'sweep', host=host)
         except RuntimeError as e:
             row['verdict'] = str(e)[:60]
             return row
@@ -4722,7 +4722,36 @@ def tunnel_way_in(saved, force=False, quiet=False):
     return 'repaired'
 
 
-def tunnel_set_exit(saved, ip, user, password, name='current'):
+# The exit hop's TLS, from the user's server to the provider's proxy.
+#
+# The opposite call from everywhere else in this file, and only for these
+# names. From this PC an exit is dialled with no SNI and its name proved by
+# hand (see the top of the file): a handshake that names *.prod.surfshark.com
+# or *.proxy.nordvpn.com is killed on the user's line - measured 2026-12-18,
+# Nord de1154 with no SNI 2.9 MB/s down, with its name cut in 90 ms.
+#
+# From the server in Iran it is the other way round for Windscribe. Measured
+# 2026-12-18 on 46.29.34.53, de-045 and de-047: with no SNI, 6-7 KB/s down
+# and a 256 KB upload never answered - the relay "Connected" and Claude would
+# not load through it; with the real .totallyacdn.com name, ~930 KB/s down
+# and ~330 KB/s up. secure: true was just as fast, and it is the part worth
+# having anyway: without it the server sends the account's password to
+# whoever answers at that address. (Nord fails from that server either way,
+# and Surfshark keeps the no-name dial it has always used there.)
+SNI_FROM_SERVER = ('.totallyacdn.com',)
+
+
+def exit_chain_tls(host):
+    """The `tls` block of an exit-chain node, for an exit whose certificate
+    serves `host`: the name sent and the certificate checked where that is
+    what carries, nothing announced everywhere else."""
+    host = (host or '').strip().lower().rstrip('.')
+    if host.endswith(SNI_FROM_SERVER):
+        return {'secure': True, 'serverName': host}
+    return {'secure': False}
+
+
+def tunnel_set_exit(saved, ip, user, password, name='current', host=''):
     """Point the server's exit chain at one address, live.
 
     One request, and it takes effect on the next connection through the
@@ -4730,6 +4759,8 @@ def tunnel_set_exit(saved, ip, user, password, name='current'):
     open keep the exit they were made through. Written once here because
     three callers want it now: the country verb, the window, and the sweep
     that measures each exit from the far side of the tunnel.
+
+    host is the name the exit's certificate serves (exit_chain_tls).
 
     Soft, because the sweep asks this once per config and a server that
     refuses one of them is a row in the table rather than the end of the run.
@@ -4742,7 +4773,7 @@ def tunnel_set_exit(saved, ip, user, password, name='current'):
                        'connector': {'type': 'http',
                                      'auth': {'username': user,
                                               'password': password}},
-                       'dialer': {'type': 'tls', 'tls': {'secure': False}},
+                       'dialer': {'type': 'tls', 'tls': exit_chain_tls(host)},
                    }]}],
                })
     return True
@@ -4877,7 +4908,7 @@ def do_tunnel(argv):
         want = argv[1].lower()
         ip, name = pick_country(want)
         user, password = read_auth(os.path.join(ROOT, '.ovpn-auth'))
-        tunnel_set_exit(saved, ip, user, password, name=want)
+        tunnel_set_exit(saved, ip, user, password, name=want, host=name)
         head('Tunnel')
         field('country', f'{want} - {name}')
         field('exit', ip)

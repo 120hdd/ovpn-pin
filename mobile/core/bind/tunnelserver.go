@@ -161,11 +161,13 @@ func withPin(seenAs, pin string) string {
 // SetServerExit points the server's multi-IP mode at one provider exit,
 // with that exit's own provider credential - what server + exit does before
 // it connects, so the location picked is the one traffic leaves by.
-func SetServerExit(cfg *ServerConfig, apiPassword, exitIP, user, password, name string, timeoutMs int) error {
+// tlsName is the name the exit's certificate serves: a Windscribe exit is
+// dialled from the server by it, with its certificate checked.
+func SetServerExit(cfg *ServerConfig, apiPassword, exitIP, user, password, name, tlsName string, timeoutMs int) error {
 	if cfg == nil || cfg.Domain == "" {
 		return errors.New("no server configured")
 	}
-	return core.SetExit(cfg.Domain, cfg.Port, apiPassword, cfg.Pin, exitIP, user, password, name,
+	return core.SetExit(cfg.Domain, cfg.Port, apiPassword, cfg.Pin, exitIP, user, password, name, tlsName,
 		time.Duration(timeoutMs)*time.Millisecond)
 }
 

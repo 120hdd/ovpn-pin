@@ -145,7 +145,9 @@ func (c *Client) BestServerExit(cfg *ServerConfig, apiPassword, code, ssUser, ss
 	}
 	setOn := func(s core.Server, user, pass string) error {
 		addr := net.JoinHostPort(s.Addr, strconv.Itoa(core.ProxyPortFor(s.Provider)))
-		return core.SetExit(cfg.Domain, cfg.Port, apiPassword, cfg.Pin, addr, user, pass, s.File, 15*time.Second)
+		// s.Name too: a Windscribe exit is dialled from the server by its
+		// name, which there is what carries (core exitChainTLS).
+		return core.SetExit(cfg.Domain, cfg.Port, apiPassword, cfg.Pin, addr, user, pass, s.File, s.Name, 15*time.Second)
 	}
 	var best *tried
 	var last error
