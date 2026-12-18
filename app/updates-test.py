@@ -149,6 +149,91 @@ with tempfile.TemporaryDirectory() as w:
         f.write('[1, 2]')
     check('something that is not a note is nothing', updates.read_result(w), None)
 
+# What the next start says. Its own version is the last word: the swap's
+# note can say it worked and still leave the old build running.
+def note(w, ok=None, pending=None):
+    if ok is not None:
+        with open(os.path.join(w, updates.RESULT_NAME), 'w', encoding='utf-8') as f:
+            f.write('{"ok":%s,"version":"0.4.1","why":"%s"}'
+                    % ('true' if ok else 'false', '' if ok else 'locked'))
+    if pending:
+        updates.mark_pending(w, pending)
+
+
+with tempfile.TemporaryDirectory() as w:
+    note(w, ok=True, pending='0.4.1')
+    check('landed: the new version is running', updates.read_result(w, '0.4.1')['ok'], True)
+    check('and both notes are gone', os.listdir(w), [])
+    note(w, ok=True, pending='0.4.1')
+    got = updates.read_result(w, '0.4.0')
+    check('a swap that says ok but left the old build is a failure',
+          (got['ok'], '0.4.0' in got['why'] and '0.4.1' in got['why']), (False, True))
+    note(w, pending='0.4.1')
+    got = updates.read_result(w, '0.4.0')
+    check('started, no note, old build: the update did not run', got['ok'], False)
+    check('and it says which', 'did not take' in got['why'], True)
+    note(w, pending='0.4.1')
+    check('no note but the new build is running is fine', updates.read_result(w, '0.4.1')['ok'], True)
+    note(w, ok=False, pending='0.4.1')
+    check('the swap\'s own reason is kept', updates.read_result(w, '0.4.0')['why'], 'locked')
+    check('nothing pending, nothing said', updates.read_result(w, '0.4.0'), None)
+
+# The swap's PowerShell. Started DETACHED it has no console, ends at once
+# with status 0 and runs nothing, which is how every in-app update before
+# 0.4.2 restarted on the old build.
+check('the swap is never started detached', updates.SWAP_FLAGS & updates.DETACHED, 0)
+check('it has a console nobody sees', bool(updates.SWAP_FLAGS & updates.CREATE_NO_WINDOW), True)
+s = updates.swap_script('C:/w/new', 'C:/app', 4242, 'C:/w/swap.log', '0.4.1')
+check('its first act is to say it is running',
+      s.index(updates.STARTED_NAME) < s.index('Wait-Process'), True)
+
+if os.name == 'nt':
+    import shutil
+    import subprocess
+    import time
+    print('the real swap, on this machine')
+    with tempfile.TemporaryDirectory() as t:
+        work, app, new = (os.path.join(t, n) for n in ('work', 'app', 'new'))
+        for d in (work, os.path.join(app, '_internal'), os.path.join(new, '_internal')):
+            os.makedirs(d)
+        # A stand-in Relay.exe that only prints and leaves.
+        who = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'whoami.exe')
+        for d in (app, new):
+            shutil.copy(who, os.path.join(d, 'Relay.exe'))
+        for d, v in ((app, '0.4.0'), (new, '0.4.1')):
+            with open(os.path.join(d, '_internal', 'version.txt'), 'w') as f:
+                f.write(v)
+        with open(os.path.join(app, '_internal', 'old-only.pyd'), 'w') as f:
+            f.write('x')
+        # The copy being replaced: something to wait for, gone in a moment.
+        old = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(2)'])
+        ok, said = updates.launch_swap(new, app, old.pid, work, '0.4.1')
+        check('the swap says it started', (ok, said), (True, ''))
+        old.wait()
+        got = None
+        for _ in range(150):
+            got = updates.read_result(work, None) if os.path.exists(
+                os.path.join(work, updates.RESULT_NAME)) else None
+            if got:
+                break
+            time.sleep(0.2)
+        check('and finished, saying it worked', got and got['ok'], True)
+        with open(os.path.join(app, '_internal', 'version.txt')) as f:
+            check('the app folder now holds the new version', f.read(), '0.4.1')
+        check('nothing of the old build is left in _internal',
+              os.path.exists(os.path.join(app, '_internal', 'old-only.pyd')), False)
+        check('the unpacked download is cleared away', os.path.exists(new), False)
+        # A script Windows never runs is caught before the app quits.
+        real_spawn = updates._spawn
+        updates._spawn = lambda args: subprocess.Popen(
+            ['powershell', '-NoProfile', '-Command', 'exit 0'],
+            creationflags=updates.CREATE_NO_WINDOW)
+        os.makedirs(new)
+        ok, said = updates.launch_swap(new, app, os.getpid(), work, '0.4.1', wait=5)
+        updates._spawn = real_spawn
+        check('a swap that never ran is not reported as started', ok, False)
+        check('and nothing is left pending', os.path.exists(os.path.join(work, updates.PENDING_NAME)), False)
+
 # The project has had two names; its pages are ours under either, and
 # nothing else is.
 check('the page under its new name', updates.is_ours('https://github.com/120hdd/ovpn-pin/releases/tag/x'), True)

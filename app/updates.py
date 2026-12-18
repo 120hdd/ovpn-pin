@@ -156,6 +156,17 @@ import zipfile
 
 CREATE_NO_WINDOW = 0x08000000
 DETACHED = 0x00000008
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+# How the swap's PowerShell is started. Never DETACHED: Windows PowerShell
+# given no console at all exits at once with status 0 and runs not one line
+# of its script. With DETACHED the swap never ran, this copy quit as if it
+# had, and the next start was the old build with nothing said. That is how
+# every in-app update from 0.3.2 to 0.4.1 failed. CREATE_NO_WINDOW gives it
+# a console nobody sees, and it outlives this process all the same. Out of
+# this copy's job where Windows allows it, so whatever started Relay cannot
+# take the swap down with it.
+SWAP_FLAGS = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
 
 
 def _download(url, path, progress=None, timeout=60):
@@ -235,26 +246,65 @@ def writable(folder):
 # Where the swap says how it went, beside its log, and what the next copy
 # reads (and deletes) when it opens.
 RESULT_NAME = 'update-result.json'
+# Written by the swap as its first line, so the copy that started it knows
+# it is running before quitting for it.
+STARTED_NAME = 'swap-started'
+# Written by this copy once the swap is running: the version it is updating
+# to. The next start compares that with its own, so an update that did not
+# land is said even when the swap left no note at all.
+PENDING_NAME = 'update-pending.json'
 
 
-def read_result(work):
-    """What the last swap said, once: {'ok', 'version', 'why'}, or None when
-    there was no update. The file is removed as it is read, so a result is
-    only ever reported to one start."""
-    path = os.path.join(work, RESULT_NAME)
+def _take_json(path):
+    """A small JSON file's object, removed as it is read. None when it is
+    absent or holds anything but plain facts."""
     try:
         with open(path, encoding='utf-8-sig') as f:
             got = json.load(f)
     except (OSError, ValueError):
-        return None
+        got = None
     try:
         os.remove(path)
     except OSError:
         pass
-    if not isinstance(got, dict):
+    return got if isinstance(got, dict) else None
+
+
+def mark_pending(work, version):
+    try:
+        with open(os.path.join(work, PENDING_NAME), 'w', encoding='utf-8') as f:
+            json.dump({'version': str(version or '')}, f)
+    except OSError:
+        pass
+
+
+def read_result(work, running=None):
+    """What the last update came to, once: {'ok', 'version', 'why'}, or None
+    when this start was not an update. Both files are removed as they are
+    read, so a result is only ever reported to one start.
+
+    `running` is this copy's own version. When given, it is the last word:
+    a swap that says it worked but left this version running did not work,
+    and an update that was started and left no note at all is a failure
+    too, unless this copy is the version it was going to."""
+    note = _take_json(os.path.join(work, RESULT_NAME))
+    pending = _take_json(os.path.join(work, PENDING_NAME))
+    if note is None and pending is None:
         return None
-    return {'ok': bool(got.get('ok')), 'version': str(got.get('version') or ''),
-            'why': str(got.get('why') or '')}
+    note = note or {}
+    want = str(note.get('version') or (pending or {}).get('version') or '')
+    if note:
+        got = {'ok': bool(note.get('ok')), 'version': want,
+               'why': str(note.get('why') or '')}
+    else:
+        got = {'ok': True, 'version': want, 'why': ''}
+    landed = running is None or not want or parse(running) == parse(want)
+    if not landed and (got['ok'] or not got['why']):
+        got = {'ok': False, 'version': want,
+               'why': (f'The update to {want} did not take: this is still '
+                       f'{running or "the old version"}. Download {want} from '
+                       'the releases page and replace the Relay folder with it.')}
+    return got
 
 
 def swap_script(new, app_dir, pid, log, version=''):
@@ -262,10 +312,14 @@ def swap_script(new, app_dir, pid, log, version=''):
     and say how it went (RESULT_NAME beside the log)."""
     q = lambda s: "'" + str(s).replace("'", "''") + "'"         # noqa: E731
     result = os.path.join(os.path.dirname(log), RESULT_NAME)
+    started = os.path.join(os.path.dirname(log), STARTED_NAME)
     return (
         "$ErrorActionPreference = 'Continue'\n"
         f"$new = {q(new)}; $app = {q(app_dir)}; $log = {q(log)}\n"
         f"$result = {q(result)}; $version = {q(version)}\n"
+        # First of all: that it is running. The copy waiting to quit reads
+        # this, and does not quit until it is there (launch_swap).
+        f"Set-Content -LiteralPath {q(started)} -Value $PID -Encoding ascii\n"
         # What happened, for the copy that starts next to read once and say.
         # Written whether it worked or not: a copy that restarts on the old
         # build with nothing said is how an update that "only downloads a
@@ -311,19 +365,56 @@ def swap_script(new, app_dir, pid, log, version=''):
         "Remove-Item -LiteralPath (Join-Path (Split-Path -Parent $log) 'relay.zip') -Force -ErrorAction SilentlyContinue\n")
 
 
-def launch_swap(new, app_dir, pid, work, version=''):
-    """Leave the swap script running, elevated if the app folder needs it.
-    Returns (ok, said)."""
+def _spawn(args):
+    """Start PowerShell with these arguments, left running behind us.
+    Returns the Popen."""
+    for flags in (SWAP_FLAGS | CREATE_BREAKAWAY_FROM_JOB, SWAP_FLAGS):
+        try:
+            return subprocess.Popen(['powershell'] + args, creationflags=flags,
+                                    close_fds=True)
+        except OSError:
+            # A job that does not allow breaking away refuses the first.
+            if flags == SWAP_FLAGS:
+                raise
+    raise OSError('PowerShell did not start')
+
+
+def _started(marker, proc=None, wait=20.0):
+    """Whether the swap wrote its first line within `wait` seconds. A
+    PowerShell that has already ended without it is not waited for."""
+    import time
+    until = time.monotonic() + wait
+    while time.monotonic() < until:
+        if os.path.exists(marker):
+            return True
+        if proc is not None and proc.poll() is not None:
+            time.sleep(0.3)
+            return os.path.exists(marker)
+        time.sleep(0.2)
+    return os.path.exists(marker)
+
+
+def launch_swap(new, app_dir, pid, work, version='', wait=20.0):
+    """Leave the swap script running, elevated if the app folder needs it,
+    and see that it really is running before saying so. Returns (ok, said):
+    only when ok may this copy quit for it."""
     script = os.path.join(work, 'swap.ps1')
+    marker = os.path.join(work, STARTED_NAME)
+    for stale in (marker, os.path.join(work, RESULT_NAME),
+                  os.path.join(work, PENDING_NAME)):
+        try:
+            os.remove(stale)
+        except OSError:
+            pass
     with open(script, 'w', encoding='utf-8-sig') as f:
         f.write(swap_script(new, app_dir, pid, os.path.join(work, 'swap.log'),
                             version))
     args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
             '-File', script]
+    proc = None
     try:
         if writable(app_dir):
-            subprocess.Popen(['powershell'] + args, creationflags=DETACHED | CREATE_NO_WINDOW,
-                             close_fds=True)
+            proc = _spawn(args)
         else:
             quoted = ','.join("'" + a.replace("'", "''") + "'" for a in args)
             done = subprocess.run(
@@ -335,4 +426,9 @@ def launch_swap(new, app_dir, pid, work, version=''):
                                'in needs them to be updated.')
     except (OSError, subprocess.SubprocessError) as e:
         return False, f'could not start the update: {e}'
+    if not _started(marker, proc, wait):
+        return False, ('Windows did not run the update script, so Relay stayed '
+                       'open on this version. Download the new version from the '
+                       'releases page.')
+    mark_pending(work, version)
     return True, ''

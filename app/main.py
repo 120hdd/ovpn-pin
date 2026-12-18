@@ -1713,7 +1713,8 @@ class Api:
         start was not an update. A failure is said in the title bar, since
         the copy that opened is the old one and nothing else would tell."""
         import updates
-        got = updates.read_result(os.path.join(paths.DATA_DIR, 'update'))
+        got = updates.read_result(os.path.join(paths.DATA_DIR, 'update'),
+                                  app_version())
         return {'ok': True, 'result': got}
 
     def openReleases(self, url=None):
