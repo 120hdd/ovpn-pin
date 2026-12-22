@@ -598,6 +598,12 @@ except Exception:
 # because it happens before there is any CSS.
 os.environ.setdefault('WEBVIEW2_DEFAULT_BACKGROUND_COLOR', '00111113')
 
+# Before pywebview loads .NET: a zip unpacked by Explorer marks every file
+# as downloaded, and .NET refuses Python.Runtime.dll so marked (webmark.py).
+if paths.FROZEN:
+    import webmark                                           # noqa: E402
+    webmark.strip(paths.APP_DIR)
+
 import dropped                                               # noqa: E402
 import oneinstance                                           # noqa: E402
 import engine                                                # noqa: E402
@@ -617,6 +623,7 @@ import countries                                             # noqa: E402
 import uishot                                                # noqa: E402
 import vdesk                                                 # noqa: E402
 import surfshark                                             # noqa: E402
+import quickpin                                              # noqa: E402
 import upstream                                              # noqa: E402
 if paths.DEMO:
     import demo                                              # noqa: E402
@@ -1012,6 +1019,8 @@ class Api:
                 'quickAt': int(self._settings.get(self._quick_key()) or 0),
                 'nordPerCity': nordvpn.clean_per_city(
                     self._settings.get('nordPerCity', nordvpn.PER_CITY)),
+                'ssPerHost': quickpin.clean_per_host(
+                    self._settings.get('ssPerHost', quickpin.PER_HOST)),
                 'connected': bool(self._engine.running()),
                 'keepOnClose': bool(self._settings.get('keepOnClose')),
                 'window': self._window_options(),
@@ -2584,6 +2593,7 @@ class Api:
         out['ok'] = True
         out['pinFolder'] = windscribe.CONFIG_DIR
         out['limit'] = windscribe.limit_said(plan) or ''
+        out['pin'] = self._quick_pin(accounts.WINDSCRIBE)
         return out
 
     def surfsharkServers(self):
@@ -2607,7 +2617,53 @@ class Api:
             return {'ok': False,
                     'error': f'Could not write into {surfshark.CONFIG_DIR}: {e}'}
         out['ok'] = True
+        out['pin'] = self._quick_pin(accounts.SURFSHARK)
         return out
+
+    def _quick_pin(self, provider):
+        """Pin what was just fetched, here and now (quickpin.py): seconds,
+        where the PowerShell run took a minute. Surfshark gets as many
+        addresses a server as Settings says; a Windscribe name has one.
+
+        Never fatal to the fetch it follows. When the lookups cannot get out
+        the answer says so, and Pin servers - the script, with its own way of
+        finding a route - is still there.
+        """
+        if provider == accounts.WINDSCRIBE:
+            folder, per, mine = windscribe.CONFIG_DIR, 1, windscribe.is_windscribe
+        else:
+            folder, mine = pin.source_dir(), (lambda f: '.prod.' in f)
+            per = quickpin.clean_per_host(
+                self._settings.get('ssPerHost', quickpin.PER_HOST))
+        _, into = self._pin_folders()
+        try:
+            out = quickpin.pin_folder(folder, into, per_host=per, keep=mine)
+        except quickpin.NoAnswer as e:
+            _log_line('setup.log', f'{provider}: quick pin: {e}')
+            return {'ok': False, 'error': str(e)}
+        except Exception as e:
+            _log_line('setup.log', f'{provider}: quick pin failed: {e!r}')
+            return {'ok': False, 'error': f'Pinning failed: {e}'}
+        try:
+            self._apply_sources()
+            self._sync_providers()
+        except Exception as e:
+            _log_line('setup.log', f'refreshing the server list after a '
+                                   f'quick pin failed: {e}')
+        if out['written'] or out['kept']:
+            self.setupDone(provider)
+        out['ok'] = True
+        out['perHost'] = per
+        return out
+
+    def setSsPerHost(self, n=None):
+        """How many addresses each Surfshark server is pinned to. Read by
+        the next Get servers; more is added then, and nothing is taken
+        away."""
+        n = quickpin.clean_per_host(n)
+        self._settings['ssPerHost'] = n
+        save_settings(self._settings)
+        return {'ok': True, 'ssPerHost': n}
 
     # -- NordVPN -----------------------------------------------------------
     #
@@ -3339,18 +3395,40 @@ class Api:
             return None
         route = self._settings.get('pinRoute', 'system')
         if route == 'proxy':
-            return ('127.0.0.1', pin.clean_port(self._settings.get('pinPort')))
-        if route != 'system':
+            found = ('127.0.0.1', pin.clean_port(self._settings.get('pinPort')))
+        elif route != 'system':
             return None
-        found = pin.system_proxy()
-        if (found and found[1] == self._engine.port
-                and found[0] in ('127.0.0.1', 'localhost', '::1')):
-            saved = self._sysproxy.stashed() or {}
-            legacy = saved.get('legacy') or {}
-            server = (legacy.get('ProxyServer')
-                      if legacy.get('ProxyEnable') else None)
-            found = pin.parse_proxy_server(server) if server else None
-        return found
+        else:
+            found = pin.system_proxy()
+            if self._own_proxy(found):
+                saved = self._sysproxy.stashed() or {}
+                legacy = saved.get('legacy') or {}
+                server = (legacy.get('ProxyServer')
+                          if legacy.get('ProxyEnable') else None)
+                found = pin.parse_proxy_server(server) if server else None
+        # Relay's own port is a fine way out for lookups and sign-ins while it
+        # is up, so Settings is allowed to name it. Not for the connection:
+        # dialling the exit through the proxy that connecting is meant to
+        # bring up is a loop, and it failed every Connect with "nothing is
+        # listening on 127.0.0.1:8877" (2026-12-21). The exit is dialled
+        # directly instead.
+        return None if self._own_proxy(found) else found
+
+    def _own_proxy(self, found):
+        """Whether (host, port) is one of this app's own listeners: the main
+        port, or one a second exit is set to, whether it is running or not."""
+        if not found or found[0] not in ('127.0.0.1', 'localhost', '::1'):
+            return False
+        try:
+            port = int(found[1])
+        except (TypeError, ValueError):
+            return False
+        own = {int(self._engine.port)}
+        try:
+            own |= {int(s['port']) for s in self._multi.slots()}
+        except Exception:
+            pass
+        return port in own
 
     def _pin_choices(self):
         """The four choices, and what they are when nobody has made them.
@@ -3716,6 +3794,11 @@ class Api:
                 # waits, so a minute of it does not read as an attack.
                 # And the handshake-only kind, because nothing is signed in to.
                 kw = {'width': 24, 'timeout': 3.5, 'check': 'tls'} if quick else {}
+                if relayed and not quick:
+                    # And whether each carries an upload from there: from
+                    # the server, some exits answer at 186 ms and move
+                    # nothing (engine._carry_pass).
+                    kw['carry'] = True
                 if relayed:
                     # From the server: every exit is dialled through the
                     # relay port that leaves there, so the time, the
@@ -4794,6 +4877,8 @@ class Api:
         try:
             return self._relay_by_chain(client, chained, progress, only)
         except RuntimeError as e:
+            if str(e) == 'relay-throttled' and only and len(chained) == 1:
+                return self._relay_near(client, chained[0], progress)
             if not (by_via and str(e).startswith('relay-exit')):
                 raise
             try:
@@ -4803,7 +4888,49 @@ class Api:
             except Exception:
                 raise e from None
 
-    def _relay_by_chain(self, client, chained, progress, only=None):
+    def _relay_near(self, client, picked, progress):
+        """The server picked by hand answers the relay and carries nothing
+        from there: connect through one that carries, in the same city
+        first, then the same country - the same provider either way, since
+        that is the account that was picked - and say so once connected
+        (onExitSwitched). Nothing that carries: say that, and stay off."""
+        def chained(**where):
+            return [s for s in self._engine.candidates(
+                        picked.country, provider=picked.provider, **where)
+                    if s.file != picked.file and self.chain_holds(s)]
+        where = getattr(picked, 'city', None)
+        city = chained(city=where) if where else []
+        country = [s for s in chained() if s not in city]
+        ip, host = engine.px.read_config(picked.path)
+        was = f'{(host or "").split(".")[0] or "That server"} ({ip})'
+        for pool, near in ((city, 'in the same city'),
+                           (country, 'in the same country')):
+            if not pool:
+                continue
+            try:
+                got = self._relay_by_chain(client, pool, progress,
+                                           carries=True)
+            except RuntimeError as e:
+                if str(e) == 'no-servers' or str(e).startswith(
+                        ('relay-exit', 'relay-throttled')):
+                    continue
+                raise
+            now = (self._engine.exit_info or {}).get('exitFile')
+            to = next((s for s in pool if s.file == now), None)
+            to_ip, to_host = (engine.px.read_config(to.path) if to
+                              else ('', ''))
+            self._switch_note = {
+                'from': was, 'why': 'throttled', 'near': near,
+                'to': (f'{(to_host or "").split(".")[0]} ({to_ip})'
+                       if to else '')}
+            return got
+        raise RuntimeError(
+            'relay-exit: that server answers your server but carries almost '
+            'nothing from there, and no other one nearby carried an upload '
+            'either. Pick another place, or turn the relay off for it')
+
+    def _relay_by_chain(self, client, chained, progress, only=None,
+                        carries=False):
         """The server's exit chain set to the best of `chained` that it
         reaches and carries through; the worker on the relay client's port
         that leaves by that chain."""
@@ -4832,14 +4959,15 @@ class Api:
                 client, alive, 1 if only else RELAY_UPLOAD_TRIES,
                 lambda s: progress({
                     'phase': 'starting', 'country': s.country,
-                    'city': f'testing upload via {s.file.split("_")[0]}'}))
+                    'city': f'testing upload via {s.file.split("_")[0]}'}),
+                carries=carries or bool(only))
         except (RuntimeError, OSError) as e:
             # OSError too: a connection the line cut is a URLError, and let
             # through as it was, it reached the page as "Could not connect:
             # <urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] ...>".
             if str(e) in ('no-servers',) or str(e).startswith(
                     ('no-windscribe', 'no-nordvpn', 'no-firefox',
-                     'firefox-pass', 'relay-exit')):
+                     'firefox-pass', 'relay-exit', 'relay-throttled')):
                 raise
             raise RuntimeError(f'relay-api: {_relay_said(e)}') from e
         return self._engine.connect_tunnel(
@@ -4913,16 +5041,24 @@ class Api:
         self._engine.note_reach(notes)
         return alive[:want]
 
-    def _best_exit(self, client, ordered, tries, testing=None):
+    def _best_exit(self, client, ordered, tries, testing=None, carries=False):
         """The server's exit-chain on whichever of `ordered` carries an
         upload best, tried in order: (server, ip, user, password, rate).
 
         An exit that carries no upload in time is asked for a plain request
         as well: one that answers that is throttled, and still a connection
         - kept if nothing better turns up; one that does not carry anything
-        at all is no connection, and is never kept. With tries == 1 (one
-        server picked by hand) only the plain request is asked."""
+        at all is no connection, and is never kept.
+
+        carries (always, for one server picked by hand) keeps only an exit
+        that carries the upload. One that answers the plain request and
+        carries nothing is written down as throttled - and when that is all
+        there was, 'relay-throttled' is raised for the caller to look nearby.
+        Before 2026-12-22 a hand pick was asked only the plain request, and
+        a throttled exit (de-ber 86.38.98.56: 0 bytes of 10 MB) read as
+        Connected."""
         best, last, dead = None, None, {}
+        throttled = 0
         for server in ordered[:tries]:
             ip, host = engine.px.read_config(server.path)
             # The chosen exit's own provider's credential: a Windscribe exit
@@ -4938,7 +5074,7 @@ class Api:
             last = server.file
             if testing:
                 testing(server)
-            rate = 0 if tries == 1 else client.upload_rate('multi')
+            rate = client.upload_rate('multi')
             if not rate:
                 try:
                     client.probe('multi', timeout=RELAY_PROBE_WAIT)
@@ -4948,11 +5084,21 @@ class Api:
                         'why': ('nothing came back through it: '
                                 f'{_short(e)}')[:60]}
                     continue
+                if carries:
+                    throttled += 1
+                    dead[server.file] = {
+                        'ok': False, 'ms': None, 'at': int(time.time()),
+                        'throttled': True, 'up': 0,
+                        'why': 'throttled at your server: answers, carried '
+                               '0 KB/s up'}
+                    continue
             if best is None or rate > best[4]:
                 best = (server, ip, user, password, rate, port, host)
             if tries == 1 or rate >= 64 << 10:
                 break
         self._engine.note_reach(dead)
+        if best is None and throttled:
+            raise RuntimeError('relay-throttled')
         if best is None:
             if dead:
                 raise RuntimeError(

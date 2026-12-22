@@ -849,6 +849,72 @@ def one_per_exit(names):
     return kept
 
 
+def carry_rate(exit_, timeout=6, size=128 << 10, host='speed.cloudflare.com'):
+    """How fast this exit carries an upload, in bytes a second; 0 when the
+    whole of it is not through within timeout.
+
+    The question a handshake cannot answer. From the relay server in Iran
+    some exits complete TLS and answer small requests at a normal round trip
+    and then carry nothing bulk at all - 149.88.19.84 topped the Frankfurt
+    list at 186 ms and moved 0 bytes of a 10 MB download (2026-12-22) - so
+    the time on a row said nothing about whether connecting would work.
+
+    Timed to Cloudflare's answer, which only comes once every byte has
+    arrived, so buffers on the way cannot flatter a slow exit. Raises what
+    the exit itself says (407, a refusal) the way fetch does.
+    """
+    started = time.monotonic()
+    outer = exit_.connect()
+    try:
+        outer.settimeout(timeout)
+        outer.sendall((
+            f'CONNECT {host}:443 HTTP/1.1\r\n'
+            f'Host: {host}:443\r\n'
+            + proxy_auth(exit_) + '\r\n').encode())
+        head = b''
+        while b'\r\n\r\n' not in head:
+            chunk = outer.recv(4096)
+            if not chunk:
+                raise OSError('the exit closed the connection on CONNECT')
+            head += chunk
+            if len(head) > 32768:
+                raise OSError('the exit answered CONNECT with nothing usable')
+        line = head.split(b'\r\n', 1)[0].decode('latin-1', 'replace')
+        code = line.split(' ')[1] if ' ' in line else '?'
+        if code == '407':
+            raise OSError('no proxy for this account')
+        if not code.startswith('2'):
+            raise OSError(f'CONNECT refused: {line.strip()}')
+        left = timeout - (time.monotonic() - started)
+        if left <= 0:
+            return 0
+        try:
+            inner = InnerTLS(outer, host, left)
+            sent = time.monotonic()
+            inner.sendall((
+                f'POST /__up HTTP/1.1\r\n'
+                f'Host: {host}\r\n'
+                f'User-Agent: {UA_BROWSER}\r\n'
+                f'Content-Type: application/octet-stream\r\n'
+                f'Content-Length: {size}\r\n'
+                f'Connection: close\r\n\r\n').encode())
+            block = os.urandom(16384)
+            for at in range(0, size, len(block)):
+                inner.sendall(block[:size - at])
+            answer = inner.recv(4096)
+        except (socket.timeout, TimeoutError):
+            return 0
+        took = time.monotonic() - sent
+        if not answer.startswith(b'HTTP/') or took >= timeout:
+            return 0
+        return size / max(took, 1e-3)
+    finally:
+        try:
+            outer.close()
+        except OSError:
+            pass
+
+
 def can_connect(exit_, timeout):
     """Whether the exit runs a proxy that takes these credentials, and how
     long it took to say so. Stops at the `200` - nothing is fetched, so this

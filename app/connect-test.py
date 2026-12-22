@@ -217,7 +217,36 @@ def test_a_relay_connection_is_not_watched():
     assert asked['verify'] == 0, asked
 
 
+def test_relays_own_port_is_never_the_way_to_connect():
+    # Settings may name Relay's own port for lookups and sign-ins. Connecting
+    # through it is a loop: every Connect said "nothing is listening on
+    # 127.0.0.1:8877" (2026-12-21).
+    api = main.Api()
+    api._engine.port = 8877
+    api._multi.slots = lambda: [{'port': 10808, 'file': 'jp-tok.ovpn'}]
+    api._settings = {'pinRoute': 'proxy', 'proxyUse': 'all', 'pinPort': 8877}
+    assert api._upstream_via() is None, 'the main port'
+    api._settings['pinPort'] = 10808
+    assert api._upstream_via() is None, "a second exit's port, up or not"
+    api._settings['pinPort'] = 10809
+    assert api._upstream_via() == ('127.0.0.1', 10809), 'a proxy of their own'
+    api._settings['proxyUse'] = 'lookups'
+    assert api._upstream_via() is None, 'lookups only'
+    # System pointed at us, with nothing of theirs stashed: direct, not a loop.
+    api._settings = {'pinRoute': 'system', 'proxyUse': 'all'}
+    was, main.pin.system_proxy = main.pin.system_proxy, lambda: ('127.0.0.1', 10808)
+    stash = api._sysproxy.stashed
+    api._sysproxy.stashed = lambda: None
+    try:
+        assert api._upstream_via() is None, 'System set to a second exit'
+    finally:
+        main.pin.system_proxy = was
+        api._sysproxy.stashed = stash
+
+
 if __name__ == '__main__':
+    test_relays_own_port_is_never_the_way_to_connect()
+    print('ok test_relays_own_port_is_never_the_way_to_connect')
     for t in (test_the_stall_rule_needs_all_three,
               test_a_healthy_exit_is_left_alone,
               test_an_exit_that_answers_the_check_is_kept,

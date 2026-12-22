@@ -634,6 +634,10 @@ def main():
         '--hidden-import', 'updates',
         '--hidden-import', 'phoneexport',
         '--hidden-import', 'multi',
+        '--hidden-import', 'quickpin',
+        # Takes Explorer's download mark off the bundle before .NET loads
+        # Python.Runtime.dll, which it refuses when marked (issue #22).
+        '--hidden-import', 'webmark',
         # Named like the rest of them. main.py imports it, but every
         # local module here is declared rather than discovered, and one
         # that is not is a build that runs and a window that cannot

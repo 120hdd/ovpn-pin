@@ -1253,6 +1253,11 @@ window.onDropped = () => {
    changed by itself, or why it did not when it could not. */
 window.onExitSwitched = (s) => {
   const was = (s && s.from) ? s.from : 'The server you were on';
+  // The one picked by hand, swapped on the way in (Api._through_relay).
+  if (s && s.why === 'throttled') {
+    setHint(`${was} answers your server but carries almost nothing from there, so Relay connected you through ${s.to || 'another server'} ${s.near || 'nearby'} instead.`);
+    return;
+  }
   setHint(`${was} stopped answering, so Relay moved you to another server in the same country.`);
 };
 
@@ -3590,9 +3595,11 @@ function paintPrefs(info) {
   if (info.reachPerProvider) state.reachPer = info.reachPerProvider;
   paintReachPer();
   if (info.nordPerCity !== undefined) state.nordPer = info.nordPerCity;
+  if (info.ssPerHost !== undefined) state.ssPer = info.ssPerHost;
   if (info.quickAt) state.quickAt = info.quickAt;
   paintQuick();
   paintNordPer();
+  paintSsPer();
   paintAbout(info);
   paintSafety(info);
   paintPrivacy(info.privacy);
@@ -6744,19 +6751,93 @@ async function acctRemove(id, label, btn) {
 /* One line each, where there were two paragraphs. What to do next is not
    said in words any more - the card says it, on the button, as the only
    thing there is to press. */
+/* What a fetch's quick pin did (app/quickpin.py), after what the fetch did.
+   A pin that could not get out is said, with the way round it: Pin servers
+   is the PowerShell resolver, which finds its own route. */
+function quickPinSaid(fetched, pin) {
+  if (!pin) return [fetched, 'good'];
+  if (!pin.ok) {
+    return [`${fetched} Pinning them here failed: ${pin.error} Pin servers can still do it.`, 'bad'];
+  }
+  const got = pin.written
+    ? `${pin.written} new address${pin.written === 1 ? '' : 'es'} pinned`
+    : `every address was already pinned (${pin.kept})`;
+  const miss = pin.unresolved && pin.unresolved.length
+    ? `; ${pin.unresolved.length} would not resolve` : '';
+  return [`${fetched} ${got}${miss}.`, 'good'];
+}
+
 async function fetchSurfshark(btn) {
   busy(btn, true);
   acctBusy(true);
-  said($('provSaid'), 'Asking Surfshark…', 'work');
+  said($('provSaid'), 'Asking Surfshark, then pinning…', 'work');
   const r = await window.pywebview.api.surfsharkServers();
   acctBusy(false);
   busy(btn, false);
   if (!r.ok) { said($('provSaid'), r.error, 'bad'); return; }
-  said($('provSaid'), r.added
+  const [text, tone] = quickPinSaid(r.added
     ? `${r.added} new, ${r.total} in all.`
-    : `Nothing new — all ${r.kept} were already here.`, 'good');
+    : `All ${r.total} servers were already here.`, r.pin);
+  said($('provSaid'), text, tone);
   await refreshPrefs();
 }
+
+/* How many addresses each Surfshark server is pinned to. One DoH answer
+   gives two; more come from asking Google on behalf of other countries.
+   Saved on change and read by the next Get servers, which adds and never
+   takes away. */
+const SS_PER_MAX = 10;
+
+function paintSsPer() {
+  const num = $('ssPerNum');
+  if (!num) return;
+  const now = state.ssPer || 2;
+  if (document.activeElement !== num) num.value = String(now);
+  $('ssPerUp').disabled = now >= SS_PER_MAX;
+  $('ssPerDown').disabled = now <= 1;
+  $('ssPerSay').textContent = now === 1 ? 'one address per server'
+    : now <= 2 ? `${now} per server, from one lookup`
+      : `${now} per server, asked from several countries`;
+}
+
+async function saveSsPer(want) {
+  if (want === state.ssPer) { paintSsPer(); return; }
+  let r = null;
+  try {
+    r = await window.pywebview.api.setSsPerHost(want);
+  } catch (err) {
+    r = null;
+  }
+  if (!r || !r.ok) {
+    paintSsPer();
+    said($('provSaid'), 'That could not be saved.', 'bad');
+    return;
+  }
+  state.ssPer = r.ssPerHost;
+  paintSsPer();
+  const got = $('useSurfsharkGet');
+  const have = got && got.dataset.step === 'update';
+  said($('provSaid'), `Saved: ${state.ssPer} per server.`
+    + (have ? ' Press Update servers to pin the extra ones.' : ''), 'good');
+}
+
+function stepSsPer(by) {
+  const now = parseInt($('ssPerNum').value, 10);
+  const from = Number.isFinite(now) ? now : (state.ssPer || 2);
+  const next = Math.min(SS_PER_MAX, Math.max(1, from + by));
+  $('ssPerNum').value = String(next);
+  saveSsPer(next);
+}
+
+$('ssPerNum').addEventListener('change', () => {
+  const n = parseInt($('ssPerNum').value, 10);
+  saveSsPer(Number.isFinite(n) && n > 0 ? Math.min(SS_PER_MAX, n) : (state.ssPer || 2));
+});
+$('ssPerNum').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('ssPerNum').blur(); }
+});
+$('ssPerUp').addEventListener('click', () => stepSsPer(1));
+$('ssPerDown').addEventListener('click', () => stepSsPer(-1));
 
 /* How many of each city's NordVPN servers Get servers keeps. Nord lists about
    five thousand; the app used to keep three a city because timing signed in
@@ -6866,15 +6947,16 @@ async function fetchFirefox(btn) {
 async function fetchWindscribe(btn) {
   busy(btn, true);
   acctBusy(true);
-  said($('provSaid'), 'Asking Windscribe…', 'work');
+  said($('provSaid'), 'Asking Windscribe, then pinning…', 'work');
   const r = await window.pywebview.api.windscribeServers();
   acctBusy(false);
   busy(btn, false);
   if (!r.ok) { said($('provSaid'), r.error, 'bad'); return; }
-  said($('provSaid'), `${r.written} fetched`
+  const [text, tone] = quickPinSaid(`${r.written} fetched`
     + (r.tier === 'free' ? ' — the free servers, for a free account' : '')
     + (r.pruned ? `; ${r.pruned} that this account cannot use were taken away` : '')
-    + '.', 'good');
+    + '.', r.pin);
+  said($('provSaid'), text, tone);
   // The card is what says what happens next, and it can only say it once it
   // has been told there are three hundred configs waiting to be pinned.
   await refreshPrefs();
@@ -7282,8 +7364,10 @@ function paintUse(info) {
         // written already pinned: the row stays, with nothing left for it.
         : (key === 'nordvpn' || key === 'firefox') ? (has.servers ? `all ${has.servers} came pinned`
           : 'they arrive pinned with Get servers')
-        : has.waiting ? `${has.waiting} waiting to be pinned`
-          : has.servers ? `${has.servers} pinned, none waiting` : 'nothing to pin yet';
+        // Get servers pins Surfshark's and Windscribe's too now; this row
+        // is the PowerShell resolver, for when that could not get out.
+        : has.servers ? `${has.servers} pinned · this runs the full resolver`
+          : has.waiting ? `${has.waiting} waiting to be pinned` : 'nothing to pin yet';
     }
   }
   paintAcctHero();
@@ -7801,6 +7885,8 @@ window.onReach = (p) => {
   const stage = p.again ? `Asking ${n(p.again)} that did not answer once more…`
     : p.phase === 'pinging' ? `Pinging ${n(p.done)} of ${n(p.total)}…`
     : p.phase === 'checking' ? `Checking ${n(p.done)} of ${n(p.total)}…`
+    // Relay mode: does each exit that took the account carry anything up?
+    : p.phase === 'carrying' ? `Testing upload ${n(p.done)} of ${n(p.total)}…`
     : p.login ? `Signing in ${n(p.done)} of ${n(p.total)}…`
     : `Handshake ${n(p.done)} of ${n(p.total)}…`;
   said($('reachSaid'), stage);
@@ -7941,6 +8027,12 @@ function failReason(why) {
   if (/timeout|timed out|deadline/i.test(w)) {
     return 'It did not answer in time. It may be down, or blocked on this line.';
   }
+  // An exit that answers and carries nothing (engine._carry_pass): the time
+  // it showed was real, the connection through it would not be.
+  if (/^throttled at your server/i.test(w)) {
+    return 'Your server reaches it, but almost nothing gets through it from there - throttled. Pick another.';
+  }
+  if (/^throttled/i.test(w)) return 'It answers, but almost nothing gets through it - throttled.';
   if (/refused/i.test(w)) return 'It refused the connection.';
   if (/407|auth/i.test(w)) return 'It turned the account away.';
   return w.charAt(0).toUpperCase() + w.slice(1);

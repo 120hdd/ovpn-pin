@@ -793,6 +793,26 @@
               </div>
               <p class="prov__cap">SERVERS</p>
               <div class="prov__group">
+                <!-- How many addresses each server is pinned to. One answer
+                     gives two; asking Google on behalf of other countries
+                     gives others (app/quickpin.py). Read by Get servers. -->
+                <div class="srow">
+                  <svg class="ico srow__ico" aria-hidden="true"><use href="#i-pin"/></svg>
+                  <span class="srow__copy"><b id="ssPerName">Addresses per server</b><small id="ssPerSay">how many Get servers pins</small></span>
+                  <span class="stepper">
+                    <input class="field__in mono" id="ssPerNum" type="number"
+                           min="1" max="10" step="1" inputmode="numeric"
+                           aria-labelledby="ssPerName">
+                    <span class="stepper__keys">
+                      <button class="stepper__key" id="ssPerUp" type="button" aria-label="One more">
+                        <svg class="ico" aria-hidden="true"><use href="#i-chev-down"/></svg>
+                      </button>
+                      <button class="stepper__key" id="ssPerDown" type="button" aria-label="One fewer">
+                        <svg class="ico" aria-hidden="true"><use href="#i-chev-down"/></svg>
+                      </button>
+                    </span>
+                  </span>
+                </div>
                 <button class="prov__act" type="button" data-step="fetch" id="useSurfsharkGet">
                   <svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>
                   <span class="prov__actcopy"><b>Get servers</b><small id="useSurfsharkGetSay"></small></span>

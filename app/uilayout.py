@@ -659,6 +659,23 @@ def _accounts_nordvpn(p):
     })()""", 0.8)
 
 
+def _accounts_surfshark(p):
+    """Surfshark's own page with an account on it: Addresses per server, the
+    stepper Get servers reads (app/quickpin.py), above Get and Pin. A stubbed
+    row, painted by the page's own acctPaint, as Nord's."""
+    p.click('#settings', 1.0)
+    p.click('.menu__row[data-goto="accounts"]', 0.6)
+    p.do("""(() => {
+      acct.rows = [
+        {id: 's1', provider: 'surfshark', providerName: 'Surfshark',
+         label: 'Surfshark', username: 'demo-alpha',
+         active: true, hasPassword: true, signedIn: true, health: null},
+      ];
+      acctPaint();
+      showScreen('surfshark');
+    })()""", 0.8)
+
+
 def _accounts_firefox(p):
     """Firefox VPN's own page with an account on it. Its servers arrive pinned
     like NordVPN's, and there is no per-city choice: Mozilla lists one a
@@ -831,6 +848,7 @@ SCENES = [
     ('testing-done', _testing_done, _shut_testing),
     ('testing-tip', _testing_tip, _shut_testing),
     ('accounts-nordvpn', _accounts_nordvpn, _shut_accounts_plan),
+    ('accounts-surfshark', _accounts_surfshark, _shut_accounts_plan),
     ('add-picker', _add_picker, _shut_accounts_plan),
     ('add-nordvpn', _add_nordvpn, _shut_add_nordvpn),
     ('accounts-firefox', _accounts_firefox, _shut_accounts_plan),

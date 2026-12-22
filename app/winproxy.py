@@ -51,6 +51,7 @@ import ctypes
 import ctypes.wintypes as wintypes
 import json
 import os
+import time
 import winreg
 
 # The legacy mirror. WinINET does not keep these in step with what it is
@@ -122,7 +123,9 @@ class _OptionList(ctypes.Structure):
 
 
 def _dll():
-    d = ctypes.WinDLL('wininet.dll')
+    # use_last_error, so the code in an error is this call's: a bare
+    # GetLastError reads whatever the last Win32 call on the thread left.
+    d = ctypes.WinDLL('wininet.dll', use_last_error=True)
     d.InternetSetOptionW.argtypes = [wintypes.LPVOID, wintypes.DWORD,
                                      wintypes.LPVOID, wintypes.DWORD]
     d.InternetSetOptionW.restype = wintypes.BOOL
@@ -146,18 +149,30 @@ def _list_for(opts, count):
     return lst
 
 
+# How often a read that WinINET refuses is asked again, and how long apart.
+# It refuses now and then for a moment - error 87 a dozen times in a few
+# seconds on 2026-12-21, then fine - and each refusal used to end a Connect.
+READ_TRIES = 4
+READ_PAUSE = 0.15
+
+
 def read_current():
     """What WinINET is actually going by, as a plain dict."""
     opts = (_Option * len(OPTIONS))()
     for i, o in enumerate(OPTIONS):
         opts[i].dwOption = o
     lst = _list_for(opts, len(OPTIONS))
-    size = wintypes.DWORD(ctypes.sizeof(lst))
-    if not _dll().InternetQueryOptionW(
-            None, INTERNET_OPTION_PER_CONNECTION_OPTION,
-            ctypes.byref(lst), ctypes.byref(size)):
-        raise OSError(f'could not read the proxy settings: '
-                      f'{ctypes.GetLastError()}')
+    for attempt in range(READ_TRIES):
+        size = wintypes.DWORD(ctypes.sizeof(lst))
+        if _dll().InternetQueryOptionW(
+                None, INTERNET_OPTION_PER_CONNECTION_OPTION,
+                ctypes.byref(lst), ctypes.byref(size)):
+            break
+        code = ctypes.get_last_error()
+        if attempt + 1 < READ_TRIES:
+            time.sleep(READ_PAUSE)
+    else:
+        raise OSError(f'could not read the proxy settings: {code}')
     out = {}
     for i, o in enumerate(OPTIONS):
         out[NAMES[o]] = (opts[i].Value.pszValue if o in STRINGS
@@ -217,7 +232,7 @@ def apply(settings):
     if not d.InternetSetOptionW(None, INTERNET_OPTION_PER_CONNECTION_OPTION,
                                 ctypes.byref(lst), ctypes.sizeof(lst)):
         raise OSError(f'could not change the proxy settings: '
-                      f'{ctypes.GetLastError()}')
+                      f'{ctypes.get_last_error()}')
 
     # These two only tell everything already running to look again. Safe now,
     # unlike in the registry version: what WinINET holds is already what we
@@ -302,6 +317,20 @@ class SystemProxy:
         """Whether the machine is pointed at our own port right now - which
         is how "we are connected" is told from "the user has a proxy of their
         own switched on"."""
-        now = read_current()
+        try:
+            now = read_current()
+        except OSError:
+            # WinINET would not say. The registry mirror is written with it
+            # on every engage, so it answers the same question; and failing
+            # that, a stash means this app changed the machine and still
+            # owes it a restore. Not knowing used to fail the whole Connect
+            # from inside its first disconnect.
+            try:
+                legacy = read_legacy()
+            except OSError:
+                return self.stashed() is not None
+            return (bool(legacy.get('ProxyEnable'))
+                    and str(legacy.get('ProxyServer') or '').endswith(
+                        f':{port}'))
         return (bool(now.get('flags', 0) & PROXY_TYPE_PROXY)
                 and str(now.get('server') or '').endswith(f':{port}'))

@@ -646,6 +646,16 @@ SECOND_LOOK_BUDGET = 25.0
 # How long a handshake that answered is believed, for deciding whether a bolt
 # must look again before it signs in.
 ALIVE_FOR = 6 * 3600
+
+# Whether an exit carries, not only answers: CARRY bytes up through it, CARRY_WAIT
+# seconds to get them there, and less than CARRY_MIN a second is throttled. Asked
+# in relay mode, where it decides: from the server in Iran some exits answer a
+# handshake at 186 ms and move nothing bulk at all, and those sat at the top of
+# the list in green (2026-12-22). Measured that day through the relay: carrying
+# exits 340-370 KB/s on this size, throttled ones 0.
+CARRY = 128 << 10
+CARRY_WAIT = 6
+CARRY_MIN = 32 << 10
 REACH_PER_PROVIDER_MAX = 24
 
 
@@ -1508,6 +1518,74 @@ class Engine:
                 timeout)
         return took, ip, host
 
+    def carry_exit(self, server, creds, timeout=CARRY_WAIT):
+        """Bytes a second this exit carries up (px.carry_rate), opened with
+        its own provider's account the way ask_exit opens it. A sign-in, so
+        it takes the same turn at the account as one."""
+        ip, host = px.read_config(server.path)
+        if not host:
+            raise OSError('not pinned')
+        path = self.auth_file_for(server)
+        if not self.signins.take(path, self.cancelled):
+            raise OSError('cancelled')
+        user, password = creds[path]
+        return px.carry_rate(
+            px.Exit(ip, paths.exit_port(host), host, user, password),
+            timeout, CARRY)
+
+    def _carry_pass(self, pool, found, creds, progress, held, width):
+        """Each exit that took the account, asked to carry an upload.
+        Throttled ones are written down as failed, with how much they did
+        carry, so the row says why in words."""
+        ready = [s for s in pool if (found.get(s.file) or {}).get('ok') is True]
+        if not ready:
+            return
+
+        def one(s):
+            if self.cancelled.is_set():
+                raise OSError('cancelled')
+            with held(s):
+                if self.cancelled.is_set():
+                    raise OSError('cancelled')
+                return self.carry_exit(s, creds)
+
+        done = 0
+        progress({'phase': 'carrying', 'done': 0, 'total': len(ready)})
+        ex = cf.ThreadPoolExecutor(max_workers=width)
+        try:
+            futures = {ex.submit(one, s): s for s in ready}
+            for fut in cf.as_completed(list(futures)):
+                done += 1
+                s = futures[fut]
+                rec = found.get(s.file) or {}
+                try:
+                    rate = fut.result()
+                    rec['up'] = int(rate // 1024)
+                    if rate < CARRY_MIN:
+                        rec['ok'] = False
+                        rec['throttled'] = True
+                        rec['why'] = (
+                            'throttled ' + ('at your server' if self.vantage
+                                            else 'on this line')
+                            + f': answers, carried {int(rate // 1024)} KB/s up')
+                except Exception as e:
+                    if self.cancelled.is_set():
+                        break
+                    rec['ok'] = False
+                    rec['why'] = self.said(e)
+                rec['at'] = int(time.time())
+                found[s.file] = rec
+                progress({'phase': 'carrying', 'done': done,
+                          'total': len(ready), 'file': s.file,
+                          'country': s.country, 'result': rec})
+                if self.cancelled.is_set():
+                    break
+        finally:
+            for f in futures:
+                f.cancel()
+            ex.shutdown(wait=False, cancel_futures=True)
+            self._save_reach(found)
+
     def tls_check(self, server, timeout=6):
         """Whether this exit answers a TLS handshake, and how long that took.
 
@@ -1590,7 +1668,7 @@ class Engine:
             return {}
 
     def test_reach(self, progress, width=24, timeout=5, only=None,
-                   per_provider=None, check='login'):
+                   per_provider=None, check='login', carry=False):
         """Ask every exit on offer whether it answers, and how fast.
 
         Two kinds of run, and the order they are meant to be used in:
@@ -1604,6 +1682,12 @@ class Engine:
                          ever asks an exit that has just answered a
                          handshake. A dead address is never signed in to, and
                          nothing is spent on it.
+
+        carry, with a login run, then asks each exit that took the account to
+        carry an upload (carry_exit). An exit that answers and carries nothing
+        is marked so - ok False, `why` starting "throttled" - which puts it at
+        the bottom of the list and out of the way of connecting. Asked for in
+        relay mode, where it is the difference that matters.
 
         This is the thing the app could never say. An exit that is filtered
         on this line looks exactly like one that is simply slow, and the only
@@ -1758,6 +1842,9 @@ class Engine:
                 f.cancel()
             ex.shutdown(wait=False, cancel_futures=True)
             self._save_reach(found)
+
+        if carry and login and not self.cancelled.is_set():
+            self._carry_pass(pool, found, creds, progress, held, width)
 
         ok = sum(1 for s in pool if found.get(s.file, {}).get('ok'))
         # Counted rather than left in the per-exit rows. "0 of 37 answered"

@@ -650,6 +650,56 @@ def test_the_bolt_only_signs_in_to_what_is_alive():
             engine.REACH_PATH = old
 
 
+def test_from_the_relay_an_exit_that_answers_must_also_carry():
+    section('carry: answers is not the same as carries')
+    names = [f'de-fra.prod.surfshark.com_tcp_1.2.3.{i}.ovpn' for i in range(3)]
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, name in enumerate(names):
+            with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
+                f.write(f'# pinned\n#   de-fra.prod.surfshark.com -> 1.2.3.{i}\n'
+                        f'client\nremote 1.2.3.{i} 443\n')
+        old = engine.REACH_PATH
+        engine.REACH_PATH = os.path.join(tmp, 'reach.json')
+        try:
+            e = engine.Engine(_NoProxy(), folder=tmp)
+            e.vantage = '46.29.34.53'
+            e.with_credentials = lambda pool: (pool, {})
+            e.tls_check = lambda s, timeout=6: (0.2, '1.2.3.1', 'h')
+            e.tcp_ping = lambda ip, port=443, timeout=4, bind=None: 0.18
+            # 0 carries, 1 answers and carries nothing (149.88.19.84 on
+            # 2026-12-22), 2 turns the account away.
+            def ask_exit(s, creds, timeout=6):
+                if s.file == names[2]:
+                    raise OSError('no proxy for this account')
+                return 0.3, '1.2.3.1', 'h'
+            carried = []
+
+            def carry_exit(s, creds, timeout=engine.CARRY_WAIT):
+                carried.append(s.file)
+                return 350 << 10 if s.file == names[0] else 0
+            e.ask_exit, e.carry_exit = ask_exit, carry_exit
+            phases = []
+            out = e.test_reach(lambda p: phases.append(p.get('phase')), carry=True)
+            rec = e.reach()
+            check('only the ones that took the account were asked to carry',
+                  sorted(carried) == sorted(names[:2]), str(carried))
+            check('the one that carries stays ok, with its rate',
+                  rec[names[0]].get('ok') is True and rec[names[0]].get('up') == 350,
+                  str(rec[names[0]]))
+            check('the one that carries nothing is failed as throttled, at your server',
+                  rec[names[1]].get('ok') is False and rec[names[1]].get('throttled')
+                  and rec[names[1]]['why'].startswith('throttled at your server'),
+                  str(rec[names[1]]))
+            check('the run counts only what carries', out['ok'] == 1, str(out))
+            check('and the page is told the stage', 'carrying' in phases, str(set(phases)))
+            # Without carry, nothing is asked to carry.
+            carried.clear()
+            e.test_reach(lambda p: None)
+            check('a plain login run asks nothing to carry', not carried, str(carried))
+        finally:
+            engine.REACH_PATH = old
+
+
 def main():
     print(__doc__.strip().splitlines()[0])
     test_alive()
@@ -667,6 +717,7 @@ def main():
     test_signin_budget()
     test_timing_signs_in_to_nothing()
     test_the_bolt_only_signs_in_to_what_is_alive()
+    test_from_the_relay_an_exit_that_answers_must_also_carry()
     print(f'\n{len(PASS)} passed, {len(FAIL)} failed')
     for name in FAIL:
         print(f'  failed: {name}')

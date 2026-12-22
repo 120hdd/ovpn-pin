@@ -709,6 +709,7 @@ def test_with_the_relay_on_tests_go_from_the_server():
     def test_reach(progress, only=None, **kw):
         seen['via'] = a._engine.via
         seen['only'] = set(only)
+        seen['carry'] = kw.get('carry')
         return {'tested': 1, 'total': 1, 'ok': 1, 'refused': 0,
                 'cancelled': False}
     a._engine.test_reach = test_reach
@@ -721,6 +722,8 @@ def test_with_the_relay_on_tests_go_from_the_server():
         time.sleep(0.02)
     assert seen['via'] == ('127.0.0.1', main.tunnel.PORTS['single']), seen
     assert seen['only'] == {'de-ss.ovpn', 'de-fx.ovpn'}, seen
+    # From the server, an exit that answers is asked to carry as well.
+    assert seen['carry'] is True, seen
     # Put back as it was before the run.
     assert a._engine.via is None, a._engine.via
     # And connected is no reason to refuse it then: the relay's own client
@@ -793,6 +796,73 @@ def test_an_exit_that_carries_nothing_is_not_kept():
     assert not up, up
     failed = [d for k, d in events if k == 'Failed']
     assert failed and failed[0]['kind'] == 'relay-exit', events
+
+
+def test_a_hand_pick_is_asked_to_carry_and_swapped_when_it_does_not():
+    """2026-12-22: de-ber 86.38.98.56 answered the plain request a hand
+    pick was asked, read as Connected, and carried 0 bytes of 10 MB. Now it
+    is asked for an upload; throttled, the next that carries in its city."""
+    scratch_reach()
+    a = api()
+    a.setRelayKey(key())
+    events, up = [], []
+    stubbed_connect(a, events)
+    main.engine.px.read_config = lambda path: ('1.2.3.4', 'de-ber.example')
+    a._engine.credentials_for = lambda s: ('u', 'p')
+    pick = server('pick.ovpn')
+    pick.city = 'ber'
+    near = [server('near1.ovpn'), server('near2.ovpn')]
+    asked = []
+
+    def candidates(country, provider=None, only=None, city=None):
+        asked.append((country, provider, only, city))
+        if only:
+            return [pick]
+        return [pick] + near
+    a._engine.candidates = candidates
+
+    def came_up(*x, **k):
+        up.append(k.get('file'))
+        a._engine.exit_info = {'exitFile': k.get('file')}
+        return {'country': 'de'}
+    a._engine.connect_tunnel = came_up
+
+    # The pick carries: kept, nothing said about a swap.
+    client = Carrying(upload={'pick.ovpn'})
+    a._relay_client = lambda: client
+    a.connect('file:pick.ovpn')
+    wait(a)
+    assert up == ['pick.ovpn'], (up, events)
+    assert not any(k == 'ExitSwitched' for k, _ in events), events
+
+    # Throttled: near1 answers and carries nothing too, near2 carries.
+    up.clear()
+    events.clear()
+    client = Carrying(upload={'near2.ovpn'}, answers={'pick.ovpn', 'near1.ovpn'})
+    a._relay_client = lambda: client
+    a.connect('file:pick.ovpn')
+    wait(a)
+    assert up == ['near2.ovpn'], (up, events)
+    assert ('de', 'surfshark', None, 'ber') in asked, asked
+    switched = [d for k, d in events if k == 'ExitSwitched']
+    assert switched and switched[0]['why'] == 'throttled', events
+    assert switched[0]['near'] == 'in the same city', switched
+    seen = a._engine.reach()
+    assert seen['pick.ovpn']['ok'] is False and seen['pick.ovpn']['throttled'], seen
+    assert seen['near1.ovpn']['throttled'], seen
+
+    # Nothing nearby carries: Failed, never Connected over a throttled one.
+    up.clear()
+    events.clear()
+    a._relay_client = lambda: Carrying(answers={'pick.ovpn', 'near1.ovpn',
+                                                'near2.ovpn'})
+    a.connect('file:pick.ovpn')
+    wait(a)
+    assert not up, up
+    failed = [d for k, d in events if k == 'Failed']
+    assert failed and failed[0]['kind'] == 'relay-exit', events
+    assert 'carries almost nothing' in failed[0]['detail'], failed
+    assert not any(k == 'Connected' for k, _ in events), events
 
 
 def test_the_relay_order_puts_what_the_server_reached_first():
