@@ -361,10 +361,9 @@ private fun AccountsList(
         scope.launch {
             said = when (action) {
                 "servers" -> when (provider) {
-                    Accounts.SURFSHARK -> core.surfsharkServers()
                     Accounts.NORDVPN -> core.nordServers()
                     Accounts.FIREFOX -> core.firefoxServers()
-                    else -> core.windscribeServers()
+                    else -> core.quickServers(provider)
                 }
                 "refresh" -> core.windscribeRefresh()
                 else -> null
@@ -483,6 +482,9 @@ private fun AddTile(onClick: () -> Unit) {
     }
 }
 
+/** Most addresses a Surfshark name is pinned to from its page (the desktop's PER_HOST_MAX). */
+private const val SS_PER_MAX = 10
+
 /**
  * One provider's page: its mark and how it stands, the three steps, its
  * accounts with Add another, and the servers - get them, pin them.
@@ -505,10 +507,9 @@ private fun ProviderPage(
         scope.launch {
             said = when (action) {
                 "servers" -> when (provider) {
-                    Accounts.SURFSHARK -> core.surfsharkServers()
                     Accounts.NORDVPN -> core.nordServers()
                     Accounts.FIREFOX -> core.firefoxServers()
-                    else -> core.windscribeServers()
+                    else -> core.quickServers(provider)
                 }
                 "pin" -> core.pinFor(provider).let { if (it.ok) core.startPin().takeIf { s -> !s.ok } else it }
                 "pin-direct" -> core.pinFor(provider).let {
@@ -576,8 +577,24 @@ private fun ProviderPage(
     SetCap("Servers")
     SetGroup {
         SRow(if (card.servers == 0 && card.waiting == 0) "Get servers" else "Update servers",
-            if (busy == "servers") "downloading the list…" else "download the newest list", Glyph.refresh,
+            when {
+                busy != "servers" -> if (provider == Accounts.NORDVPN || provider == Accounts.FIREFOX)
+                    "download the newest list" else "download the newest list, pinned as it comes"
+                run.running -> "pinning ${run.done} of ${run.total}…"
+                else -> "downloading the list…"
+            }, Glyph.refresh,
             onClick = { if (busy.isEmpty()) act("servers") })
+        // How many addresses each Surfshark name is pinned to: its names
+        // answer two a lookup, and more come from asking as other regions.
+        if (provider == Accounts.SURFSHARK) {
+            val plan by core.pinPlan.collectAsStateWithLifecycle()
+            RowLine()
+            SRow("Addresses per server",
+                "${plan.maxIps} per server - the next update adds the rest", Glyph.pin,
+                end = { Stepper(plan.maxIps.coerceIn(1, SS_PER_MAX), enabled = !run.running, onChange = {
+                    scope.launch { core.setPinRoute(maxIps = it.coerceIn(1, SS_PER_MAX)) }
+                }) })
+        }
         // How many of each city NordVPN lists are kept: any number, or all.
         if (provider == Accounts.NORDVPN) {
             val per by core.nordPerCity.collectAsStateWithLifecycle()
@@ -600,7 +617,9 @@ private fun ProviderPage(
         }
         // Mozilla's names are Fastly's own, with one address each, so its
         // configs are written pinned as well.
-        if (provider != Accounts.NORDVPN && provider != Accounts.FIREFOX) {
+        // Get servers pins as it fetches now, as NordVPN's do; this is only
+        // for configs still waiting, from an import or a run that stopped.
+        if (provider != Accounts.NORDVPN && provider != Accounts.FIREFOX && card.waiting > 0) {
             RowLine()
             SRow("Pin servers",
                 when {

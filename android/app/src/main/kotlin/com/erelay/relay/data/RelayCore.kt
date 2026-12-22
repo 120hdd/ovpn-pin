@@ -330,6 +330,19 @@ class RelayCore(private val app: Application) {
 
     private val preparing = AtomicBoolean(false)
 
+    /**
+     * A new account: its provider's servers fetched and pinned - but only
+     * when that provider has none yet. A second account for a provider whose
+     * servers are already pinned signs in to the same servers, and fetching
+     * and pinning them all again made every added account start the pin
+     * over. Says whether a fetch was started.
+     */
+    fun accountAdded(provider: String): Boolean {
+        if ((_cards.value[provider]?.servers ?: 0) > 0) return false
+        scope.launch { prepareServers(provider) }
+        return true
+    }
+
     private suspend fun getServersReady(only: String?, route: String?, fetch: Boolean): Said {
         val todo = PROVIDERS.filter { p ->
             if (only != null) p == only
@@ -362,7 +375,13 @@ class RelayCore(private val app: Application) {
             _setup.value = Setup(running = true, step = "pinning", provider = p)
             val aimed = pinFor(p)
             if (aimed.ok) {
-                val started = startPin(route)
+                // Straight after Get servers, as the desktop's quick pin: no
+                // connection test per address, which only labels a file it
+                // writes anyway - Testing servers is what says which answer.
+                // Measured on the 142 Surfshark locations, four addresses
+                // each: 10.6 s without it, 41 s with it on a line where every
+                // address answered, and 4 s more for each one that does not.
+                val started = startPin(route, test = false, maxIPs = quickPerHost(p))
                 if (!started.ok) {
                     _setup.value = Setup(step = "failed", provider = p, error = started.text,
                         failedAt = "pinning", noTunnel = started.code == Said.NO_TUNNEL)
@@ -1774,8 +1793,8 @@ class RelayCore(private val app: Application) {
         }
         forget()
         refreshAccounts()
-        scope.launch { prepareServers(Accounts.NORDVPN) }
-        Said(true, "Signed in to NordVPN. Getting its servers.")
+        val fetching = accountAdded(Accounts.NORDVPN)
+        Said(true, if (fetching) "Signed in to NordVPN. Getting its servers." else "Signed in to NordVPN.")
     }
 
     // -- Firefox VPN ---------------------------------------------------------------
@@ -1803,8 +1822,8 @@ class RelayCore(private val app: Application) {
         }
         forget()
         refreshAccounts()
-        scope.launch { prepareServers(Accounts.FIREFOX) }
-        Said(true, "Signed in to Firefox VPN. Getting its servers.")
+        val fetching = accountAdded(Accounts.FIREFOX)
+        Said(true, if (fetching) "Signed in to Firefox VPN. Getting its servers." else "Signed in to Firefox VPN.")
     }
 
     /**
@@ -1926,6 +1945,32 @@ class RelayCore(private val app: Application) {
     suspend fun setPinRoute(route: String? = null, maxIps: Int? = null, test: Boolean? = null) =
         withContext(io) { _pinPlan.value = parsePinPlan(Pin.setRoute(app, route, maxIps, test)) }
 
+    /**
+     * Surfshark's and Windscribe's servers the way NordVPN's come: the list
+     * fetched and pinned in one go, and the answer is how many are ready.
+     * The desktop's _quick_pin. The pin asks no connection test of each
+     * address (Testing servers says which answer) and resolves each name from
+     * several DNS-over-HTTPS sources until it has Addresses per server -
+     * Windscribe's names have one fixed address each, so one is asked for.
+     * Additive: an address already pinned is kept, not written again.
+     */
+    suspend fun quickServers(provider: String): Said {
+        val got = if (provider == Accounts.SURFSHARK) surfsharkServers() else windscribeServers()
+        if (!got.ok) return got
+        val aimed = pinFor(provider)
+        if (!aimed.ok) return aimed
+        val started = startPin(test = false, maxIPs = quickPerHost(provider))
+        if (!started.ok) return started
+        pinRun.first { !it.running }
+        refreshList()
+        val ready = _cards.value[provider]?.servers ?: 0
+        return if (ready > 0) Said(true, "$ready servers ready.")
+        else Said.no(_pinRun.value.finished.ifEmpty { "No address came back for any of them. Try again in a moment." })
+    }
+
+    /** Addresses a quick pin asks for each name: one for Windscribe, the setting otherwise. */
+    private fun quickPerHost(provider: String): Int? = if (provider == Accounts.WINDSCRIBE) 1 else null
+
     suspend fun pinFor(provider: String): Said = withContext(io) {
         val o = Pin.forProvider(app, provider)
         if (!o.optBoolean("ok")) return@withContext Said.no(o.optString("error"))
@@ -1937,9 +1982,9 @@ class RelayCore(private val app: Application) {
      * Start a run. Everything after this arrives as the core's events, which
      * are folded into [pinRun] as they land.
      */
-    fun startPin(route: String? = null): Said {
+    fun startPin(route: String? = null, test: Boolean? = null, maxIPs: Int? = null): Said {
         if (_pinRun.value.running) return Said.no("Already pinning.")
-        val o = Pin.start(app, route) { payload -> onPin(payload) }
+        val o = Pin.start(app, route, test, maxIPs) { payload -> onPin(payload) }
         if (!o.optBoolean("ok")) {
             val noTunnel = o.optJSONArray("blockers").objects().any { it.optString("kind") == "no-proxy" }
             return if (noTunnel) Said(false, "The tunnel pinning is set to go through is not up, " +

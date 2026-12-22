@@ -389,12 +389,13 @@ fun Root(core: RelayCore, homeAsks: Int = 0) {
             onFirefoxLogin = { over2 = Over2.NONE; firefoxSheet = true },
             counts = accounts.groupingBy { it.provider }.eachCount(),
             onDone = { msg, added ->
-                // A new account is fetched and pinned at once. On a first run
-                // the setup screen shows it; added later from Settings, the
-                // progress shows under the provider cards in Accounts.
+                // A new account's provider is fetched and pinned at once, if
+                // it has no servers yet (RelayCore.accountAdded). On a first
+                // run the setup screen shows it; added later from Settings,
+                // the progress shows under the provider cards in Accounts.
                 notice = msg
                 over2 = Over2.NONE
-                scope.launch { core.prepareServers(added) }
+                core.accountAdded(added)
             })
 
         FirefoxLoginWindow(

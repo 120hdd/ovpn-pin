@@ -101,9 +101,17 @@ object Pin {
     /**
      * [route] overrides the saved route for this run only - "direct" when
      * the tunnel it was set to go through is not up - and is not written.
+     * [test] likewise for the connection test per address: off for the pin
+     * that follows Get servers. [maxIPs] likewise: 1 for Windscribe, whose
+     * names each have one fixed address.
      */
-    fun start(ctx: Context, route: String? = null, onEvent: (String) -> Unit): JSONObject =
-        JSONObject(Relay.startPin(options(ctx).also { o -> route?.let { o.route = it } },
+    fun start(ctx: Context, route: String? = null, test: Boolean? = null, maxIPs: Int? = null,
+              onEvent: (String) -> Unit): JSONObject =
+        JSONObject(Relay.startPin(options(ctx).also { o ->
+            route?.let { o.route = it }
+            test?.let { o.test = it }
+            maxIPs?.let { o.maxIPs = it.toLong() }
+        },
             object : relay.PinProgress {
             override fun onPin(payload: String) = onEvent(payload)
         }))

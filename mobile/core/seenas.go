@@ -51,18 +51,23 @@ func SeenAs(ctx context.Context, e Way, timeout time.Duration) (ip, country stri
 		},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		"https://1.1.1.1/cdn-cgi/trace", nil)
-	if err != nil {
-		return "", "", err
+	// By address first, for the reasons doh.go gives. Then by name: from the
+	// user's server in Iran (single mode, which leaves there) 1.1.1.1 and
+	// 1.0.0.1 are filtered while www.cloudflare.com answers in a fraction of
+	// a second - measured 2026-12-22 - so asking only the address failed the
+	// check before every relay test with "your relay did not answer". The
+	// name goes inside the tunnel, and the far end resolves it.
+	var body []byte
+	for i, url := range traceURLs {
+		budget := timeout
+		if i < len(traceURLs)-1 {
+			budget = timeout / 2
+		}
+		body, err = trace(ctx, client, url, budget)
+		if err == nil || ctx.Err() != nil {
+			break
+		}
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if err != nil {
 		return "", "", err
 	}
@@ -82,6 +87,31 @@ func SeenAs(ctx context.Context, e Way, timeout time.Duration) (ip, country stri
 		return "", "", errors.New("the trace came back without an address in it")
 	}
 	return ip, country, nil
+}
+
+// Cloudflare's trace, by address and then by name (SeenAs).
+var traceURLs = []string{
+	"https://1.1.1.1/cdn-cgi/trace",
+	"https://www.cloudflare.com/cdn-cgi/trace",
+}
+
+// trace is one ask of a trace URL, given at most budget.
+func trace(ctx context.Context, client *http.Client, url string, budget time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("the trace answered " + resp.Status)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 8192))
 }
 
 // SeenAsJSON is the same answer in the shape the window reads.
