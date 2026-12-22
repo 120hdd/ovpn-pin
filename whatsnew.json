@@ -1,6 +1,29 @@
 [
   {
     "platform": "desktop",
+    "version": "0.4.3",
+    "date": "2026-12-22",
+    "items": [
+      "Relay opens again after unzipping it with Windows' own Extract All. Windows marked every file in a downloaded zip as from the internet, and .NET refused to load one of them, so the window never appeared and an error about Python.Runtime.dll did instead. Relay now clears that mark from its own files when it starts.",
+      "Proxy & sharing no longer breaks connecting when it points at Relay's own port. That port is still used for sign-ins and lookups, but never as the way to connect, which used to end in \"Proxy not reached\".",
+      "Windows error 87 while reading the system proxy no longer gets in the way: Relay asks again, and falls back to the registry.",
+      "Get servers for Surfshark and Windscribe now pins as it fetches, as NordVPN does, in seconds. Surfshark has a new Addresses per server setting, up to 10 for each server.",
+      "With the relay on, the bolt on a country also checks that each server carries an upload through your server. A server that answers but lets almost nothing through is marked throttled instead of staying green.",
+      "A server you picked by hand that is throttled at your server is swapped for the nearest one from the same provider that carries, in the same city first and then the same country. Relay tells you which one it used."
+    ]
+  },
+  {
+    "platform": "android",
+    "version": "0.4.3",
+    "date": "2026-12-22",
+    "items": [
+      "With the relay on, the bolt on a country also checks that each server carries an upload through your server. A server that answers but lets almost nothing through is marked throttled instead of staying green.",
+      "A server you picked by hand that is throttled at your server is swapped for the nearest one from the same provider that carries, in the same city first and then the same country. The connection says which one it used.",
+      "Pinning gets as many addresses per server as Addresses per host asks for. Surfshark used to stop at two whatever the setting, and the run is about three times faster."
+    ]
+  },
+  {
+    "platform": "desktop",
     "version": "0.4.2",
     "date": "2026-12-18",
     "items": [
