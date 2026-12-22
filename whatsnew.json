@@ -1,5 +1,16 @@
 [
   {
+    "platform": "android",
+    "version": "0.4.4",
+    "date": "2026-12-22",
+    "items": [
+      "Get servers for Surfshark and Windscribe works like NordVPN's: one tap downloads the list and pins it, and says how many servers are ready. There is no separate Pin step to wait for. Pinning all of Surfshark took about 10 seconds here, where it was 41 seconds or more.",
+      "Surfshark has Addresses per server on its page, as NordVPN has Servers per city. Windscribe pins its one address per server without asking for more.",
+      "Testing servers with the relay on works again. Its first check of your server asked an address that is filtered in Iran, so it always said \"Your relay did not answer\" and tested nothing.",
+      "Adding another account no longer starts the pin over. Servers are fetched for a provider only when it has none yet."
+    ]
+  },
+  {
     "platform": "desktop",
     "version": "0.4.3",
     "date": "2026-12-22",
