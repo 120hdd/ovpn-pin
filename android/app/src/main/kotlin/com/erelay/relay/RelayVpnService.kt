@@ -798,6 +798,13 @@ class RelayVpnService : VpnService() {
                         exit.ssUser, exit.ssPassword, exit.wsUser, exit.wsPassword,
                         exit.nordUser, exit.nordPassword, 6L, 4000L)
                     exitPlace = at.name + if (at.tookMs > 0) ", ${at.tookMs} KB/s up" else ", upload throttled"
+                    // A hand pick that carried nothing up from the server was
+                    // swapped for its provider's nearest that does: say so,
+                    // rather than show a server that was not the one picked.
+                    if (at.from.isNotEmpty()) {
+                        exitPlace += " - ${at.from} carries almost nothing up from your server, so one ${at.near} instead"
+                        say("${at.from} carries almost nothing up from your server - using ${at.name} ${at.near}")
+                    }
                 } catch (e: Exception) {
                     fail("$domain did not take the exit: " + (e.message ?: e.toString()).take(140))
                     return

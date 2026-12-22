@@ -29,6 +29,11 @@ type ReachRec struct {
 	Opened *float64 `json:"opened,omitempty"`
 	// "tls" for a handshake alone, "login" when the credentials were sent.
 	Check string `json:"check,omitempty"`
+	// What it carried up through the server, in KB/s, when a run asked
+	// (CarrySize); Throttled when it answered and that was under CarryMin.
+	// The desktop's `up` and `throttled`.
+	Up        *int `json:"up,omitempty"`
+	Throttled bool `json:"throttled,omitempty"`
 }
 
 // Answered is whether this exit is known to work - `ok` true and nothing

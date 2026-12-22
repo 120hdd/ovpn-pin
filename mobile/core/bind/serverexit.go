@@ -66,7 +66,8 @@ const goodUpload = 64 << 10
 //   - Each of those set on the server in turn and asked to carry a 256 KB
 //     upload end to end - the phone's line, the server, the exit - and the
 //     first that does it at a usable rate is kept. None good enough: the
-//     fastest that carried anything at all.
+//     fastest that carried anything at all. One that carried nothing is
+//     written down as throttled at your server, so the list says so too.
 //
 // Nothing carried at all is an error, not a connection: a tunnel through an
 // exit that moves no bytes is "Connected" over nothing.
@@ -75,8 +76,11 @@ const goodUpload = 64 << 10
 // its port 89. Firefox VPN is left out: its pass is a bearer token renewed
 // every few minutes, which the server's chain cannot be given.
 //
-// A pick of one server is that server, measured but not replaced: it was
-// chosen by hand.
+// A pick of one server is that server, measured - and kept when it carries.
+// One that answers the server and carries nothing up is replaced by its
+// provider's nearest that does, same city first, then same country (the
+// desktop's _relay_near): the Result's From names the one picked and Near
+// says where the other was found. Nothing nearby carrying either is an error.
 //
 // The Result's TookMs is the measured upload, in KB/s.
 func (c *Client) BestServerExit(cfg *ServerConfig, apiPassword, code, ssUser, ssPassword,
@@ -89,11 +93,10 @@ func (c *Client) BestServerExit(cfg *ServerConfig, apiPassword, code, ssUser, ss
 	if err != nil {
 		return nil, err
 	}
-	if strings.HasPrefix(code, "file:") || tries < 1 {
+	hand := strings.HasPrefix(code, "file:")
+	if hand || tries < 1 {
 		tries = 1
 	}
-	timeout := time.Duration(timeoutMs) * time.Millisecond
-
 	login := func(provider string) (string, string) {
 		switch provider {
 		case "windscribe":
@@ -105,6 +108,44 @@ func (c *Client) BestServerExit(cfg *ServerConfig, apiPassword, code, ssUser, ss
 		}
 		return ssUser, ssPassword
 	}
+	run := serverExitRun{cfg: cfg, apiPassword: apiPassword, login: login,
+		timeout: time.Duration(timeoutMs) * time.Millisecond}
+
+	cands, err := run.signable(pool, code)
+	if err != nil {
+		return nil, err
+	}
+	r, err := bestFrom(run, relayOrder(cands, core.LoadReach()), tries)
+	var thr *throttledErr
+	if hand && len(cands) == 1 && errors.As(err, &thr) {
+		return c.nearServerExit(run, cands[0])
+	}
+	return r, err
+}
+
+// bestFrom is run.best, as a variable so a test can answer for the server.
+var bestFrom = func(run serverExitRun, cands []core.Server, tries int) (*Result, error) {
+	return run.best(cands, tries)
+}
+
+// serverExitRun is what one connect through the server holds while it picks.
+type serverExitRun struct {
+	cfg         *ServerConfig
+	apiPassword string
+	login       func(provider string) (string, string)
+	timeout     time.Duration
+}
+
+// throttledErr is every exit the server reached carrying nothing up.
+type throttledErr struct{ last error }
+
+func (e *throttledErr) Error() string {
+	return fmt.Sprintf("no exit your server reached carried an upload through it (%v)", e.last)
+}
+
+// signable is the pool less what the server cannot be given: Firefox's
+// exits, and any provider without an account here.
+func (r serverExitRun) signable(pool []core.Server, code string) ([]core.Server, error) {
 	var firefox, unsigned int
 	var cands []core.Server
 	for _, s := range pool {
@@ -112,7 +153,7 @@ func (c *Client) BestServerExit(cfg *ServerConfig, apiPassword, code, ssUser, ss
 			firefox++
 			continue
 		}
-		if u, _ := login(s.Provider); u == "" {
+		if u, _ := r.login(s.Provider); u == "" {
 			unsigned++
 			continue
 		}
@@ -126,12 +167,23 @@ func (c *Client) BestServerExit(cfg *ServerConfig, apiPassword, code, ssUser, ss
 		}
 		return nil, errors.New("no account for any exit in " + code)
 	}
-	cands = relayOrder(cands, core.LoadReach())
+	return cands, nil
+}
 
-	single := *cfg
+func (r serverExitRun) setOn(s core.Server) error {
+	user, pass := r.login(s.Provider)
+	addr := net.JoinHostPort(s.Addr, strconv.Itoa(core.ProxyPortFor(s.Provider)))
+	// s.Name too: a Windscribe exit is dialled from the server by its
+	// name, which there is what carries (core exitChainTLS).
+	return core.SetExit(r.cfg.Domain, r.cfg.Port, r.apiPassword, r.cfg.Pin, addr, user, pass, s.File, s.Name, 15*time.Second)
+}
+
+// best is the steps above over cands, already in order.
+func (r serverExitRun) best(cands []core.Server, tries int) (*Result, error) {
+	single := *r.cfg
 	single.Mode = string(core.ModeSingle)
 	way := single.server()
-	alive, why := reachedFromServer(cands, way, tries, timeout)
+	alive, why := reachedFromServer(cands, way, tries, r.timeout)
 	way.Close()
 	if len(alive) == 0 {
 		return nil, errors.New("your server reaches none of these exits: " + why)
@@ -139,52 +191,114 @@ func (c *Client) BestServerExit(cfg *ServerConfig, apiPassword, code, ssUser, ss
 
 	type tried struct {
 		s    core.Server
-		user string
-		pass string
 		rate float64
-	}
-	setOn := func(s core.Server, user, pass string) error {
-		addr := net.JoinHostPort(s.Addr, strconv.Itoa(core.ProxyPortFor(s.Provider)))
-		// s.Name too: a Windscribe exit is dialled from the server by its
-		// name, which there is what carries (core exitChainTLS).
-		return core.SetExit(cfg.Domain, cfg.Port, apiPassword, cfg.Pin, addr, user, pass, s.File, s.Name, 15*time.Second)
 	}
 	var best *tried
 	var last error
+	carried := map[string]float64{}
 	for _, s := range alive {
-		user, pass := login(s.Provider)
-		if err := setOn(s, user, pass); err != nil {
+		if err := r.setOn(s); err != nil {
 			return nil, err // the server itself refused: no other exit will fare better
 		}
-		multi := *cfg
+		multi := *r.cfg
 		multi.Mode = "multi"
 		srv := multi.server()
-		rate, err := core.UploadRate(srv, 256<<10, timeout)
+		rate, err := core.UploadRate(srv, 256<<10, r.timeout)
 		srv.Close()
 		if err != nil || rate <= 0 {
 			if err == nil {
 				err = errors.New("nothing went up")
 			}
 			last = fmt.Errorf("%s: %w", s.Name, err)
+			carried[s.File] = 0
 			continue
 		}
+		carried[s.File] = rate
 		if best == nil || rate > best.rate {
-			best = &tried{s, user, pass, rate}
+			best = &tried{s, rate}
 		}
 		if rate >= goodUpload {
 			break
 		}
 	}
+	noteCarried(carried)
 	if best == nil {
-		return nil, fmt.Errorf("no exit your server reached carried an upload through it (%v)", last)
+		return nil, &throttledErr{last}
 	}
 	// The best was not the last one set: put it back.
-	if err := setOn(best.s, best.user, best.pass); err != nil {
+	if err := r.setOn(best.s); err != nil {
 		return nil, err
 	}
 	s := best.s
 	return &Result{Addr: s.Addr, Name: s.Name, Path: s.Path, File: s.File, Provider: s.Provider,
 		TookMs: int(best.rate / 1024)}, nil
+}
+
+// noteCarried writes what each exit carried up into the relay's store: one
+// that answered the server and carried nothing is throttled there, and its
+// row says so rather than staying green.
+func noteCarried(carried map[string]float64) {
+	if core.VantageName() == "" || len(carried) == 0 {
+		return
+	}
+	reach := core.LoadReach()
+	for file, rate := range carried {
+		rec := reach[file]
+		up := int(rate) >> 10
+		rec.Up = &up
+		rec.At = time.Now().Unix()
+		if rate <= 0 {
+			no := false
+			rec.OK = &no
+			rec.Throttled = true
+			rec.Why = "throttled at your server: answers, carried 0 KB/s up"
+		} else {
+			rec.Throttled = false
+		}
+		reach[file] = rec
+	}
+	_ = core.SaveReach(reach)
+}
+
+// nearServerExit is a hand-picked exit that carried nothing, replaced by one
+// of its provider's that does: the same city first, then the same country.
+func (c *Client) nearServerExit(run serverExitRun, picked core.Server) (*Result, error) {
+	c.mu.Lock()
+	cat := c.cat
+	c.mu.Unlock()
+	if cat == nil {
+		return nil, errors.New("no servers loaded")
+	}
+	var city, country []core.Server
+	for _, s := range cat.Servers() {
+		if s.File == picked.File || s.Provider != picked.Provider || s.Country != picked.Country {
+			continue
+		}
+		if picked.City != "" && s.City == picked.City {
+			city = append(city, s)
+		} else {
+			country = append(country, s)
+		}
+	}
+	from := picked.Name + " (" + picked.Addr + ")"
+	for _, tier := range []struct {
+		pool []core.Server
+		near string
+	}{{city, "in the same city"}, {country, "in the same country"}} {
+		cands, err := run.signable(tier.pool, picked.Country)
+		if err != nil || len(cands) == 0 {
+			continue
+		}
+		r, err := bestFrom(run, relayOrder(cands, core.LoadReach()), 6)
+		if err != nil {
+			continue
+		}
+		r.From, r.Near = from, tier.near
+		return r, nil
+	}
+	return nil, errors.New("that server answers your server but carries almost nothing from " +
+		"there, and no other one nearby carried an upload either. Pick another location, " +
+		"or connect without your server")
 }
 
 // relayOrder is the desktop's _relay_order: answered the server, fastest

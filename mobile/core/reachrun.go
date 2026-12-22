@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -51,6 +52,20 @@ const (
 	CheckLogin = "login"
 )
 
+// The upload a real ping through the server asks of each exit that took the
+// account, how long it is given, and the least that counts as carrying
+// (engine.py CARRY, CARRY_WAIT, CARRY_MIN).
+//
+// From a server in Iran the line throttles upload per foreign exit IP: an
+// exit can answer the handshake and the sign-in from there, green in the
+// list, and then carry 0 KB/s up. Nothing short of an upload shows it, so the
+// bolt asks for one and an exit that crawls is written down as throttled.
+const (
+	CarrySize = 128 << 10
+	CarryWait = 6 * time.Second
+	CarryMin  = 32 << 10
+)
+
 // How long a finding that an exit is alive is believed, by a run that would
 // otherwise have to ask again before signing in to it.
 const AliveFor = 6 * time.Hour
@@ -78,6 +93,14 @@ var (
 	}
 	tlsCheck = func(s Server, timeout time.Duration) (time.Duration, error) {
 		return tlsCheckThrough(s, timeout, reachVia())
+	}
+	// carryOne is how fast an exit carries an upload, through the server
+	// (only asked with one as the vantage): the desktop's carry_exit.
+	carryOne = func(s Server, l Login, timeout time.Duration) (float64, error) {
+		e := NewExit(s.Addr, s.Name, l.User, l.Password)
+		e.Port = ProxyPortFor(s.Provider)
+		e.Via = reachVia()
+		return UploadRate(e, CarrySize, timeout)
 	}
 	ping1 = func(addr string, timeout time.Duration) error {
 		if via := reachVia(); via != nil {
@@ -316,6 +339,13 @@ func TestReach(
 	wg.Wait()
 	SaveReach(copyReach(&mu, reach))
 
+	// -- and, from the server, whether each one carries anything up ----------
+
+	if login && reachVia() != nil && !stopped() {
+		carryPass(pool, logins, reach, &mu, width, say, stopped, write)
+		SaveReach(copyReach(&mu, reach))
+	}
+
 	// Counted rather than left in the per-exit rows. "0 of 37 answered" is
 	// true of a line filtering every address and of an account every address
 	// turns away, and only one of those is about the exits - so a run says
@@ -333,6 +363,88 @@ func TestReach(
 	mu.Unlock()
 
 	return int(done), total, ok, refused, stopped(), nil
+}
+
+// carryPass asks each exit that took the account, through the server, to
+// carry an upload (carryOne). One that answers and carries less than CarryMin
+// is written down as failed, throttled, with what it did carry, so its row
+// says why in words. engine.py's _carry_pass.
+func carryPass(
+	pool []Server, logins Logins, reach map[string]ReachRec, mu *sync.Mutex,
+	width int, say func(string), stopped func() bool, write func(string, ReachRec),
+) {
+	var ready []Server
+	mu.Lock()
+	for _, s := range pool {
+		if reach[s.File].Answered() {
+			ready = append(ready, s)
+		}
+	}
+	mu.Unlock()
+	if len(ready) == 0 {
+		return
+	}
+	say(reachEvent{Phase: "carrying", Total: len(ready), Login: true}.json())
+
+	gate := newProviderGate(LoginPerProvider)
+	wide := make(chan struct{}, width)
+	var done int64
+	var wg sync.WaitGroup
+	for _, s := range ready {
+		if stopped() {
+			break
+		}
+		l, have := logins.For(s)
+		if !have {
+			continue
+		}
+		wg.Add(1)
+		go func(s Server, l Login) {
+			defer wg.Done()
+			wide <- struct{}{}
+			defer func() { <-wide }()
+			leave := gate.enter(s)
+			defer leave()
+			if stopped() {
+				return
+			}
+			rate, err := carryOne(s, l, CarryWait)
+			if stopped() {
+				return
+			}
+			mu.Lock()
+			rec := reach[s.File]
+			mu.Unlock()
+			// A throttled exit does not fail, it crawls: past the wait it is
+			// 0 KB/s, not an error about the exit.
+			var ne net.Error
+			if err != nil && (errors.Is(err, context.DeadlineExceeded) ||
+				errors.As(err, &ne) && ne.Timeout()) {
+				rate, err = 0, nil
+			}
+			no := false
+			if err != nil {
+				rec.OK = &no
+				rec.Why = why(atServer(err))
+			} else {
+				up := int(rate) >> 10
+				rec.Up = &up
+				if rate < CarryMin {
+					rec.OK = &no
+					rec.Throttled = true
+					rec.Why = fmt.Sprintf("throttled at your server: answers, carried %d KB/s up", up)
+				} else {
+					rec.Throttled = false
+				}
+			}
+			rec.At = time.Now().Unix()
+			write(s.File, rec)
+			n := atomic.AddInt64(&done, 1)
+			say(reachEvent{Phase: "carrying", Done: int(n), Total: len(ready), Login: true,
+				File: s.File, Country: s.Country, Result: &rec}.json())
+		}(s, l)
+	}
+	wg.Wait()
 }
 
 // aliveFirst is the exits worth signing in to: those that answer a handshake.

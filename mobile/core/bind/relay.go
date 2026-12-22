@@ -46,6 +46,13 @@ type Result struct {
 	// providers is the ordinary case.
 	File     string
 	Provider string
+
+	// Server + exit only: a hand-picked exit that carried nothing up from
+	// the user's server was replaced. From is the one picked, "name (ip)",
+	// and Near where this one was found - "in the same city" or "in the
+	// same country". Both empty when the pick was kept.
+	From string
+	Near string
 }
 
 // Client holds the candidates and the credentials for one run.

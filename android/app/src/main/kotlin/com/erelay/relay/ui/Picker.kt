@@ -379,6 +379,7 @@ private fun stageNote(r: ReachRun): String = when {
     r.again > 0 -> "Asking ${r.again} that did not answer once more…"
     r.phase == "pinging" -> "Pinging ${r.done} of ${r.total}…"
     r.phase == "checking" -> "Checking ${r.done} of ${r.total}…"
+    r.phase == "carrying" -> "Testing upload ${r.done} of ${r.total}…"
     r.login -> "Signing in ${r.done} of ${r.total}…"
     else -> "Handshake ${r.done} of ${r.total}…"
 }
@@ -639,6 +640,11 @@ private fun Bolt(testing: Boolean, size: Dp = 36.dp, onClick: () -> Unit) {
 /** The core's word for why an exit failed, said for a person. */
 private fun failReason(why: String): String = when {
     why.isEmpty() -> "It did not answer."
+    // Answered the server, signed in, and then carried next to nothing up
+    // from there: the line throttles some exits' upload (core carryPass).
+    why.startsWith("throttled at your server") ->
+        "Your server reaches it, but almost nothing gets through it from there - throttled. Pick another."
+    why.startsWith("throttled") -> "It answers, but almost nothing gets through it - throttled. Pick another."
     why.contains("timeout", true) || why.contains("deadline", true) ->
         "It did not answer in time. It may be down, or blocked on this line."
     why.contains("refused", true) -> "It refused the connection."

@@ -120,14 +120,16 @@ func pinBlockers(o *PinOptions, waiting int) []blocker {
 }
 
 // pinMinutes is roughly how long a run will take: a lookup and a handshake
-// per config, four at a time, and a little more per address kept. Rounded up,
+// per config, pinWidth at a time, and a little more per address kept. Rounded up,
 // and never zero for a run that has something to do - "0 minutes" reads as a
 // button that will not work.
+const pinWidth = 12
+
 func pinMinutes(waiting, maxIPs int) int {
 	if waiting == 0 {
 		return 0
 	}
-	seconds := waiting * 16 / 10 * (8 + maxIPs) / 8
+	seconds := waiting * 16 / 10 * (8 + maxIPs) / 8 * 4 / pinWidth
 	minutes := (seconds + 59) / 60
 	if minutes < 1 {
 		return 1
@@ -346,7 +348,10 @@ func pinRun(o PinOptions, p PinProgress, stop chan struct{}) {
 	looked := map[string][]string{}
 	failed := map[string]error{}
 
-	gate := make(chan struct{}, 4)
+	// Twelve at a time, as the desktop's quick pin asks Google: four left a
+	// Surfshark list of a few hundred names minutes long, and a dozen is
+	// still under what Google starts refusing in a burst.
+	gate := make(chan struct{}, pinWidth)
 	var wg sync.WaitGroup
 
 	for _, name := range sources {
@@ -406,7 +411,10 @@ func pinRun(o PinOptions, p PinProgress, stop chan struct{}) {
 			lookupMu.Unlock()
 			if !asked && lookErr == nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				got, err := Resolve(ctx, client, "cloudflare", host)
+				// From every source until the name has as many addresses
+				// as were asked for (doh.go PinSources): Cloudflare alone
+				// gives a Surfshark name two, whatever the count says.
+				got, err := ResolveWide(ctx, client, PinSources, host, o.MaxIPs)
 				cancel()
 				lookupMu.Lock()
 				if err != nil {

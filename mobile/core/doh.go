@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -124,7 +125,7 @@ func Resolve(ctx context.Context, client *http.Client, resolver, name string) ([
 	// timeout - which is why the one that works on this line is first.
 	var last error
 	for _, endpoint := range endpoints {
-		addrs, err := resolveAt(ctx, client, resolver, endpoint, name)
+		addrs, err := resolveAt(ctx, client, resolver, endpoint, name, "")
 		if err == nil {
 			return addrs, nil
 		}
@@ -147,8 +148,11 @@ func isAnswer(err error) bool {
 	return errors.As(err, &a)
 }
 
-func resolveAt(ctx context.Context, client *http.Client, resolver, endpoint, name string) ([]netip.Addr, error) {
+func resolveAt(ctx context.Context, client *http.Client, resolver, endpoint, name, subnet string) ([]netip.Addr, error) {
 	q := endpoint + "?name=" + url.QueryEscape(name) + "&type=A"
+	if subnet != "" {
+		q += "&edns_client_subnet=" + url.QueryEscape(subnet)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, q, nil)
 	if err != nil {
 		return nil, err
@@ -211,6 +215,97 @@ func resolveAt(ctx context.Context, client *http.Client, resolver, endpoint, nam
 		return nil, answered{fmt.Errorf("%s returned no addresses for %s", resolver, name)}
 	}
 	return addrs, nil
+}
+
+// A place to ask for a name: a resolver, and for Google the network to
+// answer as if asked from. The desktop's quickpin.SOURCES, in its order.
+//
+// Surfshark's names answer two addresses a query and Cloudflare sends no
+// client subnet, so Cloudflare alone can never give more than two. Google
+// answers each region with that region's addresses, so asking it as Iran,
+// Germany, the US, Japan, Singapore and Brazil fills a name up to as many as
+// were asked for. Windscribe's names have one fixed address and stop at the
+// first answer.
+type DohSource struct {
+	Resolver string
+	Subnet   string
+	Label    string
+}
+
+var PinSources = []DohSource{
+	{"cloudflare", "", "cloudflare"},
+	{"google", "", "google"},
+	{"google", "5.160.0.0/16", "google/ir"},
+	{"google", "46.4.0.0/16", "google/de"},
+	{"google", "8.8.8.0/24", "google/us"},
+	{"google", "126.0.0.0/16", "google/jp"},
+	{"google", "101.100.0.0/16", "google/sg"},
+	{"google", "177.0.0.0/16", "google/br"},
+}
+
+// resolveSource is Resolve at one source: its resolver's endpoints in turn,
+// with the source's subnet on every ask.
+func resolveSource(ctx context.Context, client *http.Client, src DohSource, name string) ([]netip.Addr, error) {
+	endpoints, ok := Resolvers[src.Resolver]
+	if !ok {
+		return nil, fmt.Errorf("no resolver called %q", src.Resolver)
+	}
+	var last error
+	for _, endpoint := range endpoints {
+		addrs, err := resolveAt(ctx, client, src.Resolver, endpoint, name, src.Subnet)
+		if err == nil || errors.Is(err, ErrForged) || isAnswer(err) {
+			return addrs, err
+		}
+		last = err
+	}
+	return nil, last
+}
+
+// ResolveWide is a name's public addresses from the sources in order, until
+// want have been found. A name a resolver says does not exist is gone, and
+// the next source is not asked; a forged answer is kept as the error only if
+// nothing real was found anywhere. The first source's error stands when
+// nothing answered at all.
+func ResolveWide(ctx context.Context, client *http.Client, sources []DohSource, name string, want int) ([]netip.Addr, error) {
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	var got []netip.Addr
+	seen := map[netip.Addr]bool{}
+	var first error
+	for _, src := range sources {
+		if ctx.Err() != nil {
+			break
+		}
+		addrs, err := resolveSource(ctx, client, src, name)
+		if err != nil {
+			if first == nil || (errors.Is(err, ErrForged) && !errors.Is(first, ErrForged)) {
+				first = err
+			}
+			// NXDOMAIN: the provider retired it. Every other source would
+			// say the same, slowly.
+			if isAnswer(err) && strings.Contains(err.Error(), "does not exist") {
+				break
+			}
+			continue
+		}
+		for _, a := range addrs {
+			if !seen[a] {
+				seen[a] = true
+				got = append(got, a)
+			}
+		}
+		if len(got) >= want {
+			break
+		}
+	}
+	if len(got) == 0 {
+		if first == nil {
+			first = fmt.Errorf("no resolver answered for %s", name)
+		}
+		return nil, first
+	}
+	return got, nil
 }
 
 // ProxyClient is an http.Client that goes through a local proxy - the one
